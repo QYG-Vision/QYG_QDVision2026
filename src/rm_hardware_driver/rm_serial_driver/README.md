@@ -20,6 +20,12 @@ MCU 毫秒时间戳映射支持回绕，0 也是合法 tick，重复快照保持
 下行只规划小 yaw 和 pitch，上行保留大、小 yaw 实测量；详见
 [哨兵协议，40/36 字节](../../../哨兵串口协议_电控对接.md)。
 
+反馈帧偏移 34（`packet[34]`，倒数第二字节）用于姿态数据年龄扩展：最高位为
+扩展标志，低 7 位为组包时刻相对 IMU 快照的毫秒年龄。`0x80`～`0xFE`
+表示有效年龄 0～126 ms，`0xFF` 表示姿态无效或年龄超限，旧固件的 `0x00`
+保持兼容。`mcu_timestamp` 已是 roll、pitch、yaw_small 及实际角速度共享的
+IMU 快照采样时刻，因此 TF 直接使用同步后的 `mcu_timestamp`，不会再次减去年龄。
+
 ## qd::SerialDriverNode
 
 串口驱动节点
@@ -27,6 +33,7 @@ MCU 毫秒时间戳映射支持回绕，0 也是合法 tick，重复快照保持
 ### 发布话题
 
 *  `serial/receive` (`rm_interfaces/msg/SerialReceiveData`) - 下位机发送到上位机的数据
+*  `serial/pose_data_age_ms` (`std_msgs/msg/Float64`) - 组包时姿态快照的年龄，单位 ms；NaN 为旧协议，127 为无效
 *  `tf` (`geometry_msgs/msg/TransformStamped`) - 云台的tf变换
   
 ### Subscribed Topics

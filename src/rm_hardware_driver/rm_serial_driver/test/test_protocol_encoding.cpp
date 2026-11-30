@@ -6,11 +6,13 @@
 #include "gtest/gtest.h"
 #include "rm_interfaces/msg/gimbal_cmd.hpp"
 #include "rm_interfaces/msg/serial_receive_data.hpp"
+#include "rm_serial_driver/feedback_pose_timing.hpp"
 #include "rm_serial_driver/protocol/sentry_protocol.hpp"
 #include "rm_utils/time_synchronizer.hpp"
 
 namespace {
 using ProtocolSentry = qd::serial_driver::protocol::ProtocolSentry;
+using qd::serial_driver::decode_pose_data_age;
 
 template <typename Packet>
 std::array<uint8_t, sizeof(Packet)> raw_bytes(const Packet &packet) {
@@ -156,6 +158,32 @@ TEST(SentryProtocolEncoding, decodes36ByteFeedbackAndPreservesLargeYaw) {
     invalid.yaw_large.bytes = {0x7f, 0xc0, 0x00, 0x00};
     EXPECT_FALSE(ProtocolSentry::decode(invalid, data));
     EXPECT_EQ(data, original);
+}
+
+TEST(SentryPoseTiming, supportsLegacyTaggedAndInvalidAge) {
+    const auto legacy = decode_pose_data_age(0x00);
+    EXPECT_FALSE(legacy.supported);
+    EXPECT_TRUE(legacy.valid);
+    EXPECT_EQ(legacy.milliseconds, 0U);
+
+    const auto fresh = decode_pose_data_age(0x80);
+    EXPECT_TRUE(fresh.supported);
+    EXPECT_TRUE(fresh.valid);
+    EXPECT_EQ(fresh.milliseconds, 0U);
+
+    const auto delayed = decode_pose_data_age(0x93);
+    EXPECT_TRUE(delayed.supported);
+    EXPECT_TRUE(delayed.valid);
+    EXPECT_EQ(delayed.milliseconds, 19U);
+
+    const auto maximum = decode_pose_data_age(0xfe);
+    EXPECT_TRUE(maximum.valid);
+    EXPECT_EQ(maximum.milliseconds, 126U);
+
+    const auto invalid = decode_pose_data_age(0xff);
+    EXPECT_TRUE(invalid.supported);
+    EXPECT_FALSE(invalid.valid);
+    EXPECT_EQ(invalid.milliseconds, 127U);
 }
 
 TEST(SentryTimeSynchronizer, retainsDuplicateTimeAndUnwrapsThroughZero) {

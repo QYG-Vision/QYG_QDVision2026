@@ -156,6 +156,7 @@ bool ProtocolSentry::receive(rm_interfaces::msg::SerialReceiveData &data) {
   if (!decode(packet, data)) {
     return false;
   }
+  pose_timing_byte_.store(packet.check_byte);
   feedback_mode_.store(data.mode);
   return true;
 }

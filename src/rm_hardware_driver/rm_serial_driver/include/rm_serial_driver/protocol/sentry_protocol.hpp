@@ -79,7 +79,7 @@ public:
     Uint32Be mcu_timestamp;                 // 偏移 22～25：MCU 时间戳，ms
     Float32Be yaw_actual_vel_rad_s;         // 偏移 26～29：小 yaw 实际速度
     Float32Be pitch_actual_vel_rad_s;       // 偏移 30～33：pitch 实际速度
-    uint8_t check_byte = 0;                 // 偏移 34：预留校验位
+    uint8_t check_byte = 0;                 // 偏移 34：姿态年龄扩展，旧协议填 0
     uint8_t tail_byte = 0x0d;               // 偏移 35：帧尾
   };
 
@@ -87,6 +87,7 @@ public:
   static_assert(offsetof(ReceivePacket, roll) == 2);
   static_assert(offsetof(ReceivePacket, yaw_large) == 10);
   static_assert(offsetof(ReceivePacket, mcu_timestamp) == 22);
+  static_assert(offsetof(ReceivePacket, check_byte) == 34);
   static_assert(offsetof(ReceivePacket, tail_byte) == 35);
   static_assert(std::is_standard_layout_v<ReceivePacket>);
   static_assert(std::is_trivially_copyable_v<ReceivePacket>);
@@ -98,6 +99,12 @@ public:
   void send(const rm_interfaces::msg::GimbalCmd &data) override;
 
   bool receive(rm_interfaces::msg::SerialReceiveData &data) override;
+
+  /**
+   * @brief 获取最近一帧反馈中的姿态年龄扩展字节。
+   * @return 反馈帧偏移 34 的原始值；0 表示旧协议不支持年龄扩展。
+   */
+  uint8_t get_pose_timing_byte() const noexcept { return pose_timing_byte_.load(); }
 
   /**
    * @brief 将 ROS 控制消息编码为字段明确的 40 字节线路帧。
@@ -125,6 +132,7 @@ public:
 private:
   FixedPacketTool<sizeof(ReceivePacket)>::SharedPtr packet_tool_;
   std::atomic<uint8_t> feedback_mode_{0};
+  std::atomic<uint8_t> pose_timing_byte_{0};
 };
 }  // namespace qd::serial_driver::protocol
 
