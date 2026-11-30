@@ -180,19 +180,6 @@ bool Solver::plan_mpc(const rm_interfaces::msg::Target& target,
     const double yaw_error = std::abs(
         reduced_angle(yaw[fire_index] - yaw_mpc_->sample_at(fire_index).position));
     command.fire_advice = yaw_error_min_ <= yaw_error && yaw_error <= yaw_error_max_;
-    // 安全联锁：整个预测窗口存在换板，或相邻轮次选板变化时，禁止开火。
-    const auto& indices = mpc_debug_.armor_indices;
-    const bool window_switch = std::adjacent_find(
-        indices.begin(), indices.end(), [](int lhs, int rhs) { return lhs != rhs; }
-    ) != indices.end();
-    const bool selection_switch = previous_armor_index_
-        && (previous_target_id_ != target.id
-            || *previous_armor_index_ != mpc_debug_.selected_armor_index);
-    if (window_switch || selection_switch) {
-        command.fire_advice = false;
-    }
-    previous_armor_index_ = mpc_debug_.selected_armor_index;
-    previous_target_id_ = target.id;
     // 实际反馈仅用于误差诊断，不作为规划或开火门槛。
     if (feedback_) {
         command.yaw_diff = std::remainder(command.yaw - feedback_->yaw, 2.0 * M_PI);

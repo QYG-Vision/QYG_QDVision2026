@@ -163,8 +163,6 @@ rm_interfaces::msg::GimbalCmd Solver::solve(
         }
     }
     if (!valid_target) {
-        previous_armor_index_.reset();
-        previous_target_id_.clear();
         rm_interfaces::msg::GimbalCmd invalid;
         invalid.header = target.header;
         invalid.id = target.id;
@@ -180,8 +178,6 @@ rm_interfaces::msg::GimbalCmd Solver::solve(
     gimbal_cmd.bullet_speed = get_bullet_speed();
     gimbal_cmd.target_v_yaw = target.v_yaw;
     if (!plan_mpc(target, current_time, gimbal_cmd)) {
-        previous_armor_index_.reset();
-        previous_target_id_.clear();
         gimbal_cmd.reference_valid = false;
         gimbal_cmd.fire_advice = false;
     }

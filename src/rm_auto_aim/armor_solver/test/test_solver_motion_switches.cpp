@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <memory>
 
 #include "armor_solver/armor_solver.hpp"
@@ -18,7 +19,8 @@ protected:
         options.parameter_overrides({
             rclcpp::Parameter("solver.use_armor_top", true),
             rclcpp::Parameter("solver.use_ballistic_compensation", false),
-            rclcpp::Parameter("solver.compensator_type", "ideal")});
+            rclcpp::Parameter("solver.compensator_type", "ideal"),
+            rclcpp::Parameter("solver.mpc.yaw_error_max", 100.0)});
         node_ = std::make_shared<rclcpp::Node>("solver_mpc_test", options);
         node_->declare_parameter("gimble_frame", "gimbal_link");
         solver_ = std::make_unique<Solver>(node_);
@@ -162,10 +164,15 @@ TEST_F(SolverMotionSwitches, windowUsesNearestPlateAtEachSample) {
     EXPECT_NEAR(command.yaw, plan->position + anchor, 1e-5);
     EXPECT_NEAR(command.yaw_vel_rad_s, plan->velocity, 1e-4);
     EXPECT_NEAR(command.yaw_acc_rad_s2, plan->acceleration, 1e-3);
-    EXPECT_FALSE(command.fire_advice);
+    const auto& indices = solver_->get_mpc_debug().armor_indices;
+    const bool has_switch = std::adjacent_find(
+        indices.begin(), indices.end(), [](int lhs, int rhs) { return lhs != rhs; }
+    ) != indices.end();
+    EXPECT_TRUE(has_switch);
+    EXPECT_TRUE(command.fire_advice);
 }
 
-TEST_F(SolverMotionSwitches, inhibitsFireWhenSelectionChangesBetweenPlans) {
+TEST_F(SolverMotionSwitches, allowsFireWhenSelectionChangesBetweenPlans) {
     ASSERT_TRUE(solve().reference_valid);
     target_.yaw = M_PI / 2.0;
 
@@ -173,18 +180,19 @@ TEST_F(SolverMotionSwitches, inhibitsFireWhenSelectionChangesBetweenPlans) {
 
     ASSERT_TRUE(command.reference_valid) << command.reference_status;
     EXPECT_EQ(solver_->get_mpc_debug().selected_armor_index, 3);
-    EXPECT_FALSE(command.fire_advice);
+    EXPECT_TRUE(command.fire_advice);
 }
 
-TEST_F(SolverMotionSwitches, inhibitsFireWhenTargetIdentityChanges) {
+TEST_F(SolverMotionSwitches, allowsFireWhenTargetIdentityChanges) {
     ASSERT_TRUE(solve().reference_valid);
     target_.id = "4";
 
     const auto command = solve();
 
     ASSERT_TRUE(command.reference_valid) << command.reference_status;
-    EXPECT_FALSE(command.fire_advice);
+    EXPECT_TRUE(command.fire_advice);
 }
+
 TEST_F(SolverMotionSwitches, acceptsInclusiveYawBoundsWithoutPitchGate) {
     rclcpp::NodeOptions options;
     options.parameter_overrides({

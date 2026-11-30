@@ -53,7 +53,7 @@
         position_weight: 9000000.0
         velocity_weight: 0.0
         acceleration_weight: 1.0
-        #开火建议（切板不开火）
+        # 开火建议（切板不额外抑制开火）
         yaw_error_min: 0.0         # 第52点 yaw 规划误差绝对值下限，rad（含边界）
         yaw_error_max: 0.003       # 第52点 yaw 规划误差绝对值上限，rad（含边界）
         max_iterations: 10          # 最大迭代次数
