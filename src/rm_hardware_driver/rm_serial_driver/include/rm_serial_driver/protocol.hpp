@@ -56,6 +56,12 @@ public:
     // Receive data from serial port
     virtual bool receive(rm_interfaces::msg::SerialReceiveData& data) = 0;
 
+    /**
+     * @brief 获取最近一帧合法反馈中的姿态年龄扩展字节。
+     * @return 反馈帧偏移 30 的原始值；0 表示旧协议未提供年龄。
+     */
+    uint8_t get_pose_timing_byte() const noexcept { return pose_timing_byte_.load(); }
+
     // Create subscriptions for SerialDriverNode
     virtual std::vector<rclcpp::SubscriptionBase::SharedPtr>
     getSubscriptions(rclcpp::Node::SharedPtr node) = 0;
@@ -106,12 +112,14 @@ protected:
         if (!v2::decode(frame, data)) {
             return false;
         }
+        pose_timing_byte_.store(frame[30]);
         feedback_mode_.store(data.mode);
         return true;
     }
 
 private:
     std::atomic<uint8_t> feedback_mode_{0};
+    std::atomic<uint8_t> pose_timing_byte_{0};
     std::set<std::string> warned_unknown_ids_;
 };
 

@@ -5,11 +5,13 @@
 #include <vector>
 
 #include "gtest/gtest.h"
+#include "rm_serial_driver/feedback_pose_timing.hpp"
 #include "rm_serial_driver/protocol.hpp"
 #include "rm_utils/time_synchronizer.hpp"
 
 namespace {
 namespace v2 = qd::serial_driver::v2;
+using qd::serial_driver::decode_pose_data_age;
 
 class TestProtocol : public qd::serial_driver::protocol::Protocol {
 public:
@@ -158,6 +160,55 @@ TEST(ProtocolEncoding, decodes32ByteGoldenFeedbackAndRejectsWithoutMutation) {
     }
     ASSERT_TRUE(protocol.decodeFeedback(FEEDBACK, data));
     EXPECT_EQ(data, original);
+}
+
+TEST(ProtocolEncoding, validatesAndExposesPoseAgeByte) {
+    TestProtocol protocol;
+    rm_interfaces::msg::SerialReceiveData data;
+
+    for (const uint8_t timing_byte : {uint8_t{0x00}, uint8_t{0x80}, uint8_t{0x93},
+                                      uint8_t{0xfe}, uint8_t{0xff}}) {
+        auto frame = FEEDBACK;
+        frame[30] = timing_byte;
+        ASSERT_TRUE(protocol.decodeFeedback(frame, data));
+        EXPECT_EQ(protocol.get_pose_timing_byte(), timing_byte);
+    }
+
+    for (const uint8_t reserved : {uint8_t{0x01}, uint8_t{0x40}, uint8_t{0x7f}}) {
+        auto frame = FEEDBACK;
+        frame[30] = reserved;
+        EXPECT_FALSE(protocol.decodeFeedback(frame, data));
+        EXPECT_EQ(protocol.get_pose_timing_byte(), 0xff);
+    }
+}
+
+TEST(PoseDataAge, supportsLegacyTaggedAndInvalidAge) {
+    const auto legacy = decode_pose_data_age(0x00);
+    EXPECT_FALSE(legacy.supported);
+    EXPECT_TRUE(legacy.valid);
+    EXPECT_EQ(legacy.milliseconds, 0U);
+
+    const auto fresh = decode_pose_data_age(0x80);
+    EXPECT_TRUE(fresh.supported);
+    EXPECT_TRUE(fresh.valid);
+    EXPECT_EQ(fresh.milliseconds, 0U);
+
+    const auto delayed = decode_pose_data_age(0x93);
+    EXPECT_TRUE(delayed.supported);
+    EXPECT_TRUE(delayed.valid);
+    EXPECT_EQ(delayed.milliseconds, 19U);
+
+    const auto maximum = decode_pose_data_age(0xfe);
+    EXPECT_TRUE(maximum.valid);
+    EXPECT_EQ(maximum.milliseconds, 126U);
+
+    const auto invalid = decode_pose_data_age(0xff);
+    EXPECT_TRUE(invalid.supported);
+    EXPECT_FALSE(invalid.valid);
+    EXPECT_EQ(invalid.milliseconds, 127U);
+
+    EXPECT_FALSE(decode_pose_data_age(0x01).valid);
+    EXPECT_FALSE(decode_pose_data_age(0x7f).valid);
 }
 
 TEST(ProtocolEncoding, energyModesCannotSendValidReferences) {

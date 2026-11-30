@@ -71,6 +71,9 @@ if(BUILD_TESTING)
   ament_add_gtest(test_solver_motion_switches test/test_solver_motion_switches.cpp)
   target_link_libraries(test_solver_motion_switches ${PROJECT_NAME})
 
+  ament_add_gtest(test_yaw_timestamp_alignment test/test_yaw_timestamp_alignment.cpp)
+  target_link_libraries(test_yaw_timestamp_alignment ${PROJECT_NAME})
+
 endif()
 
 #############

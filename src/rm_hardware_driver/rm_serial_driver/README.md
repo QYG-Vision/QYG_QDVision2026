@@ -2,9 +2,9 @@
 
 FYT视觉24赛季串口通信模块
 
-## QD26 V2 协议
+## QD26 V2/V3 协议
 
-UART 默认 921600 bit/s，8N1；视觉发送 40 字节，接收 32 字节，帧头 `0xFE`，帧尾 `0x0D`。
+UART 默认 921600 bit/s，8N1；视觉发送 40 字节，接收 V3 32 字节状态帧，帧头 `0xFE`，帧尾 `0x0D`。
 所有物理量均为大端 IEEE 754 float32 直接值，不乘除 100。角度使用 rad，角速度使用 rad/s，
 角加速度使用 rad/s²，距离为 m，弹速为 m/s；pitch 向下为正，yaw 向左为正。
 四个规划导数和两个实际角速度全部保留，模式、编号、标志位及 uint32 毫秒时间戳仍为整数。
@@ -18,6 +18,13 @@ UART 默认 921600 bit/s，8N1；视觉发送 40 字节，接收 32 字节，帧
 MCU 毫秒时间戳映射支持回绕，0 也是合法 tick，重复快照保持原时间。
 完整协议见 [电控对接协议](../../../infantry-cwr串口协议_电控对接.md)。
 
+反馈帧偏移 30（第 31 字节）是姿态年龄扩展：`0x00` 表示旧协议，
+`0x80`～`0xFE` 表示组包时 INS 快照年龄 0～126 ms，`0xFF` 表示姿态无效或
+年龄超限，`0x01`～`0x7F` 为保留值并拒绝整帧。`mcu_timestamp` 已经是
+roll、pitch、yaw 和实际角速度共享的快照源时刻，因此 TF 直接使用同步后的
+`mcu_timestamp`，不会再次减去年龄。
+重复发送同一快照时保留相同的 ROS 消息时间，但不重复广播同时间戳 TF。
+
 ## qd::SerialDriverNode
 
 串口驱动节点
@@ -25,6 +32,7 @@ MCU 毫秒时间戳映射支持回绕，0 也是合法 tick，重复快照保持
 ### 发布话题
 
 *  `serial/receive` (`rm_interfaces/msg/SerialReceiveData`) - 下位机发送到上位机的数据
+*  `serial/yaw_data_age_ms` (`std_msgs/msg/Float64`) - 组包时姿态快照年龄，单位 ms；NaN 为旧协议，127 为无效
 *  `tf` (`geometry_msgs/msg/TransformStamped`) - 云台的tf变换
   
 ### Subscribed Topics

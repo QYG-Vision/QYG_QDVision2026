@@ -25,6 +25,7 @@
   <depend>visualization_msgs</depend>
   <depend>rm_interfaces</depend>
   <depend>rm_utils</depend>
+  <depend>std_msgs</depend>
   <depend>std_srvs</depend>
 
   <test_depend>ament_lint_auto</test_depend>

@@ -98,13 +98,15 @@ CommandFrame encode(const Command& data, uint8_t id) {
 
 /**
  * @brief 校验并解码完整反馈，失败时不修改输出消息。
- * @param frame 完整的 32 字节状态帧，预留校验位尚未启用。
+ * @param frame 完整的 32 字节状态帧，偏移 30 为 V3 姿态年龄编码。
  * @param data 输出原协议正方向的姿态（rad）、角速度（rad/s）、弹速（m/s）与时间戳（ms）。
  * @return 帧头尾、模式及全部浮点字段合法时为 true。
  */
 template <typename Feedback>
 bool decode(const FeedbackFrame& frame, Feedback& data) {
-    if (frame.front() != 0xfe || frame.back() != 0x0d || frame[1] > 5) {
+    // 偏移 30 的 0x01～0x7F 为 V3 保留编码，不能按旧协议姿态接收。
+    if (frame.front() != 0xfe || frame.back() != 0x0d || frame[1] > 5
+        || (frame[30] > 0 && frame[30] < 0x80)) {
         return false;
     }
     constexpr std::array<unsigned, 6> OFFSETS{2, 6, 10, 14, 22, 26};
