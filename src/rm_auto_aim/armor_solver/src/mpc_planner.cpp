@@ -66,8 +66,7 @@ bool Solver::plan_mpc(const rm_interfaces::msg::Target& target,
     };
     if (!mpc_enabled_) return reject("mpc_disabled");
     if (mpc_config_.horizon != 100 || mpc_config_.dt != 0.01
-        || !std::isfinite(yaw_error_min_) || !std::isfinite(yaw_error_max_)
-        || yaw_error_min_ < 0.0 || yaw_error_max_ < yaw_error_min_) {
+        || !std::isfinite(fire_thresh_) || fire_thresh_ <= 0.0) {
         return reject("invalid_mpc_config");
     }
     const double age = (now - rclcpp::Time(target.header.stamp,
@@ -175,11 +174,12 @@ bool Solver::plan_mpc(const rm_interfaces::msg::Target& target,
     command.pitch_vel_rad_s = pitch_plan->velocity;
     command.yaw_acc_rad_s2 = yaw_plan->acceleration;
     command.pitch_acc_rad_s2 = pitch_plan->acceleration;
-    // 中点后2拍的 yaw 参考与规划误差须落在闭区间内，单位 rad。
+    // 与原济瞄 plan.fire 一致：第 52 点两轴规划误差范数小于阈值时建议开火。
     const int fire_index = half + 2;
-    const double yaw_error = std::abs(
-        reduced_angle(yaw[fire_index] - yaw_mpc_->sample_at(fire_index).position));
-    command.fire_advice = yaw_error_min_ <= yaw_error && yaw_error <= yaw_error_max_;
+    command.fire_advice = std::hypot(
+        yaw[fire_index] - yaw_mpc_->sample_at(fire_index).position,
+        pitch[fire_index] - pitch_mpc_->sample_at(fire_index).position)
+        < fire_thresh_;
     // 实际反馈仅用于误差诊断，不作为规划或开火门槛。
     if (feedback_) {
         command.yaw_diff = std::remainder(command.yaw - feedback_->yaw, 2.0 * M_PI);
