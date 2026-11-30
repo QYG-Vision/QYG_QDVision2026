@@ -53,9 +53,9 @@
         position_weight: 9000000.0
         velocity_weight: 0.0
         acceleration_weight: 1.0
-        # 开火建议（切板不额外抑制开火）
-        yaw_error_min: 0.0         # 第52点 yaw 规划误差绝对值下限，rad（含边界）
-        yaw_error_max: 0.003       # 第52点 yaw 规划误差绝对值上限，rad（含边界）
+        # 开火建议
+        yaw_error_min: 0.00000        # 第52点 yaw 规划误差绝对值下限，rad（含边界）
+        yaw_error_max: 0.5      # 第52点 yaw 规划误差绝对值上限，rad（含边界）
         max_iterations: 10          # 最大迭代次数
         feedback_timeout: 0.1       # 兼容旧参数；「方案选单」济瞄规划路径不以反馈年龄阻断输出
         target_timeout: 0.3         # 兼容旧参数；目标有效性由 tracking 判定
@@ -70,7 +70,7 @@
       # 原弧度值换成配置角度：degree = rad × 180 / π；读取时转回 rad = degree × π / 180
       # 目标相对于odom
       angle_offset: [
-        "0.01 3.0 -3.0 3.0 1.6 0.0",
+        "0.01 3.0 -3.0 3.0 1.8 0.0",
                          
 
       ]
