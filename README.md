@@ -134,71 +134,24 @@ ros2 launch rm_bringup bringup_SingleProcess.launch.py
 
 ## 四、自启动
 
-### Docker
-
-注释`docker-compose.yaml`里的`command`
-
-修改前
-```bash
-    command: bash
-    # command: ros2 launch foxglove_bridge foxglove_bridge_launch.xml # foxglove 调试
-    # command: bash -c "source /ros_ws/src/rm_upstart/rm_watch_dog.sh" # 自启动
-```
-
-修改后
-```bash
-    # command: bash
-    # command: ros2 launch foxglove_bridge foxglove_bridge_launch.xml # foxglove 调试
-    command: bash -c "source /ros_ws/src/rm_upstart/rm_watch_dog.sh" # 自启动
-```
-
-### Local
-
-- 编译程序后，进入rm_upstart文件夹
+在宿主机注册 systemd 服务，复用当前的 `rv_devel_` 容器，不重建容器或更改日常开发用的 Compose 配置。注册默认关闭，不会立即启动自瞄：
 
 ```bash
-cd rm_upstart
+sudo bash src/rm_upstart/register_service.sh
 ```
 
-- 修改**rm_watch_dog.sh**中的`NAMESPACE`（ros命名空间）、`NODE_NAMES`（需要看门狗监控的节点）和`WORKING_DIR` （代码路径）
-
-- 注册服务
-  
-```bash
-sudo chmod +x ./register_service.sh
-sudo ./register_service.sh
-
-# 正常时有如下输出
-# Creating systemd service file at /etc/systemd/system/rm.service...
-# Reloading systemd daemon...
-# Enabling service rm.service...
-# Starting service rm.service...
-# Service rm.service has been registered and started.
-```
-
-- 查看程序状态
+在 VS Code 仓库终端中用根目录的 `./vision` 命令控制。打开工作区后，VS Code 会自动在专用前台终端跟随服务日志；开机时如果 VS Code 尚未打开，日志仍保存在 systemd journal。首次打开工作区时需允许运行该任务：
 
 ```bash
-systemctl status rm
+./vision as          # 只切换开机自启动，不改变当前自瞄状态
+./vision aim         # 只切换当前自瞄，不改变开机自启动；启动时显示日志
+./vision aim on      # 只启动当前自瞄
+./vision aim off     # 只停止当前自瞄
+./vision logs        # 只查看日志；按 Ctrl+C 回到终端，不会停止自瞄
+./vision status      # 查看开机自启动、当前服务和容器状态
 ```
 
-- 查看终端输出
-
-```
-查看screen.output或qd2026-log下的日志
-```  
-
-- 关闭程序
-
-```bash
-systemctl stop rm
-```
-
-- 取消自启动
-
-```bash
-systemctl disable rm
-```
+服务运行在宿主机 systemd 中，脚本随仓库迁移；它只复用现有开发容器，不创建或重建容器。自瞄由 `src/rm_upstart/start_vision.sh` 启动；`vision_supervisor.py` 负责本服务进程的停止和退出清理。`rm_watch_dog.sh` 是旧的 heartbeat 看门狗入口，不由新服务调用。
 
 
 ## 开源许可证

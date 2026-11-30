@@ -1,6 +1,7 @@
-.vscode/
+.vscode/*
+!.vscode/tasks.json
 .cache/
-.vscode/
+/core.*
 .claude/
 # 编译产物
 build/

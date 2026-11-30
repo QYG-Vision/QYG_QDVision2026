@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# VS Code 终端入口：启动并前台显示服务日志，或单独控制服务。
+set -euo pipefail
+
+repo_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+controller="$repo_dir/src/rm_upstart/autostart.sh"
+
+start_and_follow() {
+    bash "$controller" verify-service
+    bash "$controller" check
+    sudo systemctl start rm.service
+    printf '自瞄已启动，正在前台显示日志。按 Ctrl+C 只停止当前自瞄。\n'
+    trap 'printf "\n正在停止当前自瞄...\n"; sudo systemctl stop rm.service; exit 130' INT
+    journalctl --follow --lines=80 --unit=rm.service
+}
+
+case "${1:-}" in
+    as|autostart)
+        mode="${2:-toggle}"
+        if [[ "$mode" == toggle ]]; then
+            if systemctl is-enabled --quiet rm.service; then
+                mode=off
+            else
+                mode=on
+            fi
+        fi
+        case "$mode" in
+            on|off) exec bash "$controller" "$mode" ;;
+            *) echo "用法：$0 as [on|off|toggle]" >&2; exit 2 ;;
+        esac
+        ;;
+    aim)
+        bash "$controller" verify-service
+        mode="${2:-toggle}"
+        if [[ "$mode" == toggle ]]; then
+            if systemctl is-active --quiet rm.service; then
+                mode=off
+            else
+                mode=on
+            fi
+        fi
+        case "$mode" in
+            on|start) start_and_follow ;;
+            off|stop) exec sudo systemctl stop rm.service ;;
+            *) echo "用法：$0 aim [on|off|toggle]" >&2; exit 2 ;;
+        esac
+        ;;
+    start|on)
+        start_and_follow
+        ;;
+    stop|off)
+        bash "$controller" verify-service
+        exec sudo systemctl stop rm.service
+        ;;
+    logs)
+        exec journalctl --follow --lines=80 --unit=rm.service
+        ;;
+    status)
+        exec bash "$controller" status
+        ;;
+    *)
+        echo "用法：$0 {as [on|off]|aim [on|off]|start|stop|logs|status}" >&2
+        echo '  as     切换开机自启动；不改变当前自瞄状态' >&2
+        echo '  aim    切换当前自瞄；不改变开机自启动' >&2
+        echo '  start  启动当前自瞄并在终端显示日志' >&2
+        echo '  stop   停止当前自瞄，不改变开机自启动' >&2
+        echo '  logs   前台查看日志；Ctrl+C 只退出日志查看' >&2
+        echo '  status 查看自启动、服务和容器状态' >&2
+        exit 2
+        ;;
+esac
