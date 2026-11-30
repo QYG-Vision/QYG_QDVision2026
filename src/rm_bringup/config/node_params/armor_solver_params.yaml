@@ -10,8 +10,8 @@
 
     ekf:
       lmtd_top_model:
-        q_pos_v: 100.0
-        q_orientation_yaw_v: 400.0
+        q_pos_v: 50.0
+        q_orientation_yaw_v: 200.0
 
       armor_model:
         q_x: 0.01
@@ -59,7 +59,7 @@
         feedback_timeout: 0.1       # 兼容旧参数；济瞄规划路径不以反馈年龄阻断输出
         target_timeout: 0.3         # 兼容旧参数；目标有效性由 tracking 判定
         yaw:
-          max_acceleration: 1000.0 # rad/s²
+          max_acceleration: 80.0 # rad/s²
         pitch:
           max_acceleration: 100.0 # rad/s²
 
@@ -67,7 +67,7 @@
       # 原弧度值换成配置角度：degree = rad × 180 / π；读取时转回 rad = degree × π / 180
       # 目标相对于odom
       angle_offset: [
-        "0.0 6.0 -1.0 1.0 0.0 0.0",
+        "0.01 6.0 -3.0 3.0 1.2 -1.2",
                          
 
       ]
