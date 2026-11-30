@@ -126,6 +126,49 @@ namespace {
         EXPECT_EQ(tracker_->tracker_state, TrackerState::TRACKING);
     }
 
+    TEST_F(TrackerPredictionTest, rejects_far_same_id_observation_in_both_models) {
+        const auto initial_target = tracker_->target_state;
+        const auto initial_armor = tracker_->armor_state;
+        initial_frame_->armors.front().pose.position.x += 2.0;
+
+        tracker_->update(initial_frame_);
+
+        EXPECT_NEAR(tracker_->target_state(0), initial_target(0) + dt_, 1e-10);
+        EXPECT_NEAR(tracker_->armor_state(0), initial_armor(0) + dt_, 1e-10);
+        EXPECT_EQ(tracker_->tracker_state, TrackerState::TEMP_LOST);
+    }
+
+    TEST_F(TrackerPredictionTest, accepts_a_valid_adjacent_armor) {
+        const double expected_yaw = tracker_->target_state(6) + 0.2 * dt_;
+        const double adjacent_yaw = expected_yaw + M_PI / 2.0;
+        auto& armor = initial_frame_->armors.front();
+        armor.pose.position.x = tracker_->target_state(0) + dt_
+            - tracker_->target_state(8) * std::cos(adjacent_yaw);
+        armor.pose.position.y = tracker_->target_state(2) - 0.5 * dt_
+            - tracker_->target_state(8) * std::sin(adjacent_yaw);
+        tf2::Quaternion orientation;
+        orientation.setRPY(0.0, 0.0, adjacent_yaw);
+        armor.pose.orientation = tf2::toMsg(orientation);
+
+        tracker_->update(initial_frame_);
+
+        EXPECT_NEAR(tracker_->target_state(6), expected_yaw, 1e-10);
+        EXPECT_EQ(tracker_->tracker_state, TrackerState::TRACKING);
+    }
+
+    TEST_F(TrackerPredictionTest, rejects_yaw_outside_every_candidate_gate) {
+        const auto initial_target = tracker_->target_state;
+        tf2::Quaternion orientation;
+        orientation.setRPY(0.0, 0.0, M_PI / 4.0 + 0.2 * dt_);
+        initial_frame_->armors.front().pose.orientation = tf2::toMsg(orientation);
+
+        tracker_->update(initial_frame_);
+
+        EXPECT_NEAR(tracker_->target_state(0), initial_target(0) + dt_, 1e-10);
+        EXPECT_NEAR(tracker_->target_state(6), initial_target(6) + 0.2 * dt_, 1e-10);
+        EXPECT_EQ(tracker_->tracker_state, TrackerState::TEMP_LOST);
+    }
+
     TEST_F(TrackerPredictionTest, still_updates_a_stationary_matching_armor) {
         tracker_->target_state(1) = 0.0;
         tracker_->target_state(3) = 0.0;

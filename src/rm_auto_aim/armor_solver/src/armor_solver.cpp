@@ -67,7 +67,8 @@ Solver::Solver(std::weak_ptr<rclcpp::Node> n): node_(n) {
     mpc_config_.acceleration_weight =
         node->declare_parameter("solver.mpc.acceleration_weight", 1.0);
     mpc_config_.max_iterations = node->declare_parameter("solver.mpc.max_iterations", 10);
-    fire_thresh_ = node->declare_parameter("solver.mpc.fire_thresh", 0.003);
+    yaw_error_min_ = node->declare_parameter("solver.mpc.yaw_error_min", 0.0);
+    yaw_error_max_ = node->declare_parameter("solver.mpc.yaw_error_max", 0.003);
     feedback_timeout_ = node->declare_parameter("solver.mpc.feedback_timeout", 0.1);
     target_timeout_ = node->declare_parameter("solver.mpc.target_timeout", 0.3);
     mpc_config_.max_acceleration =
@@ -162,6 +163,8 @@ rm_interfaces::msg::GimbalCmd Solver::solve(
         }
     }
     if (!valid_target) {
+        previous_armor_index_.reset();
+        previous_target_id_.clear();
         rm_interfaces::msg::GimbalCmd invalid;
         invalid.header = target.header;
         invalid.id = target.id;
@@ -177,6 +180,8 @@ rm_interfaces::msg::GimbalCmd Solver::solve(
     gimbal_cmd.bullet_speed = get_bullet_speed();
     gimbal_cmd.target_v_yaw = target.v_yaw;
     if (!plan_mpc(target, current_time, gimbal_cmd)) {
+        previous_armor_index_.reset();
+        previous_target_id_.clear();
         gimbal_cmd.reference_valid = false;
         gimbal_cmd.fire_advice = false;
     }

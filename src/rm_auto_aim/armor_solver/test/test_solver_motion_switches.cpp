@@ -162,5 +162,61 @@ TEST_F(SolverMotionSwitches, windowUsesNearestPlateAtEachSample) {
     EXPECT_NEAR(command.yaw, plan->position + anchor, 1e-5);
     EXPECT_NEAR(command.yaw_vel_rad_s, plan->velocity, 1e-4);
     EXPECT_NEAR(command.yaw_acc_rad_s2, plan->acceleration, 1e-3);
+    EXPECT_FALSE(command.fire_advice);
 }
+
+TEST_F(SolverMotionSwitches, inhibitsFireWhenSelectionChangesBetweenPlans) {
+    ASSERT_TRUE(solve().reference_valid);
+    target_.yaw = M_PI / 2.0;
+
+    const auto command = solve();
+
+    ASSERT_TRUE(command.reference_valid) << command.reference_status;
+    EXPECT_EQ(solver_->get_mpc_debug().selected_armor_index, 3);
+    EXPECT_FALSE(command.fire_advice);
+}
+
+TEST_F(SolverMotionSwitches, inhibitsFireWhenTargetIdentityChanges) {
+    ASSERT_TRUE(solve().reference_valid);
+    target_.id = "4";
+
+    const auto command = solve();
+
+    ASSERT_TRUE(command.reference_valid) << command.reference_status;
+    EXPECT_FALSE(command.fire_advice);
+}
+TEST_F(SolverMotionSwitches, acceptsInclusiveYawBoundsWithoutPitchGate) {
+    rclcpp::NodeOptions options;
+    options.parameter_overrides({
+        rclcpp::Parameter("solver.use_ballistic_compensation", false),
+        rclcpp::Parameter("solver.mpc.yaw_error_min", 0.0),
+        rclcpp::Parameter("solver.mpc.yaw_error_max", 0.0)});
+    auto node = std::make_shared<rclcpp::Node>("solver_yaw_bounds_test", options);
+    node->declare_parameter("gimble_frame", "gimbal_link");
+    Solver solver(node);
+    target_.dz_list = {1.0, 1.0, 1.0, 1.0};
+
+    const auto command = solver.solve(target_, now_, buffer_);
+
+    ASSERT_TRUE(command.reference_valid) << command.reference_status;
+    EXPECT_NE(command.pitch, 0.0);
+    EXPECT_TRUE(command.fire_advice);
+}
+
+TEST_F(SolverMotionSwitches, inhibitsFireBelowYawLowerBound) {
+    rclcpp::NodeOptions options;
+    options.parameter_overrides({
+        rclcpp::Parameter("solver.use_ballistic_compensation", false),
+        rclcpp::Parameter("solver.mpc.yaw_error_min", 0.001),
+        rclcpp::Parameter("solver.mpc.yaw_error_max", 0.003)});
+    auto node = std::make_shared<rclcpp::Node>("solver_yaw_min_test", options);
+    node->declare_parameter("gimble_frame", "gimbal_link");
+    Solver solver(node);
+
+    const auto command = solver.solve(target_, now_, buffer_);
+
+    ASSERT_TRUE(command.reference_valid) << command.reference_status;
+    EXPECT_FALSE(command.fire_advice);
+}
+
 } // namespace qd::auto_aim
