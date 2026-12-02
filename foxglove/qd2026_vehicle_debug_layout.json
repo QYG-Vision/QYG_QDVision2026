@@ -124,13 +124,13 @@
     },
     "Plot!qdangle01": {
       "paths": [
-        { "value": "/serial/receive.yaw", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/serial/receive.pitch", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/serial/receive.roll", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/follow_test/armor_cmd_gimbal.exp_yaw", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/follow_test/armor_cmd_gimbal.exp_pitch", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/follow_test/armor_cmd_gimbal.yaw_diff", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/follow_test/armor_cmd_gimbal.pitch_diff", "enabled": true, "timestampMethod": "receiveTime" }
+        { "value": "/serial/receive.yaw", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/serial/receive.pitch", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/serial/receive.roll", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/cmd_gimbal.exp_yaw", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/cmd_gimbal.exp_pitch", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/cmd_gimbal.yaw_diff", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/cmd_gimbal.pitch_diff", "enabled": true, "timestampMethod": "headerStamp" }
       ],
       "minYValue": "",
       "maxYValue": "",
@@ -154,14 +154,14 @@
     },
     "Plot!qdtargetp1": {
       "paths": [
-        { "value": "/armor_solver/target.position.x", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/armor_solver/target.position.y", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/armor_solver/target.position.z", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/armor_solver/target.velocity.x", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/armor_solver/target.velocity.y", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/armor_solver/target.velocity.z", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/armor_solver/target.yaw", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/armor_solver/target.v_yaw", "enabled": true, "timestampMethod": "receiveTime" }
+        { "value": "/armor_solver/target.position.x", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/target.position.y", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/target.position.z", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/target.velocity.x", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/target.velocity.y", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/target.velocity.z", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/target.yaw", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/target.v_yaw", "enabled": true, "timestampMethod": "headerStamp" }
       ],
       "minYValue": "",
       "maxYValue": "",
@@ -216,7 +216,7 @@
       "foxglovePanelTitle": "相机分辨率与内参"
     },
     "RawMessages!qdcommand1": {
-      "topicPath": "/follow_test/armor_cmd_gimbal",
+      "topicPath": "/armor_solver/cmd_gimbal",
       "diffTopicPath": "",
       "diffMethod": "custom",
       "diffEnabled": false,

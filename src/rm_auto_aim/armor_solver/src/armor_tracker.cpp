@@ -36,6 +36,7 @@ Tracker::Tracker(double max_match_distance, double max_match_yaw_diff):
     state_machine_(qd::utils::VisionStateMachine::getInstance()) {}
 
 void Tracker::init(const Armors::SharedPtr& armors_msg) noexcept {
+    has_measurement_ = false;
     if (armors_msg->armors.empty()) {
         return;
     }
@@ -70,6 +71,7 @@ void Tracker::init(const Armors::SharedPtr& armors_msg) noexcept {
 
 void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
     utils::AutoTimer timer("armor_solver", "Tracker::update");
+    has_measurement_ = false;
     // 丢检帧也要推进两个运动模型，避免旧状态配上新时间戳后形成指令平台。
     updateArmorStateEKF(armors_msg);
 
@@ -84,6 +86,7 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
     double best_area = 0;
     Armor best_armor;
     double best_yaw_diff = DBL_MAX;
+    Eigen::Vector4d best_measurement = Eigen::Vector4d::Zero();
 
     for (const auto& armor: armors_msg->armors) {
         if (armor.number != tracked_id) {
@@ -145,6 +148,7 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
             best_area = armor.area;
             best_armor = armor;
             best_yaw_diff = min_yaw_diff;
+            best_measurement = measurement_candidate;
         }
     }
 
@@ -156,6 +160,8 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
 
     tracked_armor = best_armor;
     choose_yaw_diff = best_yaw_diff;
+    measurement = best_measurement;
+    has_measurement_ = true;
 
     // 状态约束
     target_state(5) = 0.0; // v_zc 始终为 0

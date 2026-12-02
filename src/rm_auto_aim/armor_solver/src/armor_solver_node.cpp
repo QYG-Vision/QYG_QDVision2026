@@ -180,6 +180,8 @@ void ArmorSolverNode::timerCallback() {
 
     // Init message
     rm_interfaces::msg::GimbalCmd control_msg;
+    control_msg.header.stamp = this->now();
+    control_msg.header.frame_id = target_frame_;
     control_msg.yaw_diff = 0;
     control_msg.pitch_diff = 0;
     control_msg.distance = -1;
@@ -658,7 +660,6 @@ bool ArmorSolverNode::processArmors(
     );
 
     // Init message
-    rm_interfaces::msg::Measurement measure_msg;
     rm_interfaces::msg::Target target_msg;
     rclcpp::Time time = armors_msg->header.stamp;
     target_msg.header.stamp = time;
@@ -725,7 +726,9 @@ bool ArmorSolverNode::processArmors(
         }
     }
 
-    if (target_msg.tracking) {
+    if (target_msg.tracking && tracker_->has_measurement()) {
+        rm_interfaces::msg::Measurement measure_msg;
+        measure_msg.header = target_msg.header;
         const auto& tracked_pose = tracker_->tracked_armor.pose;
         tf2::Quaternion tracked_q;
         tf2::fromMsg(tracked_pose.orientation, tracked_q);
@@ -746,7 +749,9 @@ bool ArmorSolverNode::processArmors(
         measure_pub_->publish(
             std::make_unique<rm_interfaces::msg::Measurement>(std::move(measure_msg))
         );
+    }
 
+    if (target_msg.tracking) {
         // Store and Publish the target_msg
         // Fill target message
         const auto& state = tracker_->target_state;

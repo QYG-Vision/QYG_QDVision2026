@@ -68,6 +68,7 @@ namespace {
         EXPECT_NEAR(tracker_->armor_state(0), initial_armor(0) + dt_, 1e-10);
         EXPECT_NEAR(tracker_->armor_state(2), initial_armor(2) - 0.5 * dt_, 1e-10);
         EXPECT_TRUE(tracker_->measurement.isApprox(initial_measurement));
+        EXPECT_FALSE(tracker_->has_measurement());
         EXPECT_EQ(tracker_->tracker_state, TrackerState::TEMP_LOST);
     }
 
@@ -124,7 +125,33 @@ namespace {
 
         EXPECT_TRUE(tracker_->target_state.isApprox(initial_target, 1e-10));
         EXPECT_TRUE(tracker_->armor_state.isApprox(initial_armor, 1e-10));
+        EXPECT_TRUE(tracker_->has_measurement());
         EXPECT_EQ(tracker_->tracker_state, TrackerState::TRACKING);
+    }
+
+    TEST_F(TrackerPredictionTest, debug_measurement_matches_the_selected_largest_armor) {
+        auto other_armor = initial_frame_->armors.front();
+        other_armor.area = 50.0;
+        other_armor.pose.position.y = -0.26;
+        other_armor.pose.orientation.z = std::sin(M_PI / 4.0);
+        other_armor.pose.orientation.w = std::cos(M_PI / 4.0);
+        initial_frame_->armors.push_back(other_armor);
+
+        tracker_->update(initial_frame_);
+
+        ASSERT_TRUE(tracker_->has_measurement());
+        const auto& position = tracker_->tracked_armor.pose.position;
+        EXPECT_DOUBLE_EQ(tracker_->tracked_armor.area, 100.0);
+        EXPECT_NEAR(tracker_->measurement(0), std::atan2(position.y, position.x), 1e-10);
+        EXPECT_NEAR(
+            tracker_->measurement(2),
+            std::sqrt(position.x * position.x + position.y * position.y + position.z * position.z),
+            1e-10
+        );
+        EXPECT_NEAR(tracker_->measurement(3), 0.0, 1e-10);
+
+        tracker_->update(std::make_shared<Tracker::Armors>());
+        EXPECT_FALSE(tracker_->has_measurement());
     }
 
     TEST_F(TrackerPredictionTest, corrects_rotation_from_a_matching_armor) {

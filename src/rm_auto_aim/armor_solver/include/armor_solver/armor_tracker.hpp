@@ -67,6 +67,14 @@ public:
      */
     void update(const Armors::SharedPtr& armors_msg) noexcept;
 
+    /**
+     * @brief 检查最近一次更新是否匹配到本帧真实观测。
+     * @return 本帧观测可与 tracked_armor 一起发布时为 true，纯预测帧为 false。
+     */
+    bool has_measurement() const noexcept {
+        return has_measurement_;
+    }
+
     TrackerState tracker_state;
 
     std::unique_ptr<RobotStateEKF> ekf;
@@ -105,6 +113,7 @@ private:
 
     int detect_count_;
     int lost_count_;
+    bool has_measurement_ = false;
 
     // 状态机
     qd::utils::VisionStateMachine& state_machine_;

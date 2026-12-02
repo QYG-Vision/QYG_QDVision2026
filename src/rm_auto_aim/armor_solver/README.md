@@ -13,7 +13,7 @@
 ### 发布话题 
 
 * `armor_solver/target` (`rm_interfaces/msg/Target`) - 整车估计的状态
-* `armor_solver/measurement` (`rm_interfaces/msg/Measurement`) - EKF的输入观测量
+* `armor_solver/measurement` (`rm_interfaces/msg/Measurement`) - 本帧实际匹配的装甲板观测量，`header` 与原图时间戳及目标坐标系一致；丢检时不发布旧观测。与目标状态、串口姿态对比时应使用消息时间戳，而非接收时间。
 * `armor_solver/cmd_gimbal` (`rm_interfaces/msg/GimbalCmd`) - 云台控制指令
 
 ### 订阅话题

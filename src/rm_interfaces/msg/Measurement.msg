@@ -1,3 +1,4 @@
+std_msgs/Header header                  # 本次真实装甲板观测的原图时间戳与坐标系，通常为 odom
 float64 x                               # 当前匹配装甲板在目标坐标系中的 x 坐标，单位 m
 float64 y                               # 当前匹配装甲板在目标坐标系中的 y 坐标，单位 m
 float64 z                               # 当前匹配装甲板在目标坐标系中的 z 坐标，单位 m

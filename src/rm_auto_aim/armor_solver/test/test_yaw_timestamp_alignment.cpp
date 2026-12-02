@@ -1,5 +1,6 @@
 #include "armor_solver/armor_yaw_solver.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -104,6 +105,107 @@ TEST_F(YawTimestampAlignmentTest, uses_image_pose_when_latest_gimbal_moves) {
     EXPECT_NEAR(moving_orientation.y, baseline_orientation.y, 1e-12);
     EXPECT_NEAR(moving_orientation.z, baseline_orientation.z, 1e-12);
     EXPECT_NEAR(moving_orientation.w, baseline_orientation.w, 1e-12);
+}
+
+TEST_F(YawTimestampAlignmentTest, double_armor_cost_preserves_adjacent_plate_yaws) {
+    auto converter = std::make_shared<CoordConverter>();
+    const cv::Mat camera_matrix = (cv::Mat_<double>(3, 3) << 1348, 0, 804, 0, 1348, 631, 0, 0, 1);
+    converter->set_camera_params(camera_matrix, cv::Mat::zeros(1, 5, CV_64F));
+    converter->set_gimbal_rpy(Eigen::Vector3d::Zero());
+    const Eigen::Quaterniond camera_to_world(-0.5, 0.5, -0.5, 0.5);
+    converter->set_world2camera(
+        camera_to_world.toRotationMatrix().transpose(),
+        Eigen::Vector3d::Zero()
+    );
+
+    const double first_yaw = -M_PI / 6.0;
+    std::vector<ArmorData> observations;
+    for (int i = 0; i < 2; ++i) {
+        const double yaw = first_yaw + i * M_PI / 2.0;
+        rm_interfaces::msg::Armor armor;
+        armor.number = "sentry";
+        armor.type = "small";
+        armor.pose.position.x = 2.0 - 0.26 * std::cos(yaw);
+        armor.pose.position.y = -0.26 * std::sin(yaw);
+        ArmorData observation(armor);
+        converter->update_projected_points(observation, yaw);
+        observation.pix_points = observation.projected_points;
+        observations.push_back(observation);
+    }
+
+    DoubleArmor cost(observations, first_yaw, converter);
+    EXPECT_NEAR(cost(first_yaw), 0.0, 1e-9);
+    for (const auto& observation: cost.armor_datas) {
+        for (std::size_t i = 0; i < observation.pix_points.size(); ++i) {
+            EXPECT_LT(cv::norm(observation.projected_points[i] - observation.pix_points[i]), 1e-4);
+        }
+    }
+    EXPECT_GT(cost(first_yaw + 0.1), cost(first_yaw));
+}
+
+TEST_F(YawTimestampAlignmentTest, fits_adjacent_plates_in_either_detection_order) {
+    geometry_msgs::msg::TransformStamped optical;
+    optical.header.frame_id = "gimbal_link";
+    optical.child_frame_id = "camera_optical_frame";
+    optical.transform.rotation.x = 0.5;
+    optical.transform.rotation.y = -0.5;
+    optical.transform.rotation.z = 0.5;
+    optical.transform.rotation.w = -0.5;
+    ASSERT_TRUE(buffer_->setTransform(optical, "test", true));
+
+    const cv::Mat camera_matrix = (cv::Mat_<double>(3, 3) << 1348, 0, 804, 0, 1348, 631, 0, 0, 1);
+    const cv::Mat distortion = cv::Mat::zeros(1, 5, CV_64F);
+    CoordConverter projector;
+    projector.set_camera_params(camera_matrix, distortion);
+    projector.set_gimbal_rpy(Eigen::Vector3d::Zero());
+    const Eigen::Quaterniond camera_to_world(-0.5, 0.5, -0.5, 0.5);
+    projector.set_world2camera(
+        camera_to_world.toRotationMatrix().transpose(),
+        Eigen::Vector3d::Zero()
+    );
+
+    for (const int armors_num: { 4, 3 }) {
+        const double separation = 2.0 * M_PI / armors_num;
+        const double first_yaw = -separation / 2.0;
+        auto armors = std::make_shared<rm_interfaces::msg::Armors>();
+        for (int i = 0; i < 2; ++i) {
+            const double yaw = first_yaw + i * separation;
+            rm_interfaces::msg::Armor armor;
+            armor.number = armors_num == 3 ? "outpost" : "sentry";
+            armor.type = "small";
+            armor.pose.position.x = 2.0 - 0.26 * std::cos(yaw);
+            armor.pose.position.y = -0.26 * std::sin(yaw);
+            armor.pose.orientation.w = 1.0;
+            ArmorData data(armor);
+            projector.update_projected_points(data, yaw);
+            for (std::size_t j = 0; j < armor.image_points.size(); ++j) {
+                armor.image_points[j].x = data.projected_points[j].x;
+                armor.image_points[j].y = data.projected_points[j].y;
+            }
+            armors->armors.push_back(armor);
+        }
+
+        std_msgs::msg::Header image_header;
+        image_header.frame_id = "camera_optical_frame";
+        image_header.stamp = rclcpp::Time(10, 0);
+        SolveYawPnP yaw_solver(node_);
+        yaw_solver.set_camera_params(camera_matrix, distortion);
+        for (const bool reverse_order: { false, true }) {
+            if (reverse_order) {
+                std::reverse(armors->armors.begin(), armors->armors.end());
+            }
+            yaw_solver
+                .solve(armors, image_header, first_yaw, armors->armors.front().number, buffer_);
+            for (std::size_t i = 0; i < armors->armors.size(); ++i) {
+                const auto& q = armors->armors[i].pose.orientation;
+                const double yaw =
+                    std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+                const std::size_t offset = reverse_order ? 1 - i : i;
+                EXPECT_NEAR(yaw, first_yaw + offset * separation, 0.002)
+                    << "armors_num=" << armors_num << ", reverse_order=" << reverse_order;
+            }
+        }
+    }
 }
 
 }  // namespace
