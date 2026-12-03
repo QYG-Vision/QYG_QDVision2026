@@ -183,8 +183,7 @@ private:
     rm_interfaces::msg::MpcDebug mpc_debug_;
     std::optional<rm_interfaces::msg::SerialReceiveData> feedback_;
     bool mpc_enabled_ = true;
-    double yaw_error_min_ = 0.0; // 允许开火的 yaw 规划误差下限，rad（含边界）。
-    double yaw_error_max_ = 0.003; // 允许开火的 yaw 规划误差上限，rad（含边界）。
+    double fire_thresh_ = 0.003; // 第 52 点两轴规划误差范数阈值，rad。
     double feedback_timeout_ = 0.1;
     double target_timeout_ = 0.3;
 
