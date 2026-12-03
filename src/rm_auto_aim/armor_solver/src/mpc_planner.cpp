@@ -66,7 +66,9 @@ bool Solver::plan_mpc(const rm_interfaces::msg::Target& target,
     };
     if (!mpc_enabled_) return reject("mpc_disabled");
     if (mpc_config_.horizon != 100 || mpc_config_.dt != 0.01
-        || !std::isfinite(fire_thresh_) || fire_thresh_ <= 0.0) {
+        || !std::isfinite(fire_thresh_) || fire_thresh_ <= 0.0
+        || !std::isfinite(armor_switch_guard_time_) || armor_switch_guard_time_ < 0.0
+        || armor_switch_guard_time_ > mpc_config_.horizon * mpc_config_.dt) {
         return reject("invalid_mpc_config");
     }
     const double age = (now - rclcpp::Time(target.header.stamp,
@@ -174,12 +176,23 @@ bool Solver::plan_mpc(const rm_interfaces::msg::Target& target,
     command.pitch_vel_rad_s = pitch_plan->velocity;
     command.yaw_acc_rad_s2 = yaw_plan->acceleration;
     command.pitch_acc_rad_s2 = pitch_plan->acceleration;
-    // 与原济瞄 plan.fire 一致：第 52 点两轴规划误差范数小于阈值时建议开火。
+    // 第 52 点两轴规划误差满足阈值，且该点前后保护时间内没有切板时建议开火。
     const int fire_index = half + 2;
-    command.fire_advice = std::hypot(
+    const double planning_error = std::hypot(
         yaw[fire_index] - yaw_mpc_->sample_at(fire_index).position,
-        pitch[fire_index] - pitch_mpc_->sample_at(fire_index).position)
-        < fire_thresh_;
+        pitch[fire_index] - pitch_mpc_->sample_at(fire_index).position);
+    const int guard_samples = static_cast<int>(
+        std::ceil(armor_switch_guard_time_ / mpc_config_.dt));
+    const auto& armor_indices = mpc_debug_.armor_indices;
+    const int first_index = std::max(0, fire_index - guard_samples);
+    const int last_index = std::min(
+        static_cast<int>(armor_indices.size()) - 1, fire_index + guard_samples);
+    const auto switch_begin = armor_indices.begin() + first_index;
+    const auto switch_end = armor_indices.begin() + last_index + 1;
+    const bool switching_armor = std::adjacent_find(
+        switch_begin, switch_end, [](int lhs, int rhs) { return lhs != rhs; }
+    ) != switch_end;
+    command.fire_advice = planning_error < fire_thresh_ && !switching_armor;
     // 实际反馈仅用于误差诊断，不作为规划或开火门槛。
     if (feedback_) {
         command.yaw_diff = std::remainder(command.yaw - feedback_->yaw, 2.0 * M_PI);

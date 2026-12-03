@@ -184,6 +184,7 @@ private:
     std::optional<rm_interfaces::msg::SerialReceiveData> feedback_;
     bool mpc_enabled_ = true;
     double fire_thresh_ = 0.003; // 第 52 点两轴规划误差范数阈值，rad。
+    double armor_switch_guard_time_ = 0.05; // 开火采样点前后的切板禁火保护时间，s。
     double feedback_timeout_ = 0.1;
     double target_timeout_ = 0.3;
 
