@@ -172,6 +172,26 @@ TEST_F(SolverMotionSwitches, windowUsesNearestPlateAtEachSample) {
     EXPECT_TRUE(command.fire_advice);
 }
 
+TEST_F(SolverMotionSwitches, inhibitsFireWhenSelectionChangesNearFireSample) {
+    constexpr int fire_index = 52;
+    constexpr int guard_samples = 5;
+    target_.yaw = M_PI / 4.0 - 0.045;
+    target_.v_yaw = 3.0;
+
+    const auto command = solve();
+
+    ASSERT_TRUE(command.reference_valid) << command.reference_status;
+    const auto& indices = solver_->get_mpc_debug().armor_indices;
+    ASSERT_EQ(indices.size(), 100U);
+    const auto switch_begin = indices.begin() + fire_index - guard_samples;
+    const auto switch_end = indices.begin() + fire_index + guard_samples + 1;
+    const bool switches_near_fire = std::adjacent_find(
+        switch_begin, switch_end, [](int lhs, int rhs) { return lhs != rhs; }
+    ) != switch_end;
+    EXPECT_TRUE(switches_near_fire);
+    EXPECT_FALSE(command.fire_advice);
+}
+
 TEST_F(SolverMotionSwitches, allowsFireWhenSelectionChangesBetweenPlans) {
     ASSERT_TRUE(solve().reference_valid);
     target_.yaw = M_PI / 2.0;
