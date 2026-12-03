@@ -31,8 +31,8 @@
     solver:
       use_armor_top: true            # 兼容旧参数；当前济瞄 MPC 路径统一使用整车候选板
       use_ballistic_compensation: true # 只切换发射 pitch；关闭时用几何角，飞行时间预测不变
-      predict2send_delay: 0.00         # 从预测到串口发送的延迟
-      controller_delay: 0.0           # 开火延迟
+      predict2send_delay: 0.08         # 从预测到串口发送的延迟
+      controller_delay: 0.05           # 开火延迟
       additional_prediction_time: 0.00 # MPC目标时域额外前移s，只应用一次，不在输出端再叠加速度
       shooting_range_width: 0.135     # 开火宽度范围
       shooting_range_height: 0.135    # 开火高度范围
@@ -69,8 +69,8 @@
       # 原弧度值换成配置角度：degree = rad × 180 / π；读取时转回 rad = degree × π / 180
       # 目标相对于odom
       angle_offset: [
-        "0.01 3.0 -3.0 3.0 1.8 0.0",
-        "3.0 6.0 -3.0 3.0 2.1 0.0",
+        "0.01 3.0 -3.0 3.0 1.5 0.0",
+        "3.0 6.0 -3.0 3.0 2.3 0.6",
                          
 
       ]
