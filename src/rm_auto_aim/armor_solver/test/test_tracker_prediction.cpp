@@ -208,7 +208,9 @@ namespace {
             double_armor_frame->armors.emplace_back(std::move(armor));
         }
 
-        tracker_->update(double_armor_frame);
+        const std::vector<double> raw_pnp_yaws { predicted_yaw + 0.1,
+                                                 predicted_yaw + M_PI / 2.0 - 0.1 };
+        tracker_->update(double_armor_frame, raw_pnp_yaws);
 
         ASSERT_EQ(tracker_->ekf_update_debug_records.size(), 2U);
         const auto& first = tracker_->ekf_update_debug_records[0];
@@ -218,9 +220,13 @@ namespace {
         EXPECT_EQ(first.update_index, 0);
         EXPECT_EQ(first.armor_index, 0);
         EXPECT_EQ(first.best_offset, 0);
+        EXPECT_NEAR(first.raw_pnp_yaw, raw_pnp_yaws[0], 1e-10);
+        EXPECT_NEAR(first.optimized_yaw, predicted_yaw, 1e-10);
         EXPECT_EQ(second.update_index, 1);
         EXPECT_EQ(second.armor_index, 1);
         EXPECT_EQ(second.best_offset, 1);
+        EXPECT_NEAR(second.raw_pnp_yaw, raw_pnp_yaws[1], 1e-10);
+        EXPECT_NEAR(second.optimized_yaw, predicted_yaw + M_PI / 2.0, 1e-10);
         EXPECT_TRUE(first.posterior_state.isApprox(second.prior_state, 1e-10));
         EXPECT_TRUE(first.innovation.isZero(1e-10));
         EXPECT_TRUE(second.innovation.isZero(1e-10));

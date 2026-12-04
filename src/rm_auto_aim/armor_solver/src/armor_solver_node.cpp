@@ -51,6 +51,21 @@ namespace {
         )
                                       .clone();
     }
+
+    /**
+     * @brief 提取目标坐标系姿态四元数中的 yaw。
+     * @param orientation 目标坐标系下的装甲板姿态。
+     * @return 归一化到常规欧拉角范围的 yaw，单位 rad。
+     */
+    double orientationToYaw(const geometry_msgs::msg::Quaternion& orientation) {
+        tf2::Quaternion quaternion;
+        tf2::fromMsg(orientation, quaternion);
+        double roll = 0.0;
+        double pitch = 0.0;
+        double yaw = 0.0;
+        tf2::Matrix3x3(quaternion).getRPY(roll, pitch, yaw);
+        return yaw;
+    }
 } // namespace
 
 ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
@@ -521,6 +536,8 @@ void ArmorSolverNode::publishEkfUpdateDebug(const std_msgs::msg::Header& header)
         msg.measurement_armor_y = record.measurement_armor_position.y();
         msg.measurement_armor_z = record.measurement_armor_position.z();
         msg.measurement_yaw = record.measurement_yaw;
+        msg.raw_pnp_yaw = record.raw_pnp_yaw;
+        msg.single_or_double_optimized_yaw = record.optimized_yaw;
 
         msg.predicted_armor_x = record.predicted_armor_position.x();
         msg.predicted_armor_y = record.predicted_armor_position.y();
@@ -734,6 +751,13 @@ bool ArmorSolverNode::processArmors(
         armors_msg->armors.end()
     );
 
+    // 保存目标坐标系下、进入 SingleArmor/DoubleArmor 优化前的原始 PnP yaw。
+    std::vector<double> raw_pnp_yaws;
+    raw_pnp_yaws.reserve(armors_msg->armors.size());
+    for (const auto& armor: armors_msg->armors) {
+        raw_pnp_yaws.emplace_back(orientationToYaw(armor.pose.orientation));
+    }
+
     // Init message
     rm_interfaces::msg::Measurement measure_msg;
     rm_interfaces::msg::Target target_msg;
@@ -794,7 +818,7 @@ bool ArmorSolverNode::processArmors(
         }
 
         // 更新模型
-        tracker_->update(armors_msg);
+        tracker_->update(armors_msg, raw_pnp_yaws);
         publishEkfUpdateDebug(armors_msg->header);
 
         // 更新跟踪状态

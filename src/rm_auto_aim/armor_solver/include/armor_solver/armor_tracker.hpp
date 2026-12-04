@@ -65,6 +65,8 @@ struct EkfUpdateDebugRecord {
     Eigen::VectorXd prior_state;
     Eigen::Vector3d measurement_armor_position = Eigen::Vector3d::Zero();
     double measurement_yaw = 0.0;
+    double raw_pnp_yaw = 0.0;
+    double optimized_yaw = 0.0;
     Eigen::Vector3d predicted_armor_position = Eigen::Vector3d::Zero();
     double predicted_armor_yaw = 0.0;
     Eigen::Vector4d innovation = Eigen::Vector4d::Zero();
@@ -85,9 +87,13 @@ public:
     /**
      * @brief 将运动状态推进到本帧时刻，并使用匹配的装甲板观测校正。
      * @param armors_msg 跟踪坐标系下的当前帧观测；列表为空时仅预测并更新丢失状态。
+     * @param raw_pnp_yaws 与 armors_msg 顺序一致、进入 yaw 优化前的目标坐标系 yaw。
      * @note 调用前须将两个 EKF 的预测时间间隔设为相邻图像的实际时间差。
      */
-    void update(const Armors::SharedPtr& armors_msg) noexcept;
+    void update(
+        const Armors::SharedPtr& armors_msg,
+        const std::vector<double>& raw_pnp_yaws = {}
+    ) noexcept;
 
     TrackerState tracker_state;
 

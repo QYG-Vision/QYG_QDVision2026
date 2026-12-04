@@ -69,7 +69,10 @@ void Tracker::init(const Armors::SharedPtr& armors_msg) noexcept {
     computeArmorParams();
 }
 
-void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
+void Tracker::update(
+    const Armors::SharedPtr& armors_msg,
+    const std::vector<double>& raw_pnp_yaws
+) noexcept {
     utils::AutoTimer timer("armor_solver", "Tracker::update");
     ekf_update_debug_records.clear();
     // 丢检帧也要推进两个运动模型，避免旧状态配上新时间戳后形成指令平台。
@@ -92,7 +95,9 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
     }
     int armor_index = 0;
 
-    for (const auto& armor: armors_msg->armors) {
+    for (size_t message_armor_index = 0; message_armor_index < armors_msg->armors.size();
+         ++message_armor_index) {
+        const auto& armor = armors_msg->armors[message_armor_index];
         if (armor.number != tracked_id) {
             continue;
         }
@@ -100,6 +105,9 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
         const int current_armor_index = armor_index++;
 
         double yaw = orientationToYaw(armor.pose.orientation);
+        const double raw_pnp_yaw = message_armor_index < raw_pnp_yaws.size()
+            ? raw_pnp_yaws[message_armor_index]
+            : yaw;
 
         auto p = armor.pose.position;
         double center_yaw = std::atan2(p.y, p.x);
@@ -208,6 +216,8 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
             debug_record.prior_state = target_state;
             debug_record.measurement_armor_position = Eigen::Vector3d(p.x, p.y, p.z);
             debug_record.measurement_yaw = yaw;
+            debug_record.raw_pnp_yaw = raw_pnp_yaw;
+            debug_record.optimized_yaw = yaw;
             debug_record.mahalanobis = min_mahalanobis;
 
             double predicted_measurement[Z_N];

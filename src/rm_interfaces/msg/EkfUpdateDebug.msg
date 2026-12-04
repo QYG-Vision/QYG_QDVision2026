@@ -23,7 +23,9 @@ float64 prior_dr
 float64 measurement_armor_x
 float64 measurement_armor_y
 float64 measurement_armor_z
-float64 measurement_yaw
+float64 measurement_yaw                      # 兼容字段，与优化后的 yaw 相同
+float64 raw_pnp_yaw                          # 进入 SolveYawPnP 前、已变换到目标坐标系的 yaw
+float64 single_or_double_optimized_yaw       # SingleArmor/DoubleArmor 优化后送入 EKF 的 yaw
 
 # 更新前状态经当前板位观测模型得到的预测装甲板状态
 float64 predicted_armor_x
