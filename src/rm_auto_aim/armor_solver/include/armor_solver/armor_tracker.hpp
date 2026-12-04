@@ -51,6 +51,28 @@ constexpr double MAX_AREA_RATIO = 0.7; // 最大面积比
 
 enum ArmorsNum { NORMAL_4 = 4, BALANCE_2 = 2, OUTPOST_3 = 3 };
 
+/**
+ * @brief 记录一次整车 EKF 观测更新前后的诊断数据。
+ * @note 双板帧会产生两条记录，后一条记录的先验状态包含前一次更新的结果。
+ */
+struct EkfUpdateDebugRecord {
+    int frame_board_count = 0;
+    int accepted_update_count = 0;
+    int update_index = 0;
+    int armor_index = 0;
+    int best_offset = -1;
+
+    Eigen::VectorXd prior_state;
+    Eigen::Vector3d measurement_armor_position = Eigen::Vector3d::Zero();
+    double measurement_yaw = 0.0;
+    Eigen::Vector3d predicted_armor_position = Eigen::Vector3d::Zero();
+    double predicted_armor_yaw = 0.0;
+    Eigen::Vector4d innovation = Eigen::Vector4d::Zero();
+    double mahalanobis = 0.0;
+    double nis = 0.0;
+    Eigen::VectorXd posterior_state;
+};
+
 class Tracker {
 public:
     Tracker(double max_match_distance, double max_match_yaw);
@@ -88,6 +110,10 @@ public:
 
     double choose_yaw_diff;
     double choose_position_diff;
+
+    bool collect_ekf_update_debug = false;
+    // 当前帧每一次整车 EKF 更新的诊断记录；下一帧 update 开始时清空。
+    std::vector<EkfUpdateDebugRecord> ekf_update_debug_records;
 
 private:
     void initEKF(const Armor& a) noexcept;

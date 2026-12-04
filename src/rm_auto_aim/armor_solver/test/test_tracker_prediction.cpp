@@ -1,6 +1,7 @@
 #include "armor_solver/armor_tracker.hpp"
 
 #include <cmath>
+#include <utility>
 
 #include <gtest/gtest.h>
 
@@ -185,6 +186,44 @@ namespace {
         EXPECT_TRUE(tracker_->target_state.isApprox(initial_target, 1e-10));
         EXPECT_TRUE(tracker_->armor_state.isApprox(initial_armor, 1e-10));
         EXPECT_EQ(tracker_->tracker_state, TrackerState::TRACKING);
+    }
+
+    TEST_F(TrackerPredictionTest, records_each_accepted_ekf_update_in_order) {
+        tracker_->collect_ekf_update_debug = true;
+        auto double_armor_frame = std::make_shared<Tracker::Armors>();
+        const double predicted_x = tracker_->target_state(0) + tracker_->target_state(1) * dt_;
+        const double predicted_y = tracker_->target_state(2) + tracker_->target_state(3) * dt_;
+        const double predicted_yaw =
+            tracker_->target_state(6) + tracker_->target_state(7) * dt_;
+        const double radius = tracker_->target_state(8);
+
+        for (int offset = 0; offset < 2; ++offset) {
+            Tracker::Armor armor = initial_frame_->armors.front();
+            const double armor_yaw = predicted_yaw + offset * M_PI / 2.0;
+            armor.pose.position.x = predicted_x - radius * std::cos(armor_yaw);
+            armor.pose.position.y = predicted_y - radius * std::sin(armor_yaw);
+            tf2::Quaternion orientation;
+            orientation.setRPY(0.0, 0.0, armor_yaw);
+            armor.pose.orientation = tf2::toMsg(orientation);
+            double_armor_frame->armors.emplace_back(std::move(armor));
+        }
+
+        tracker_->update(double_armor_frame);
+
+        ASSERT_EQ(tracker_->ekf_update_debug_records.size(), 2U);
+        const auto& first = tracker_->ekf_update_debug_records[0];
+        const auto& second = tracker_->ekf_update_debug_records[1];
+        EXPECT_EQ(first.frame_board_count, 2);
+        EXPECT_EQ(first.accepted_update_count, 2);
+        EXPECT_EQ(first.update_index, 0);
+        EXPECT_EQ(first.armor_index, 0);
+        EXPECT_EQ(first.best_offset, 0);
+        EXPECT_EQ(second.update_index, 1);
+        EXPECT_EQ(second.armor_index, 1);
+        EXPECT_EQ(second.best_offset, 1);
+        EXPECT_TRUE(first.posterior_state.isApprox(second.prior_state, 1e-10));
+        EXPECT_TRUE(first.innovation.isZero(1e-10));
+        EXPECT_TRUE(second.innovation.isZero(1e-10));
     }
 
 } // namespace

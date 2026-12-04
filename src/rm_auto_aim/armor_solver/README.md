@@ -14,6 +14,8 @@
 
 * `armor_solver/target` (`rm_interfaces/msg/Target`) - 整车估计的状态
 * `armor_solver/measurement` (`rm_interfaces/msg/Measurement`) - EKF的输入观测量
+* `armor_solver/ekf_update_debug` (`rm_interfaces/msg/EkfUpdateDebug`) - 每次整车 EKF
+  更新前后的单板诊断记录；双板帧会按更新顺序发布两条
 * `armor_solver/cmd_gimbal` (`rm_interfaces/msg/GimbalCmd`) - 云台控制指令
 
 ### 订阅话题
@@ -24,6 +26,7 @@
 ### 参数 
 
 * `debug` (`bool`, default: false) - 是否开启调试模式
+* `debug_ekf_update` (`bool`, default: false) - 是否发布逐次整车 EKF 更新诊断话题
 * `target_frame` (`string`, default: "odom") - 目标坐标系
 * `ekf.sigma2_q_xyz` (`double`, default: 0.05) - 状态转移噪声方差 (x,y,z)
 * `ekf.sigma2_q_yaw` (`double`, default: 1.0) - 状态转移噪声方差 (yaw)
