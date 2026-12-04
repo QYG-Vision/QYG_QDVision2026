@@ -16,7 +16,7 @@
 
       armor_model:
         q_x: 0.01
-        q_v: 20.0
+        q_v: 100.0
 
         r_yaw: 1.0
         r_pitch: 1.5 
