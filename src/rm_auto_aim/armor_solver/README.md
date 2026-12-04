@@ -27,6 +27,7 @@
 
 * `debug` (`bool`, default: false) - 是否开启调试模式
 * `debug_ekf_update` (`bool`, default: false) - 是否发布逐次整车 EKF 更新诊断话题
+* `ekf.lmtd_top_model.single_armor_r_scale` (`double`, default: 4.0) - 当前跟踪 ID 仅有一块观测板时，整车 EKF 的全部观测方差倍率；必须有限且 >= 1，设为 1 恢复原权重，重启生效。按匹配前观测数量判定，双板中一块被拒绝仍使用基础噪声。
 * `target_frame` (`string`, default: "odom") - 目标坐标系
 * `ekf.sigma2_q_xyz` (`double`, default: 0.05) - 状态转移噪声方差 (x,y,z)
 * `ekf.sigma2_q_yaw` (`double`, default: 1.0) - 状态转移噪声方差 (yaw)

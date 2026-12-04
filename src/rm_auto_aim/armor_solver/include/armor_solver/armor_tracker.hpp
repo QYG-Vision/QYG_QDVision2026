@@ -117,6 +117,10 @@ public:
     double choose_yaw_diff;
     double choose_position_diff;
 
+    // 单板帧整车观测协方差倍率；1 表示沿用基础噪声。
+    double single_armor_r_scale = 4.0;
+    double observation_r_scale = 1.0;
+
     bool collect_ekf_update_debug = false;
     // 当前帧每一次整车 EKF 更新的诊断记录；下一帧 update 开始时清空。
     std::vector<EkfUpdateDebugRecord> ekf_update_debug_records;

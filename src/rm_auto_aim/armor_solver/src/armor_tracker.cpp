@@ -93,6 +93,8 @@ void Tracker::update(
     for (const auto& armor: armors_msg->armors) {
         frame_board_count += armor.number == tracked_id ? 1 : 0;
     }
+    // 只统计当前跟踪 ID，匹配与更新共用本帧噪声倍率。
+    observation_r_scale = frame_board_count == 1 ? single_armor_r_scale : 1.0;
     int armor_index = 0;
 
     for (size_t message_armor_index = 0; message_armor_index < armors_msg->armors.size();

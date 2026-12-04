@@ -20,7 +20,9 @@ namespace {
                 Predict { dt_ },
                 Measure {},
                 []() { return RobotStateEKF::MatrixXX::Identity() * 1e-4; },
-                [](const RobotStateEKF::MatrixZ1&) { return RobotStateEKF::MatrixZZ::Identity(); },
+                [this](const RobotStateEKF::MatrixZ1&) {
+                    return RobotStateEKF::MatrixZZ::Identity() * tracker_->observation_r_scale;
+                },
                 RobotStateEKF::MatrixXX::Identity()
             );
             tracker_->ekf_point = std::make_unique<ArmorStateEKF>(
@@ -55,6 +57,36 @@ namespace {
         std::unique_ptr<Tracker> tracker_;
         Tracker::Armors::SharedPtr initial_frame_;
     };
+
+    TEST_F(TrackerPredictionTest, single_armor_noise_reduces_state_correction) {
+        tracker_->collect_ekf_update_debug = true;
+        tracker_->single_armor_r_scale = 1.0;
+        tracker_->update(initial_frame_);
+        ASSERT_EQ(tracker_->ekf_update_debug_records.size(), 1U);
+        const auto baseline = tracker_->ekf_update_debug_records.front();
+        const double baseline_correction = (baseline.posterior_state - baseline.prior_state).norm();
+        ASSERT_GT(baseline_correction, 0.0);
+
+        SetUp();
+        tracker_->collect_ekf_update_debug = true;
+        tracker_->single_armor_r_scale = 4.0;
+        tracker_->update(initial_frame_);
+        ASSERT_EQ(tracker_->ekf_update_debug_records.size(), 1U);
+        const auto& reduced = tracker_->ekf_update_debug_records.front();
+        EXPECT_LT((reduced.posterior_state - reduced.prior_state).norm(), baseline_correction);
+        EXPECT_DOUBLE_EQ(tracker_->observation_r_scale, 4.0);
+    }
+
+    TEST_F(TrackerPredictionTest, restores_base_noise_after_single_armor_frame) {
+        tracker_->update(initial_frame_);
+        ASSERT_DOUBLE_EQ(tracker_->observation_r_scale, 4.0);
+        auto two_armors = std::make_shared<Tracker::Armors>(*initial_frame_);
+        two_armors->armors.push_back(two_armors->armors.front());
+        tracker_->update(two_armors);
+        EXPECT_DOUBLE_EQ(tracker_->observation_r_scale, 1.0);
+        tracker_->update(std::make_shared<Tracker::Armors>());
+        EXPECT_DOUBLE_EQ(tracker_->observation_r_scale, 1.0);
+    }
 
     TEST_F(TrackerPredictionTest, predicts_both_models_when_no_armor_is_detected) {
         const auto initial_target = tracker_->target_state;

@@ -18,6 +18,8 @@
 
 #include "armor_solver/armor_solver_node.hpp"
 
+#include <stdexcept>
+
 #include <cv_bridge/cv_bridge.h>
 #include <image_transport/image_transport.hpp>
 #include <sensor_msgs/image_encodings.hpp>
@@ -408,12 +410,18 @@ void ArmorSolverNode::init_ArmorStateEKF() {
 
     // sp_vision
     // 观测噪声协方差矩阵，即当角度误差较大时，适当增加噪声协方差，降低该观测的权重
-    auto u_r_sys = [](const Eigen::Matrix<double, Z_N, 1>& z) {
+    tracker_->single_armor_r_scale =
+        declare_parameter("ekf.lmtd_top_model.single_armor_r_scale", 4.0);
+    if (!std::isfinite(tracker_->single_armor_r_scale) || tracker_->single_armor_r_scale < 1.0) {
+        throw std::invalid_argument("ekf.lmtd_top_model.single_armor_r_scale must be finite and >= 1");
+    }
+    auto u_r_sys = [this](const Eigen::Matrix<double, Z_N, 1>& z) {
         auto center_yaw = z[0];
         auto delta_angle = reduced_angle(z[3] - center_yaw);
         Eigen::DiagonalMatrix<double, Z_N> r;
         r.diagonal() << 4e-3, 4e-3, std::log(std::abs(delta_angle) + 1) + 1,
             std::log(std::abs(z[2]) + 1) / 200 + 9e-2;
+        r.diagonal() *= tracker_->observation_r_scale;
         return r;
     };
     // 观测量 ypda 的角度保护

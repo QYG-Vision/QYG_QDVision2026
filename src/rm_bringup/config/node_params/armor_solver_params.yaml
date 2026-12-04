@@ -13,6 +13,7 @@
       lmtd_top_model:
         q_pos_v: 100.0
         q_orientation_yaw_v: 400.0
+        single_armor_r_scale: 100.0 # 单板帧整车观测协方差倍率，>=1；重启生效
 
       armor_model:
         q_x: 0.01
@@ -61,7 +62,7 @@
         target_timeout: 0.3         # 兼容旧参数；目标有效性由 tracking 判定
         yaw:
           max_acceleration: 60.0 # rad/s²
-          acceleration_tolerance: 100.0 # 输出验收允许的超限误差，rad/s²；不改变求解约束，重启生效
+          acceleration_tolerance: 0.000001 # 输出验收允许的超限误差，rad/s²；不改变求解约束，重启生效
         pitch:
           max_acceleration: 100.0 # rad/s²
           acceleration_tolerance: 0.000001 # 输出验收允许的超限误差，rad/s²；不改变求解约束，重启生效
