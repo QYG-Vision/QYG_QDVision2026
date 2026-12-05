@@ -25,6 +25,7 @@
 
 * `debug` (`bool`, default: false) - 是否开启调试模式
 * `target_frame` (`string`, default: "odom") - 目标坐标系
+* `ekf.lmtd_top_model.single_armor_r_scale` (`double`, default: 4.0) - 单板帧整车 EKF 全部四维观测协方差的倍率，必须有限且不小于 1；仓库配置为 100.0，设为 1.0 可恢复基础权重，重启生效。按当前帧跟踪 ID 的观测数量判断，多板帧恢复基础噪声。
 * `ekf.sigma2_q_xyz` (`double`, default: 0.05) - 状态转移噪声方差 (x,y,z)
 * `ekf.sigma2_q_yaw` (`double`, default: 1.0) - 状态转移噪声方差 (yaw)
 * `ekf.sigma2_q_r` (`double`, default: 80.0) - 状态转移噪声方差 (r)

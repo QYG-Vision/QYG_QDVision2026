@@ -12,6 +12,7 @@
       lmtd_top_model:
         q_pos_v: 50.0
         q_orientation_yaw_v: 200.0
+        single_armor_r_scale: 100.0 # 单板帧整车观测协方差倍率，>=1；重启生效
 
       armor_model:
         q_x: 100.0

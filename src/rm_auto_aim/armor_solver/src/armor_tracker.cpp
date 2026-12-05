@@ -88,6 +88,13 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
     double best_yaw_diff = DBL_MAX;
     Eigen::Vector4d best_measurement = Eigen::Vector4d::Zero();
 
+    int frame_board_count = 0;
+    for (const auto& armor: armors_msg->armors) {
+        frame_board_count += armor.number == tracked_id ? 1 : 0;
+    }
+    // 只统计当前跟踪 ID，匹配与更新共用本帧噪声倍率。
+    observation_r_scale = frame_board_count == 1 ? single_armor_r_scale : 1.0;
+
     for (const auto& armor: armors_msg->armors) {
         if (armor.number != tracked_id) {
             continue;

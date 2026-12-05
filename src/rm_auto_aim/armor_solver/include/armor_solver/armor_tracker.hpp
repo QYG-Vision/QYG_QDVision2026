@@ -97,6 +97,10 @@ public:
     double choose_yaw_diff;
     double choose_position_diff;
 
+    // 单板帧整车观测协方差倍率；1 表示沿用基础噪声。
+    double single_armor_r_scale = 4.0;
+    double observation_r_scale = 1.0;
+
 private:
     void initEKF(const Armor& a) noexcept;
 
