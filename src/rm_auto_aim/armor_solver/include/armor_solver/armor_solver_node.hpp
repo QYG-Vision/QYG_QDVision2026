@@ -50,6 +50,7 @@
 #include "armor_solver/armor_yaw_solver.hpp"
 #include "rm_interfaces/msg/armors.hpp"
 #include "rm_interfaces/msg/ballistic_debug.hpp"
+#include "rm_interfaces/msg/ekf_update_debug.hpp"
 #include "rm_interfaces/msg/measurement.hpp"
 #include "rm_interfaces/msg/serial_receive_data.hpp"
 #include "rm_interfaces/msg/target.hpp"
@@ -79,6 +80,12 @@ private:
     );
     void serialCallback(const rm_interfaces::msg::SerialReceiveData::ConstSharedPtr serial_data);
     void publishArmors(rm_interfaces::msg::Armors&& armors_msg);
+    /**
+     * @brief 发布当前图像帧内每一次整车 EKF 更新的诊断记录。
+     * @param header 当前装甲板观测的时间戳和坐标系。
+     */
+    void publishEkfUpdateDebug(const std_msgs::msg::Header& header);
+
     std::vector<rm_interfaces::msg::Armor> getReprojectedArmors();
     void drawArmors(
         cv::Mat& img,
@@ -103,6 +110,7 @@ private:
     );
 
     bool debug_mode_;
+    bool debug_ekf_update_;
 
     // Heartbeat
     HeartBeatPublisher::SharedPtr heartbeat_;
@@ -135,6 +143,7 @@ private:
 
     // Measurement publisher
     rclcpp::Publisher<rm_interfaces::msg::Measurement>::SharedPtr measure_pub_;
+    rclcpp::Publisher<rm_interfaces::msg::EkfUpdateDebug>::SharedPtr ekf_update_debug_pub_;
 
     // Publisher
     rclcpp::Publisher<rm_interfaces::msg::Armors>::SharedPtr armors_pub_;

@@ -19,6 +19,7 @@
 #include "armor_solver/armor_tracker.hpp"
 
 #include <algorithm>
+#include <utility>
 
 namespace qd::auto_aim {
 Tracker::Tracker(double max_match_distance, double max_match_yaw_diff):
@@ -69,9 +70,13 @@ void Tracker::init(const Armors::SharedPtr& armors_msg) noexcept {
     computeArmorParams();
 }
 
-void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
+void Tracker::update(
+    const Armors::SharedPtr& armors_msg,
+    const std::vector<double>& raw_pnp_yaws
+) noexcept {
     utils::AutoTimer timer("armor_solver", "Tracker::update");
     has_measurement_ = false;
+    ekf_update_debug_records.clear();
     // 丢检帧也要推进两个运动模型，避免旧状态配上新时间戳后形成指令平台。
     updateArmorStateEKF(armors_msg);
 
@@ -95,12 +100,21 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
     // 只统计当前跟踪 ID，匹配与更新共用本帧噪声倍率。
     observation_r_scale = frame_board_count == 1 ? single_armor_r_scale : 1.0;
 
-    for (const auto& armor: armors_msg->armors) {
+    int armor_index = 0;
+
+    for (size_t message_armor_index = 0; message_armor_index < armors_msg->armors.size();
+         ++message_armor_index) {
+        const auto& armor = armors_msg->armors[message_armor_index];
         if (armor.number != tracked_id) {
             continue;
         }
 
+        const int current_armor_index = armor_index++;
+
         double yaw = orientationToYaw(armor.pose.orientation);
+        const double raw_pnp_yaw = message_armor_index < raw_pnp_yaws.size()
+            ? raw_pnp_yaws[message_armor_index]
+            : yaw;
 
         auto p = armor.pose.position;
         double center_yaw = std::atan2(p.y, p.x);
@@ -200,7 +214,44 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
         Measure h(best_offset, armors_num_int);
         this->ekf->setMeasureFunc(h);
 
+        EkfUpdateDebugRecord debug_record;
+        if (collect_ekf_update_debug) {
+            debug_record.frame_board_count = frame_board_count;
+            debug_record.update_index = static_cast<int>(ekf_update_debug_records.size());
+            debug_record.armor_index = current_armor_index;
+            debug_record.best_offset = best_offset;
+            debug_record.prior_state = target_state;
+            debug_record.measurement_armor_position = Eigen::Vector3d(p.x, p.y, p.z);
+            debug_record.measurement_yaw = yaw;
+            debug_record.raw_pnp_yaw = raw_pnp_yaw;
+            debug_record.optimized_yaw = yaw;
+            debug_record.mahalanobis = min_mahalanobis;
+
+            double predicted_measurement[Z_N];
+            h(target_state.data(), predicted_measurement);
+            const double horizontal_distance =
+                predicted_measurement[2] * std::cos(predicted_measurement[1]);
+            debug_record.predicted_armor_position = Eigen::Vector3d(
+                horizontal_distance * std::cos(predicted_measurement[0]),
+                horizontal_distance * std::sin(predicted_measurement[0]),
+                predicted_measurement[2] * std::sin(predicted_measurement[1])
+            );
+            debug_record.predicted_armor_yaw = predicted_measurement[3];
+            const Eigen::Map<const Eigen::Vector4d> predicted_measurement_vector(
+                predicted_measurement
+            );
+            debug_record.innovation = measurement_candidate - predicted_measurement_vector;
+            debug_record.innovation(0) = reduced_angle(debug_record.innovation(0));
+            debug_record.innovation(3) = reduced_angle(debug_record.innovation(3));
+        }
+
         target_state = this->ekf->update(measurement);
+
+        if (collect_ekf_update_debug) {
+            debug_record.nis = this->ekf->getNIS();
+            debug_record.posterior_state = target_state;
+            ekf_update_debug_records.emplace_back(std::move(debug_record));
+        }
 
         matched = true;
 
@@ -211,6 +262,11 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
             best_yaw_diff = min_yaw_diff;
             best_measurement = measurement_candidate;
         }
+    }
+
+    const int accepted_update_count = static_cast<int>(ekf_update_debug_records.size());
+    for (auto& record: ekf_update_debug_records) {
+        record.accepted_update_count = accepted_update_count;
     }
 
     updateTracker(matched);

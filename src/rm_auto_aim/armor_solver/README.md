@@ -13,6 +13,7 @@
 ### 发布话题 
 
 * `armor_solver/target` (`rm_interfaces/msg/Target`) - 整车估计的状态
+* `armor_solver/ekf_update_debug` (`rm_interfaces/msg/EkfUpdateDebug`) - 每次整车 EKF 更新的先验、后验、残差、匹配板位、NIS，以及原始 PnP yaw 和优化后 yaw；双板帧可发布两条记录，后验为最终状态限幅前的值。
 * `armor_solver/measurement` (`rm_interfaces/msg/Measurement`) - 本帧实际匹配的装甲板观测量，`header` 与原图时间戳及目标坐标系一致；丢检时不发布旧观测。与目标状态、串口姿态对比时应使用消息时间戳，而非接收时间。
 * `armor_solver/cmd_gimbal` (`rm_interfaces/msg/GimbalCmd`) - 云台控制指令
 
@@ -24,6 +25,7 @@
 ### 参数 
 
 * `debug` (`bool`, default: false) - 是否开启调试模式
+* `debug_ekf_update` (`bool`, default: false) - 是否发布逐次 EKF 更新诊断，仓库配置为 true，重启生效；仅成功进入整车 EKF 的观测产生记录。
 * `target_frame` (`string`, default: "odom") - 目标坐标系
 * `ekf.lmtd_top_model.single_armor_r_scale` (`double`, default: 4.0) - 单板帧整车 EKF 全部四维观测协方差的倍率，必须有限且不小于 1；仓库配置为 100.0，设为 1.0 可恢复基础权重，重启生效。按当前帧跟踪 ID 的观测数量判断，多板帧恢复基础噪声。
 * `ekf.sigma2_q_xyz` (`double`, default: 0.05) - 状态转移噪声方差 (x,y,z)

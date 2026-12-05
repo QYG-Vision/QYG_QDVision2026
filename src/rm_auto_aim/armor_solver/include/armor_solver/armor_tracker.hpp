@@ -51,6 +51,30 @@ constexpr double MAX_AREA_RATIO = 0.7; // 最大面积比
 
 enum ArmorsNum { NORMAL_4 = 4, BALANCE_2 = 2, OUTPOST_3 = 3 };
 
+/**
+ * @brief 记录一次整车 EKF 观测更新前后的诊断数据。
+ * @note 双板帧会产生两条记录，后一条记录的先验状态包含前一次更新的结果。
+ */
+struct EkfUpdateDebugRecord {
+    int frame_board_count = 0;
+    int accepted_update_count = 0;
+    int update_index = 0;
+    int armor_index = 0;
+    int best_offset = -1;
+
+    Eigen::VectorXd prior_state;
+    Eigen::Vector3d measurement_armor_position = Eigen::Vector3d::Zero();
+    double measurement_yaw = 0.0;
+    double raw_pnp_yaw = 0.0;
+    double optimized_yaw = 0.0;
+    Eigen::Vector3d predicted_armor_position = Eigen::Vector3d::Zero();
+    double predicted_armor_yaw = 0.0;
+    Eigen::Vector4d innovation = Eigen::Vector4d::Zero();
+    double mahalanobis = 0.0;
+    double nis = 0.0;
+    Eigen::VectorXd posterior_state;
+};
+
 class Tracker {
 public:
     Tracker(double max_match_distance, double max_match_yaw);
@@ -63,9 +87,13 @@ public:
     /**
      * @brief 将运动状态推进到本帧时刻，并使用匹配的装甲板观测校正。
      * @param armors_msg 跟踪坐标系下的当前帧观测；列表为空时仅预测并更新丢失状态。
+     * @param raw_pnp_yaws 与 armors_msg 顺序一致、进入 yaw 优化前的目标坐标系 yaw。
      * @note 调用前须将两个 EKF 的预测时间间隔设为相邻图像的实际时间差。
      */
-    void update(const Armors::SharedPtr& armors_msg) noexcept;
+    void update(
+        const Armors::SharedPtr& armors_msg,
+        const std::vector<double>& raw_pnp_yaws = {}
+    ) noexcept;
 
     /**
      * @brief 检查最近一次更新是否匹配到本帧真实观测。
@@ -100,6 +128,10 @@ public:
     // 单板帧整车观测协方差倍率；1 表示沿用基础噪声。
     double single_armor_r_scale = 4.0;
     double observation_r_scale = 1.0;
+
+    bool collect_ekf_update_debug = false;
+    // 当前帧每一次整车 EKF 更新的诊断记录；下一帧 update 开始时清空。
+    std::vector<EkfUpdateDebugRecord> ekf_update_debug_records;
 
 private:
     void initEKF(const Armor& a) noexcept;

@@ -54,6 +54,21 @@ namespace {
         )
                                       .clone();
     }
+
+    /**
+     * @brief 提取目标坐标系姿态四元数中的 yaw。
+     * @param orientation 目标坐标系下的装甲板姿态。
+     * @return 归一化到常规欧拉角范围的 yaw，单位 rad。
+     */
+    double orientationToYaw(const geometry_msgs::msg::Quaternion& orientation) {
+        tf2::Quaternion quaternion;
+        tf2::fromMsg(orientation, quaternion);
+        double roll = 0.0;
+        double pitch = 0.0;
+        double yaw = 0.0;
+        tf2::Matrix3x3(quaternion).getRPY(roll, pitch, yaw);
+        return yaw;
+    }
 } // namespace
 
 ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
@@ -66,11 +81,13 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
     FYT_INFO("armor_solver", "Starting ArmorSolverNode!");
 
     debug_mode_ = this->declare_parameter("debug", true);
+    debug_ekf_update_ = this->declare_parameter("debug_ekf_update", false);
 
     // Tracker 初始化参数
     double max_match_distance = this->declare_parameter("tracker.max_match_distance", 0.2);
     double max_match_yaw_diff = this->declare_parameter("tracker.max_match_yaw_diff", 1.0);
     tracker_ = std::make_unique<Tracker>(max_match_distance, max_match_yaw_diff);
+    tracker_->collect_ekf_update_debug = debug_ekf_update_;
     tracker_->tracking_thres = this->declare_parameter("tracker.tracking_thres", 5);
     lost_time_thres_ = this->declare_parameter("tracker.lost_time_thres", 0.3);
     filter_reset_dt_thres_ = this->declare_parameter("tracker.filter_reset_dt_thres", 1.0);
@@ -93,6 +110,13 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
         "armor_solver/measurement",
         rclcpp::SensorDataQoS()
     );
+
+    if (debug_ekf_update_) {
+        ekf_update_debug_pub_ = this->create_publisher<rm_interfaces::msg::EkfUpdateDebug>(
+            "armor_solver/ekf_update_debug",
+            rclcpp::SensorDataQoS()
+        );
+    }
 
     // Publisher
     armors_pub_ = this->create_publisher<rm_interfaces::msg::Armors>(
@@ -484,6 +508,63 @@ void ArmorSolverNode::publishArmors(rm_interfaces::msg::Armors&& armors_msg) {
     armors_pub_->publish(std::move(result_msg));
 }
 
+void ArmorSolverNode::publishEkfUpdateDebug(const std_msgs::msg::Header& header) {
+    if (!debug_ekf_update_ || ekf_update_debug_pub_ == nullptr) {
+        return;
+    }
+
+    for (const auto& record: tracker_->ekf_update_debug_records) {
+        rm_interfaces::msg::EkfUpdateDebug msg;
+        msg.header = header;
+        msg.frame_board_count = record.frame_board_count;
+        msg.accepted_update_count = record.accepted_update_count;
+        msg.update_index = record.update_index;
+        msg.armor_index = record.armor_index;
+        msg.best_offset = record.best_offset;
+
+        const auto& prior = record.prior_state;
+        msg.prior_xc = prior(0);
+        msg.prior_vxc = prior(1);
+        msg.prior_yc = prior(2);
+        msg.prior_vyc = prior(3);
+        msg.prior_yaw = prior(6);
+        msg.prior_v_yaw = prior(7);
+        msg.prior_r = prior(8);
+        msg.prior_dr = prior(9);
+
+        msg.measurement_armor_x = record.measurement_armor_position.x();
+        msg.measurement_armor_y = record.measurement_armor_position.y();
+        msg.measurement_armor_z = record.measurement_armor_position.z();
+        msg.measurement_yaw = record.measurement_yaw;
+        msg.raw_pnp_yaw = record.raw_pnp_yaw;
+        msg.single_or_double_optimized_yaw = record.optimized_yaw;
+
+        msg.predicted_armor_x = record.predicted_armor_position.x();
+        msg.predicted_armor_y = record.predicted_armor_position.y();
+        msg.predicted_armor_z = record.predicted_armor_position.z();
+        msg.predicted_armor_yaw = record.predicted_armor_yaw;
+
+        msg.innovation_position_yaw = record.innovation(0);
+        msg.innovation_pitch = record.innovation(1);
+        msg.innovation_distance = record.innovation(2);
+        msg.innovation_armor_yaw = record.innovation(3);
+        msg.mahalanobis = record.mahalanobis;
+        msg.nis = record.nis;
+
+        const auto& posterior = record.posterior_state;
+        msg.posterior_xc = posterior(0);
+        msg.posterior_vxc = posterior(1);
+        msg.posterior_yc = posterior(2);
+        msg.posterior_vyc = posterior(3);
+        msg.posterior_yaw = posterior(6);
+        msg.posterior_v_yaw = posterior(7);
+        msg.posterior_r = posterior(8);
+        msg.posterior_dr = posterior(9);
+
+        ekf_update_debug_pub_->publish(msg);
+    }
+}
+
 std::vector<rm_interfaces::msg::Armor> ArmorSolverNode::getReprojectedArmors() {
     if (solveYawPnP_ == nullptr || !armor_target_.tracking || tracker_ == nullptr
         || !solveYawPnP_->check_camera_params())
@@ -670,6 +751,13 @@ bool ArmorSolverNode::processArmors(
         armors_msg->armors.end()
     );
 
+    // 保存目标坐标系下、进入 SingleArmor/DoubleArmor 优化前的原始 PnP yaw。
+    std::vector<double> raw_pnp_yaws;
+    raw_pnp_yaws.reserve(armors_msg->armors.size());
+    for (const auto& armor: armors_msg->armors) {
+        raw_pnp_yaws.emplace_back(orientationToYaw(armor.pose.orientation));
+    }
+
     // Init message
     rm_interfaces::msg::Target target_msg;
     rclcpp::Time time = armors_msg->header.stamp;
@@ -729,7 +817,8 @@ bool ArmorSolverNode::processArmors(
         }
 
         // 更新模型
-        tracker_->update(armors_msg);
+        tracker_->update(armors_msg, raw_pnp_yaws);
+        publishEkfUpdateDebug(armors_msg->header);
 
         // 更新跟踪状态
         if (tracker_->tracker_state == TrackerState::DETECTING) {

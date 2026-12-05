@@ -29,6 +29,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/DebugYolos.msg"
   "msg/DebugRuneAngle.msg"
   "msg/Measurement.msg"
+  "msg/EkfUpdateDebug.msg"
   "msg/JudgeSystemData.msg"
   "msg/OperatorCommand.msg"
   "msg/SerialReceiveData.msg"

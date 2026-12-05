@@ -1,6 +1,7 @@
 /**:
   ros__parameters:
     debug: true
+    debug_ekf_update: true  # 发布每次整车 EKF 更新前后的结构化诊断数据
     armor_solver.result_img.jpeg_quality: 50  # 结果图像的jpeg压缩质量，0-100，数值越大质量越好，文件也越大
     target_frame: odom
     gimble_frame: gimbal_link
