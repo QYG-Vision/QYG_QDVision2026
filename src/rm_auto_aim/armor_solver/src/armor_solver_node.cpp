@@ -223,40 +223,56 @@ void ArmorSolverNode::timerCallback() {
     control_msg.id = "0";
     control_msg.reference_status = "no_target";
 
-    std::lock_guard<std::mutex> lock(solver_state_mutex_);
-    if (solver_ == nullptr) {
-        return;
-    }
-
-    if (last_input_time_ && std::chrono::duration<double>(
-            std::chrono::steady_clock::now() - *last_input_time_).count() > input_timeout_)
+    rm_interfaces::msg::Target target;
+    Eigen::VectorXd target_state;
+    std::string armor_type;
+    Solver* solver = nullptr;
     {
-        // 图像完全停发时没有空检测帧推进 LOST，必须在独立定时器中撤销旧目标。
-        tracker_->reset();
-        armor_target_ = rm_interfaces::msg::Target();
-        armor_target_.header.frame_id = target_frame_;
-        armor_target_.header.stamp = this->now();
-        target_pub_->publish(armor_target_);
-        last_input_time_.reset();
-        FYT_WARN("armor_solver", "Input timed out after {:.3f}s; target invalidated", input_timeout_);
+        std::lock_guard<std::mutex> lock(solver_state_mutex_);
+        if (solver_ == nullptr) {
+            return;
+        }
+
+        if (last_input_time_ && std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - *last_input_time_).count() > input_timeout_)
+        {
+            // 图像完全停发时没有空检测帧推进 LOST，必须在独立定时器中撤销旧目标。
+            tracker_->reset();
+            armor_target_ = rm_interfaces::msg::Target();
+            armor_target_.header.frame_id = target_frame_;
+            armor_target_.header.stamp = this->now();
+            target_pub_->publish(armor_target_);
+            last_input_time_.reset();
+            FYT_WARN("armor_solver", "Input timed out after {:.3f}s; target invalidated", input_timeout_);
+        }
+
+        // 同一帧的跟踪状态与可视化状态一起快照，MPC 不再阻塞视觉更新。
+        target = armor_target_;
+        if (target.tracking) {
+            target_state = tracker_->target_state;
+            armor_type = tracker_->tracked_armor.type;
+        }
+        // solver_ 只初始化一次，此后在节点整个生命周期内保持有效。
+        solver = solver_.get();
     }
 
     // If target never detected
-    if (armor_target_.header.frame_id.empty()) {
+    if (target.header.frame_id.empty()) {
         gimbal_pub_->publish(std::make_unique<rm_interfaces::msg::GimbalCmd>(std::move(control_msg))
         );
         return;
     }
 
-    if (armor_target_.tracking) {
+    std::lock_guard<std::mutex> compute_lock(solver_compute_mutex_);
+    if (target.tracking) {
         try {
             rclcpp::Time solve_start_time = this->now();
             FYT_DEBUG(
                 "armor_solver",
                 "Latency(img to predict): {:.2f} ms",
-                (solve_start_time - armor_target_.header.stamp).seconds() * 1e3
+                (solve_start_time - target.header.stamp).seconds() * 1e3
             );
-            control_msg = solver_->solve(armor_target_, solve_start_time, tf2_buffer_);
+            control_msg = solver->solve(target, solve_start_time, tf2_buffer_);
             // 延迟计算
             FYT_DEBUG(
                 "armor_solver",
@@ -268,7 +284,7 @@ void ArmorSolverNode::timerCallback() {
                 control_msg.header.stamp = solve_start_time;
             }
 
-            if (const auto debug = solver_->get_ballistic_debug()) {
+            if (const auto debug = solver->get_ballistic_debug()) {
                 rm_interfaces::msg::BallisticDebug debug_msg;
                 debug_msg.header = control_msg.header;
                 debug_msg.geometric_pitch = debug->geometric_pitch_rad;
@@ -288,7 +304,7 @@ void ArmorSolverNode::timerCallback() {
         }
     }
 
-    publishMarkers(armor_target_, control_msg);
+    publishMarkers(target, control_msg, target_state, armor_type);
 
     gimbal_pub_->publish(std::make_unique<rm_interfaces::msg::GimbalCmd>(std::move(control_msg)));
 }
@@ -933,7 +949,9 @@ bool ArmorSolverNode::processArmors(
  */
 void ArmorSolverNode::publishMarkers(
     const rm_interfaces::msg::Target& target_msg,
-    const rm_interfaces::msg::GimbalCmd& gimbal_cmd
+    const rm_interfaces::msg::GimbalCmd& gimbal_cmd,
+    const Eigen::VectorXd& target_state,
+    const std::string& armor_type
 ) noexcept {
     position_marker_.header = target_msg.header;
     linear_v_marker_.header = target_msg.header;
@@ -977,10 +995,10 @@ void ArmorSolverNode::publishMarkers(
 
         // 装甲板位置和朝向
         armors_marker_.action = visualization_msgs::msg::Marker::ADD;
-        armors_marker_.scale.y = tracker_->tracked_armor.type == "small" ? 0.135 : 0.23;
+        armors_marker_.scale.y = armor_type == "small" ? 0.135 : 0.23;
         // Draw armors（由 rm_utils 根据状态量统一推导所有装甲板 xyz + yaw）
         const auto armor_poses = qd::utils::getArmorPosesFromState(
-            tracker_->target_state,
+            target_state,
             target_msg.armors_num,
             target_msg.radius_list,
             target_msg.dz_list
@@ -1141,13 +1159,18 @@ void ArmorSolverNode::serialCallback(
     const rm_interfaces::msg::SerialReceiveData::ConstSharedPtr serial_data
 ) {
     const double bullet_speed = serial_data->bullet_speed;
-    std::lock_guard<std::mutex> lock(solver_state_mutex_);
-    if (solver_ == nullptr) {
-        solver_ = std::make_unique<Solver>(weak_from_this());
+    Solver* solver = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(solver_state_mutex_);
+        if (solver_ == nullptr) {
+            solver_ = std::make_unique<Solver>(weak_from_this());
+        }
+        solver = solver_.get();
     }
 
-    solver_->update_bullet_speed(bullet_speed);
-    solver_->update_feedback(*serial_data);
+    std::lock_guard<std::mutex> compute_lock(solver_compute_mutex_);
+    solver->update_bullet_speed(bullet_speed);
+    solver->update_feedback(*serial_data);
 }
 
 } // namespace qd::auto_aim

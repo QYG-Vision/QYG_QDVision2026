@@ -102,7 +102,9 @@ private:
 
     void publishMarkers(
         const rm_interfaces::msg::Target& target_msg,
-        const rm_interfaces::msg::GimbalCmd& gimbal_cmd
+        const rm_interfaces::msg::GimbalCmd& gimbal_cmd,
+        const Eigen::VectorXd& target_state,
+        const std::string& armor_type
     ) noexcept;
 
     void setModeCallback(
@@ -193,7 +195,10 @@ private:
 
     // 状态机
     qd::utils::VisionStateMachine& state_machine_;
+    // 保护视觉跟踪状态及 solver_ 的一次性初始化，不覆盖 MPC 计算。
     std::mutex solver_state_mutex_;
+    // 保护 Solver 内部规划状态和串口反馈；与 solver_state_mutex_ 不嵌套持有。
+    std::mutex solver_compute_mutex_;
 
     // 缓存上一次刷给 SolveYawPnP 的相机内参，避免每帧都做 cv::Mat::clone() 与 set_camera_params。
     std::array<double, 9> last_camera_k_ {};
