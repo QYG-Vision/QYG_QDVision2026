@@ -131,7 +131,8 @@ $$ P_{k|k} = (I - K * H) * P_{k|k-1} $$
 整车/平移 EKF、yaw 优化、TinyMPC 选板与轨迹规划、弹道和角度补偿、开火建议、
 ROS 消息及串口 V2/V3 编解码已同步；解算参数也使用该版本的配置。
 
-TensorRT FP16/CUDA Graph 推理、ARM64 海康 SDK、相机标定、Jetson 部署配置保留。
+TensorRT FP16/CUDA Graph 推理、ARM64 海康 SDK、Jetson 部署配置保留。
+相机内参和手眼标定已按用户要求切换为旧步兵分支的标定数据。
 图像断流超过 `tracker.input_timeout`（默认 0.5 s）时继续撤销目标，
 无订阅者时继续跳过调试图像绘制。这些是相对 CPU 基线保留的运行适配。
 GPU 与 CPU 推理的浮点精度和处理延迟不同，实机输出不能保证逐位相同。
