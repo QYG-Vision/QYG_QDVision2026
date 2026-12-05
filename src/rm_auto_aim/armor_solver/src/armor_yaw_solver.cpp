@@ -1,5 +1,7 @@
 #include "armor_solver/armor_yaw_solver.hpp"
 
+#include <algorithm>
+
 namespace qd::auto_aim {
 SolveYawPnP::SolveYawPnP(std::weak_ptr<rclcpp::Node> n): node_(n) {
     converter = std::make_shared<CoordConverter>();
@@ -17,7 +19,7 @@ void SolveYawPnP::solve(
     }
     utils::AutoTimer time1("armor_solver", "solve armor yaw");
 
-    // 获得云台当前姿态
+    // 云台姿态与相机变换必须对应同一图像时刻，避免转动时混入新姿态。
     try {
         auto node = node_.lock();
         auto odom_frame_ = node->get_parameter("target_frame").as_string();
@@ -26,8 +28,12 @@ void SolveYawPnP::solve(
         {
             //获得电控的yaw和设置odom_frame名
             Eigen::Vector3d gimbal_rpy;
-            auto gimbal_tf =
-                tf2_buffer->lookupTransform(odom_frame_, gimble_frame_, tf2::TimePointZero);
+            auto gimbal_tf = tf2_buffer->lookupTransform(
+                odom_frame_,
+                gimble_frame_,
+                source_header.stamp,
+                rclcpp::Duration::from_seconds(0.01)
+            );
             auto msg_q = gimbal_tf.transform.rotation;
 
             tf2::Quaternion tf_q;
@@ -86,8 +92,6 @@ void SolveYawPnP::solve(
         if (armor.number == tracked_id) {
             // 取地址传入，存入指针
             armor_msg_ptrs.push_back(&armor);
-            ArmorData armor_data(armor);
-            armor_datas.emplace_back(armor_data);
             count++;
         }
     }
@@ -95,6 +99,21 @@ void SolveYawPnP::solve(
     if (count == 0) {
         FYT_WARN("armor_solver", "No tracked armor found in armors_msg");
         return;
+    }
+
+    // 相邻板的正向 yaw 间隔对应图像从左到右的顺序，不能依赖检测器输出顺序。
+    std::sort(armor_msg_ptrs.begin(), armor_msg_ptrs.end(), [](const auto* lhs, const auto* rhs) {
+        double lhs_x = 0.0;
+        double rhs_x = 0.0;
+        for (std::size_t i = 0; i < lhs->image_points.size(); ++i) {
+            lhs_x += lhs->image_points[i].x;
+            rhs_x += rhs->image_points[i].x;
+        }
+        return lhs_x < rhs_x;
+    });
+    armor_datas.reserve(armor_msg_ptrs.size());
+    for (const auto* armor: armor_msg_ptrs) {
+        armor_datas.emplace_back(*armor);
     }
 
     double z_to_v_exp = reduced_angle(predict_yaw - converter->gimbal_rpy[2]);
@@ -115,7 +134,7 @@ void SolveYawPnP::solve(
             this->find(z_to_armor_min, z_to_armor_max, single_armor, FIND_ANGLE_ITERATIONS);
         revise_orientation(armor_msg_ptrs[0]->pose.orientation, res.first);
     } else if (count == 2) {
-        DoubleArmor double_armor(armor_datas, z_to_v_exp, converter);
+        DoubleArmor double_armor(armor_datas, z_to_v_exp, converter, angle_between_armors);
         std::pair<double, double> res = this->find(
             -must_not_see_angle,
             +must_not_see_angle - angle_between_armors,
@@ -123,7 +142,7 @@ void SolveYawPnP::solve(
             FIND_ANGLE_ITERATIONS
         );
         revise_orientation(armor_msg_ptrs[0]->pose.orientation, res.first);
-        revise_orientation(armor_msg_ptrs[1]->pose.orientation, res.first + (M_PI / 2));
+        revise_orientation(armor_msg_ptrs[1]->pose.orientation, res.first + angle_between_armors);
     }
 }
 
@@ -304,8 +323,9 @@ double SingleArmor::operator()(double x) {
 
 double DoubleArmor::operator()(double x) {
     double cost = 0.;
-    for (auto& armor: this->armor_datas) {
-        converter->update_projected_points(armor, x);
+    for (std::size_t i = 0; i < armor_datas.size(); ++i) {
+        auto& armor = armor_datas[i];
+        converter->update_projected_points(armor, x + i * angle_between_armors);
         cost += get_pts_cost(armor.projected_points, armor.pix_points, this->z_to_v_exp);
     }
     return cost;

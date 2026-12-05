@@ -18,6 +18,9 @@
 
 #include "armor_solver/armor_tracker.hpp"
 
+#include <algorithm>
+#include <utility>
+
 namespace qd::auto_aim {
 Tracker::Tracker(double max_match_distance, double max_match_yaw_diff):
     tracker_state(TrackerState::LOST),
@@ -38,10 +41,14 @@ void Tracker::reset() noexcept {
     detect_count_ = 0;
     lost_count_ = 0;
     tracked_id.clear();
+    has_measurement_ = false;
+    observation_r_scale = 1.0;
+    ekf_update_debug_records.clear();
     state_machine_.setTrackerState(tracker_state);
 }
 
 void Tracker::init(const Armors::SharedPtr& armors_msg) noexcept {
+    has_measurement_ = false;
     if (armors_msg->armors.empty()) {
         return;
     }
@@ -74,8 +81,13 @@ void Tracker::init(const Armors::SharedPtr& armors_msg) noexcept {
     computeArmorParams();
 }
 
-void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
+void Tracker::update(
+    const Armors::SharedPtr& armors_msg,
+    const std::vector<double>& raw_pnp_yaws
+) noexcept {
     utils::AutoTimer timer("armor_solver", "Tracker::update");
+    has_measurement_ = false;
+    ekf_update_debug_records.clear();
     // 丢检帧也要推进两个运动模型，避免旧状态配上新时间戳后形成指令平台。
     updateArmorStateEKF(armors_msg);
 
@@ -90,13 +102,30 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
     double best_area = 0;
     Armor best_armor;
     double best_yaw_diff = DBL_MAX;
+    Eigen::Vector4d best_measurement = Eigen::Vector4d::Zero();
 
+    int frame_board_count = 0;
     for (const auto& armor: armors_msg->armors) {
+        frame_board_count += armor.number == tracked_id ? 1 : 0;
+    }
+    // 只统计当前跟踪 ID，匹配与更新共用本帧噪声倍率。
+    observation_r_scale = frame_board_count == 1 ? single_armor_r_scale : 1.0;
+
+    int armor_index = 0;
+
+    for (size_t message_armor_index = 0; message_armor_index < armors_msg->armors.size();
+         ++message_armor_index) {
+        const auto& armor = armors_msg->armors[message_armor_index];
         if (armor.number != tracked_id) {
             continue;
         }
 
+        const int current_armor_index = armor_index++;
+
         double yaw = orientationToYaw(armor.pose.orientation);
+        const double raw_pnp_yaw = message_armor_index < raw_pnp_yaws.size()
+            ? raw_pnp_yaws[message_armor_index]
+            : yaw;
 
         auto p = armor.pose.position;
         double center_yaw = std::atan2(p.y, p.x);
@@ -108,6 +137,13 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
         int best_offset = -1;
         double min_mahalanobis = DBL_MAX;
         double min_yaw_diff = DBL_MAX;
+        int nearest_offset = -1;
+        double nearest_position_diff = DBL_MAX;
+        double nearest_yaw_diff = 0.0;
+        double nearest_mahalanobis = 0.0;
+        int position_rejections = 0;
+        int yaw_rejections = 0;
+        int nonfinite_rejections = 0;
         for (int i = 0; i < armors_num_int; ++i) {
             Measure h(i, armors_num_int);
             this->ekf->setMeasureFunc(h);
@@ -115,6 +151,36 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
             double mahalanobis = this->ekf->calculateMahalanobisDistance(measurement_candidate);
             double predicted_yaw = reduced_angle(target_state(6) + i * 2.0 * M_PI / armors_num_int);
             double yaw_diff = std::abs(reduced_angle(predicted_yaw - yaw));
+
+            // 先按物理位置和朝向筛选，再在合法板位中比较马氏距离。
+            double predicted_measurement[Z_N];
+            h(target_state.data(), predicted_measurement);
+            const double horizontal_distance =
+                predicted_measurement[2] * std::cos(predicted_measurement[1]);
+            const Eigen::Vector3d predicted_position(
+                horizontal_distance * std::cos(predicted_measurement[0]),
+                horizontal_distance * std::sin(predicted_measurement[0]),
+                predicted_measurement[2] * std::sin(predicted_measurement[1])
+            );
+            const double position_diff =
+                (predicted_position - Eigen::Vector3d(p.x, p.y, p.z)).norm();
+            if (!std::isfinite(mahalanobis) || !std::isfinite(position_diff)
+                || !std::isfinite(yaw_diff)) {
+                ++nonfinite_rejections;
+                continue;
+            }
+            // 诊断保留同一最近板位的残差，不能打印只在匹配成功后更新的哨兵值。
+            if (position_diff < nearest_position_diff) {
+                nearest_offset = i;
+                nearest_position_diff = position_diff;
+                nearest_yaw_diff = yaw_diff;
+                nearest_mahalanobis = mahalanobis;
+            }
+            position_rejections += position_diff > max_match_distance_ ? 1 : 0;
+            yaw_rejections += yaw_diff > max_match_yaw_diff_ ? 1 : 0;
+            if (position_diff > max_match_distance_ || yaw_diff > max_match_yaw_diff_) {
+                continue;
+            }
 
             if (mahalanobis < min_mahalanobis) {
                 min_mahalanobis = mahalanobis;
@@ -125,14 +191,31 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
 
         // 异常状态，有同 id 却匹配不到
         if (best_offset < 0) {
-            FYT_WARN(
-                "armor_solver",
-                "Armor {} best match yaw diff {:.3f} rad > {:.3f} rad, md {:.3f}, ignore this armor",
-                armor.number,
-                min_yaw_diff,
-                max_match_yaw_diff_,
-                min_mahalanobis
-            );
+            if (nearest_offset >= 0) {
+                FYT_WARN(
+                    "armor_solver",
+                    "Armor {} rejected: nearest slot {}, distance {:.3f}/{:.3f} m, "
+                    "yaw {:.3f}/{:.3f} rad, md {:.3f}; rejected slots "
+                    "position={}, yaw={}, nonfinite={}",
+                    armor.number,
+                    nearest_offset,
+                    nearest_position_diff,
+                    max_match_distance_,
+                    nearest_yaw_diff,
+                    max_match_yaw_diff_,
+                    nearest_mahalanobis,
+                    position_rejections,
+                    yaw_rejections,
+                    nonfinite_rejections
+                );
+            } else {
+                FYT_WARN(
+                    "armor_solver",
+                    "Armor {} rejected: all {} slots have nonfinite residuals or distances",
+                    armor.number,
+                    nonfinite_rejections
+                );
+            }
             continue;
         }
 
@@ -142,7 +225,44 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
         Measure h(best_offset, armors_num_int);
         this->ekf->setMeasureFunc(h);
 
+        EkfUpdateDebugRecord debug_record;
+        if (collect_ekf_update_debug) {
+            debug_record.frame_board_count = frame_board_count;
+            debug_record.update_index = static_cast<int>(ekf_update_debug_records.size());
+            debug_record.armor_index = current_armor_index;
+            debug_record.best_offset = best_offset;
+            debug_record.prior_state = target_state;
+            debug_record.measurement_armor_position = Eigen::Vector3d(p.x, p.y, p.z);
+            debug_record.measurement_yaw = yaw;
+            debug_record.raw_pnp_yaw = raw_pnp_yaw;
+            debug_record.optimized_yaw = yaw;
+            debug_record.mahalanobis = min_mahalanobis;
+
+            double predicted_measurement[Z_N];
+            h(target_state.data(), predicted_measurement);
+            const double horizontal_distance =
+                predicted_measurement[2] * std::cos(predicted_measurement[1]);
+            debug_record.predicted_armor_position = Eigen::Vector3d(
+                horizontal_distance * std::cos(predicted_measurement[0]),
+                horizontal_distance * std::sin(predicted_measurement[0]),
+                predicted_measurement[2] * std::sin(predicted_measurement[1])
+            );
+            debug_record.predicted_armor_yaw = predicted_measurement[3];
+            const Eigen::Map<const Eigen::Vector4d> predicted_measurement_vector(
+                predicted_measurement
+            );
+            debug_record.innovation = measurement_candidate - predicted_measurement_vector;
+            debug_record.innovation(0) = reduced_angle(debug_record.innovation(0));
+            debug_record.innovation(3) = reduced_angle(debug_record.innovation(3));
+        }
+
         target_state = this->ekf->update(measurement);
+
+        if (collect_ekf_update_debug) {
+            debug_record.nis = this->ekf->getNIS();
+            debug_record.posterior_state = target_state;
+            ekf_update_debug_records.emplace_back(std::move(debug_record));
+        }
 
         matched = true;
 
@@ -151,7 +271,13 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
             best_area = armor.area;
             best_armor = armor;
             best_yaw_diff = min_yaw_diff;
+            best_measurement = measurement_candidate;
         }
+    }
+
+    const int accepted_update_count = static_cast<int>(ekf_update_debug_records.size());
+    for (auto& record: ekf_update_debug_records) {
+        record.accepted_update_count = accepted_update_count;
     }
 
     updateTracker(matched);
@@ -162,6 +288,8 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
 
     tracked_armor = best_armor;
     choose_yaw_diff = best_yaw_diff;
+    measurement = best_measurement;
+    has_measurement_ = true;
 
     // 状态约束
     target_state(5) = 0.0; // v_zc 始终为 0
@@ -308,6 +436,12 @@ void Tracker::updateArmorStateEKF(const Armors::SharedPtr& armors_msg) noexcept 
     }
 
     auto p = best_armor.pose.position;
+    // 大距离离群点不能以“切板”为由直接覆盖状态；保留预测等待可靠观测。
+    const double selected_distance =
+        (predicted_position - Eigen::Vector3d(p.x, p.y, p.z)).norm();
+    if (!std::isfinite(selected_distance) || selected_distance > max_match_distance_) {
+        return;
+    }
     Eigen::Vector3d measurement_point(
         std::atan2(p.y, p.x),
         std::atan2(p.z, std::sqrt(p.x * p.x + p.y * p.y)),

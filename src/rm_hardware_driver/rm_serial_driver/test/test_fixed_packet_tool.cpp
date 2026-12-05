@@ -12,10 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <memory>
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <deque>
-#include <memory>
 #include <string>
 #include <vector>
 
@@ -23,7 +24,6 @@
 #include "gtest/gtest.h"
 #include "rm_serial_driver/fixed_packet.hpp"
 #include "rm_serial_driver/fixed_packet_tool.hpp"
-#include "rm_serial_driver/float_protocol.hpp"
 
 using namespace qd;
 TEST(FixedPacketTool, construct_with_nullptr) {
@@ -76,77 +76,83 @@ TEST(FixedPacketTool, realtime_send) {
   }
   t.join();
 }
-
 namespace {
-
-class ChunkTransporter: public serial_driver::TransporterInterface {
+class ChunkTransporter : public qd::serial_driver::TransporterInterface {
 public:
-    std::deque<std::vector<uint8_t>> chunks;
     bool open() override { return true; }
     void close() override {}
     bool isOpen() override { return true; }
     std::string errorMessage() override { return {}; }
-    int write(const void*, size_t size) override { return static_cast<int>(size); }
-
-    int read(void* buffer, size_t size) override {
-        if (chunks.empty()) {
-            return 0;
-        }
+    int read(void* buffer, size_t length) override {
+        ++reads;
+        if (chunks.empty()) return 0;
         auto& chunk = chunks.front();
-        const auto count = std::min(size, chunk.size());
-        std::copy_n(chunk.begin(), count, static_cast<uint8_t*>(buffer));
+        const auto count = std::min(length, chunk.size());
+        std::memcpy(buffer, chunk.data(), count);
         chunk.erase(chunk.begin(), chunk.begin() + count);
-        if (chunk.empty()) {
-            chunks.pop_front();
-        }
+        if (chunk.empty()) chunks.pop_front();
         return static_cast<int>(count);
     }
+    int write(const void* buffer, size_t length) override {
+        const auto* bytes = static_cast<const uint8_t*>(buffer);
+        sent.assign(bytes, bytes + length);
+        return static_cast<int>(length);
+    }
+    std::deque<std::vector<uint8_t>> chunks;
+    std::vector<uint8_t> sent;
+    int reads = 0;
 };
 
-TEST(FixedPacketTool, preservesPartialFramesAndResynchronizesAfterNoise) {
-    auto transporter = std::make_shared<ChunkTransporter>();
-    serial_driver::FixedPacketTool<24> tool(transporter);
-    auto expected = serial_driver::wire::make_frame();
-    // 载荷内的帧头尾字节不能截断物理帧。
-    expected[5] = 0xff;
-    expected[6] = 0x0d;
-    transporter->chunks.push_back({0x77, 0x88, 0x99});
-    transporter->chunks.emplace_back(expected.begin(), expected.begin() + 5);
-    transporter->chunks.emplace_back(expected.begin() + 5, expected.begin() + 11);
-    transporter->chunks.emplace_back(expected.begin() + 11, expected.end());
-    serial_driver::FixedPacket<24> actual;
-    EXPECT_FALSE(tool.recvPacket(actual));
-    EXPECT_FALSE(tool.recvPacket(actual));
-    EXPECT_FALSE(tool.recvPacket(actual));
-    ASSERT_TRUE(tool.recvPacket(actual));
-    EXPECT_TRUE(std::equal(expected.begin(), expected.end(), actual.buffer()));
-    EXPECT_FALSE(tool.recvPacket(actual));
+TEST(FixedPacketTool, v2SplitStickyNoiseAndEmbeddedDelimiters) {
+    auto transport = std::make_shared<ChunkTransporter>();
+    serial_driver::FixedPacketTool<32> tool(transport);
+    serial_driver::FixedPacket<32> received;
+    std::vector<uint8_t> frame(32, 0);
+    frame[0] = 0xfe;
+    frame[5] = 0xfe;
+    frame[6] = 0x0d;
+    frame[31] = 0x0d;
+    transport->chunks.push_back({0x55, 0x66, 0xff});
+    transport->chunks.emplace_back(frame.begin(), frame.begin() + 7);
+    transport->chunks.emplace_back(frame.begin() + 7, frame.end());
+    EXPECT_FALSE(tool.recvPacket(received));
+    EXPECT_FALSE(tool.recvPacket(received));
+    ASSERT_TRUE(tool.recvPacket(received));
+    EXPECT_TRUE(std::equal(frame.begin(), frame.end(), received.buffer()));
+    std::vector<uint8_t> sticky = frame;
+    sticky.insert(sticky.end(), frame.begin(), frame.end());
+    transport->chunks.push_back(sticky);
+    ASSERT_TRUE(tool.recvPacket(received));
+    ASSERT_TRUE(tool.recvPacket(received));
+    EXPECT_TRUE(std::equal(frame.begin(), frame.end(), received.buffer()));
 }
 
-TEST(FixedPacketTool, receivesBackToBack24ByteFramesAcrossArbitraryReads) {
-    auto transporter = std::make_shared<ChunkTransporter>();
-    serial_driver::FixedPacketTool<24> tool(transporter);
-    std::array<serial_driver::wire::Frame, 3> frames{};
-    for (size_t i = 0; i < frames.size(); ++i) {
-        serial_driver::wire::Feedback feedback;
-        feedback.yaw = static_cast<float>(i + 1);
-        frames[i] = serial_driver::wire::encode_feedback(feedback);
-    }
-    std::vector<uint8_t> stream{0x66, 0x77, 0x88};
-    for (const auto& frame : frames) {
-        stream.insert(stream.end(), frame.begin(), frame.end());
-    }
-    transporter->chunks.push_back(stream);
-    serial_driver::FixedPacket<24> actual;
-    size_t received = 0;
-    for (int attempt = 0; attempt < 10; ++attempt) {
-        if (tool.recvPacket(actual)) {
-            ASSERT_LT(received, frames.size());
-            const auto& expected = frames[received++];
-            EXPECT_TRUE(std::equal(expected.begin(), expected.end(), actual.buffer()));
-        }
-    }
-    EXPECT_EQ(received, frames.size());
+TEST(FixedPacketTool, rejectsV1AndBadTailThenResynchronizes) {
+    auto transport = std::make_shared<ChunkTransporter>();
+    serial_driver::FixedPacketTool<32> tool(transport);
+    serial_driver::FixedPacket<32> received;
+    std::vector<uint8_t> old(16, 0);
+    old[0] = 0xff;
+    old[15] = 0x0d;
+    transport->chunks.push_back(old);
+    EXPECT_FALSE(tool.recvPacket(received));
+    std::vector<uint8_t> bad(32, 0);
+    bad[0] = 0xfe;
+    transport->chunks.push_back(bad);
+    EXPECT_FALSE(tool.recvPacket(received));
+    bad[31] = 0x0d;
+    transport->chunks.push_back(bad);
+    ASSERT_TRUE(tool.recvPacket(received));
+    EXPECT_TRUE(std::equal(bad.begin(), bad.end(), received.buffer()));
 }
 
+TEST(FixedPacketTool, sends40BytesWhileReceiving32OnSameTransport) {
+    auto transport = std::make_shared<ChunkTransporter>();
+    serial_driver::FixedPacketTool<32> tool(transport);
+    serial_driver::FixedPacket<40> outgoing;
+    ASSERT_TRUE(tool.sendPacket(outgoing));
+    ASSERT_EQ(transport->sent.size(), 40U);
+    EXPECT_EQ(transport->sent[0], 0xfe);
+    EXPECT_EQ(transport->sent[39], 0x0d);
+}
 } // namespace

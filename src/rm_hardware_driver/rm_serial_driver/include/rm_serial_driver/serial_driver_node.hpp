@@ -17,7 +17,9 @@
 #define SERIAL_DRIVER_SERIAL_DRIVER_NODE_HPP_
 
 // std
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <thread>
 // ros2
 #include <tf2_ros/transform_broadcaster.h>
@@ -25,12 +27,14 @@
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <geometry_msgs/msg/twist.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/float64.hpp>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 // project
 #include "rm_utils/heartbeat.hpp"
 #include "rm_interfaces/msg/gimbal_cmd.hpp"
 #include "rm_interfaces/msg/serial_receive_data.hpp"
 #include "rm_interfaces/srv/set_mode.hpp"
+#include "rm_serial_driver/feedback_pose_timing.hpp"
 #include "rm_serial_driver/fixed_packet_tool.hpp"
 #include "rm_serial_driver/protocol.hpp"
 #include "rm_serial_driver/protocol_factory.hpp"
@@ -76,9 +80,13 @@ private:
   std::vector<rclcpp::SubscriptionBase::SharedPtr> subscriptions_;
   // Publisher
   rclcpp::Publisher<rm_interfaces::msg::SerialReceiveData>::SharedPtr serial_receive_data_pub_;
+  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr yaw_data_age_pub_;
 
   // Broadcast tf from odom to gimbal_link
   double timestamp_offset_ = 0;
+  double max_timestamp_age_ = 0.2;
+  bool timestamp_fallback_active_ = false;
+  std::optional<uint32_t> last_tf_mcu_timestamp_;
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
 
   // 状态机

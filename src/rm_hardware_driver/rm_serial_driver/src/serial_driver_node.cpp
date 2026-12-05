@@ -18,7 +18,9 @@
 #include <tf2/LinearMath/Matrix3x3.h>
 // std
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <thread>
 // ros2
@@ -73,9 +75,13 @@ void SerialDriverNode::init() {
         "serial/receive",
         rclcpp::SensorDataQoS()
     );
+    yaw_data_age_pub_ = this->create_publisher<std_msgs::msg::Float64>(
+        "serial/yaw_data_age_ms", rclcpp::SensorDataQoS()
+    );
 
     // TF broadcaster
     timestamp_offset_ = this->declare_parameter("timestamp_offset", 0.0);
+    max_timestamp_age_ = this->declare_parameter("max_timestamp_age", 0.2);
     tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
 
     // Param client
@@ -108,37 +114,37 @@ void SerialDriverNode::listenLoop() {
     while (rclcpp::ok()) {
         rm_interfaces::msg::SerialReceiveData receive_data;
         if (protocol_->receive(receive_data)) {
+            const auto pose_age = decode_pose_data_age(protocol_->get_pose_timing_byte());
             // 获取当前 PC 时间和 MCU 时间（转换为秒）
             rclcpp::Time pc_now = this->now();
             rclcpp::Time real_gimbal_time = pc_now; // 默认使用 PC 时间，后续会通过 PLL 同步调整
-            /*             double mcu_time_sec = receive_data.mcu_timestamp / 1000.0; // 假设下位机发来的是毫秒
-
-            // 计算当前包的时间偏移量 (Offset)
-            double current_offset = pc_now.seconds() - mcu_time_sec;
-
-            // 滑动窗口寻找最小偏移量（过滤掉 USB 延迟峰值）
-            offset_window_.push_back(current_offset);
-            if (offset_window_.size() > 100) { // 维持约 1 秒的窗口 (假设 100Hz)
-                offset_window_.pop_front();
-            }
-            double min_offset = *std::min_element(offset_window_.begin(), offset_window_.end());
-
-            // 计算无抖动的真实云台采样时间
-            rclcpp::Time real_gimbal_time(( mcu_time_sec + min_offset) * 1e9, pc_now.get_clock_type()); // 转换为纳秒构造 rclcpp::Time
- */
-            // 扔进 PLL 滤波器，获得剃除了所有调度毛刺的完美绝对时间
-            if (receive_data.mcu_timestamp > 0) {
-                double sync_time_sec =
+            if (pose_age.valid) {
+                // sample_ms 是本帧所有姿态量共享的源快照时刻，0 也是回绕后的合法值。
+                const double sync_time_sec =
                     time_sync_.sync(receive_data.mcu_timestamp, pc_now.seconds(), false);
-
-                // 将 double 秒级时间无损转换为 rclcpp::Time (通过纳秒构造)
                 real_gimbal_time = rclcpp::Time(
-                    static_cast<int64_t>(sync_time_sec * 1e9),
-                    pc_now.get_clock_type()
-                );
-
+                    static_cast<int64_t>(sync_time_sec * 1e9), pc_now.get_clock_type());
                 timestamp_offset_ = this->get_parameter("timestamp_offset").as_double();
                 real_gimbal_time += rclcpp::Duration::from_seconds(timestamp_offset_);
+
+                // 异常的 MCU 时间戳不能阻塞 TF。正常串口延迟应远小于该阈值；超出时使用
+                // 当前 PC 时刻发布本次姿态，避免 armor_solver 查询图像时刻而触发未来外推。
+                const double timestamp_age = (pc_now - real_gimbal_time).seconds();
+                if (!std::isfinite(timestamp_age) || timestamp_age > max_timestamp_age_
+                    || timestamp_age < -max_timestamp_age_) {
+                    if (!timestamp_fallback_active_) {
+                        FYT_WARN(
+                            "serial_driver",
+                            "Invalid synchronized timestamp age {:.3f}s; using PC receive time",
+                            timestamp_age
+                        );
+                        time_sync_.reset();
+                        timestamp_fallback_active_ = true;
+                    }
+                    real_gimbal_time = pc_now;
+                } else {
+                    timestamp_fallback_active_ = false;
+                }
             }
 
             FYT_DEBUG(
@@ -150,6 +156,13 @@ void SerialDriverNode::listenLoop() {
             receive_data.header.stamp = real_gimbal_time;
             receive_data.header.frame_id = target_frame_;
 
+            std_msgs::msg::Float64 pose_age_msg;
+            // NaN 表示旧电控未提供扩展；127 表示姿态无效或年龄超限。
+            pose_age_msg.data = pose_age.supported
+                ? static_cast<double>(pose_age.milliseconds)
+                : std::numeric_limits<double>::quiet_NaN();
+            yaw_data_age_pub_->publish(pose_age_msg);
+
             state_machine_.setVisionMode(
                 static_cast<VisionMode>(receive_data.mode)
             ); // 状态机设置识别模式
@@ -159,26 +172,32 @@ void SerialDriverNode::listenLoop() {
                 }
             }
 
-            geometry_msgs::msg::TransformStamped t;
-            t.header.stamp = real_gimbal_time;
-            t.header.frame_id = target_frame_;
-            t.child_frame_id = child_frame_id_;
-            auto roll = receive_data.roll;
-            // 电控 pitch 向下为正，与 TF 的 Y 轴旋转方向一致。
-            auto pitch = receive_data.pitch;
-            auto yaw = receive_data.yaw;
-            tf2::Quaternion q;
-            q.setRPY(roll, pitch, yaw);
-            t.transform.rotation = tf2::toMsg(q);
-            tf_broadcaster_->sendTransform(t);
+            const bool is_new_pose_sample = !last_tf_mcu_timestamp_
+                || *last_tf_mcu_timestamp_ != receive_data.mcu_timestamp;
+            if (pose_age.valid && is_new_pose_sample) {
+                geometry_msgs::msg::TransformStamped t;
+                // sample_ms 已是 INS 快照源时刻，yaw_age 仅用于诊断，不能再次扣除。
+                t.header.stamp = real_gimbal_time;
+                t.header.frame_id = target_frame_;
+                t.child_frame_id = child_frame_id_;
+                auto roll = receive_data.roll;
+                // 电控 pitch 向下为正，与 TF 的 Y 轴旋转方向一致。
+                auto pitch = receive_data.pitch;
+                auto yaw = receive_data.yaw;
+                tf2::Quaternion q;
+                q.setRPY(roll, pitch, yaw);
+                t.transform.rotation = tf2::toMsg(q);
+                tf_broadcaster_->sendTransform(t);
 
-            // odom_rectify: 转了roll角后的坐标系
-            Eigen::Quaterniond q_eigen(q.w(), q.x(), q.y(), q.z());
-            Eigen::Vector3d rpy = utils::getRPY(q_eigen.toRotationMatrix());
-            q.setRPY(rpy[0], 0, 0);
-            t.header.frame_id = target_frame_;
-            t.child_frame_id = target_frame_ + "_rectify";
-            tf_broadcaster_->sendTransform(t);
+                // odom_rectify: 转了roll角后的坐标系
+                Eigen::Quaterniond q_eigen(q.w(), q.x(), q.y(), q.z());
+                Eigen::Vector3d rpy = utils::getRPY(q_eigen.toRotationMatrix());
+                q.setRPY(rpy[0], 0, 0);
+                t.header.frame_id = target_frame_;
+                t.child_frame_id = target_frame_ + "_rectify";
+                tf_broadcaster_->sendTransform(t);
+                last_tf_mcu_timestamp_ = receive_data.mcu_timestamp;
+            }
 
             serial_receive_data_pub_->publish(
                 std::make_unique<rm_interfaces::msg::SerialReceiveData>(std::move(receive_data))

@@ -58,6 +58,16 @@ public:
   void enbaleRealtimeSend(bool enable);
   void enbaleDataPrint(bool enable) { use_data_print_ = enable; }
   bool sendPacket(const FixedPacket<capacity> &packet);
+  /** @brief 通过同一串口发送不同于接收帧长的固定帧。 */
+  template <int send_capacity>
+  bool sendPacket(const FixedPacket<send_capacity>& packet) {
+    if (transporter_->write(packet.buffer(), send_capacity) == send_capacity) {
+      return true;
+    }
+    transporter_->close();
+    transporter_->open();
+    return false;
+  }
   bool recvPacket(FixedPacket<capacity> &packet);
 
   std::string getErrorMessage() { return transporter_->errorMessage(); }
@@ -86,7 +96,7 @@ bool FixedPacketTool<capacity>::checkPacket(uint8_t *buffer, int recv_len) {
     return false;
   }
   // 检查帧头，帧尾,
-  if ((buffer[0] != 0xff) || (buffer[capacity - 1] != 0x0d)) {
+  if ((buffer[0] != 0xfe) || (buffer[capacity - 1] != 0x0d)) {
     return false;
   }
   // TODO(gezp): 检查check_byte(buffer[capacity-2]),可采用异或校验(BCC)
@@ -152,6 +162,7 @@ bool FixedPacketTool<capacity>::sendPacket(const FixedPacket<capacity> &packet) 
 
 template <int capacity>
 bool FixedPacketTool<capacity>::recvPacket(FixedPacket<capacity>& packet) {
+  // 缓存中的完整帧必须先消费，避免在下一次 read 阻塞或跳过残留数据。
   const auto extract = [&]() {
     while (recv_buffer_.size() >= static_cast<size_t>(capacity)) {
       if (checkPacket(recv_buffer_.data(), capacity)) {
@@ -163,7 +174,6 @@ bool FixedPacketTool<capacity>::recvPacket(FixedPacket<capacity>& packet) {
     }
     return false;
   };
-  // 完整缓存优先消费，半帧保留到后续 read。
   if (extract()) {
     return true;
   }
@@ -179,6 +189,7 @@ bool FixedPacketTool<capacity>::recvPacket(FixedPacket<capacity>& packet) {
     return extract();
   }
   if (recv_len < 0) {
+    FYT_ERROR("serial_driver", "transporter_->read() failed");
     recv_buffer_.clear();
     transporter_->close();
     transporter_->open();
@@ -187,6 +198,7 @@ bool FixedPacketTool<capacity>::recvPacket(FixedPacket<capacity>& packet) {
 }
 
 using FixedPacketTool16 = FixedPacketTool<16>;
+using FixedPacketTool24 = FixedPacketTool<24>;
 using FixedPacketTool32 = FixedPacketTool<32>;
 using FixedPacketTool64 = FixedPacketTool<64>;
 

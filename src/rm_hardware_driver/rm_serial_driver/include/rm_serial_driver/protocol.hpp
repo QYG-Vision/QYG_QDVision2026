@@ -18,15 +18,16 @@
 
 // std
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <set>
 #include <string>
 #include <string_view>
-#include <vector>
 // ros2
 #include <geometry_msgs/msg/twist.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -35,11 +36,11 @@
 #include "rm_interfaces/msg/gimbal_cmd.hpp"
 #include "rm_interfaces/msg/serial_receive_data.hpp"
 #include "rm_interfaces/srv/set_mode.hpp"
-#include "rm_serial_driver/fixed_packet.hpp"
-#include "rm_serial_driver/fixed_packet_tool.hpp"
-#include "rm_serial_driver/float_protocol.hpp"
-#include "rm_serial_driver/uart_transporter.hpp"
 #include "rm_utils/logger/log.hpp"
+#include "rm_serial_driver/fixed_packet.hpp"
+#include "rm_serial_driver/v2_codec.hpp"
+#include "rm_serial_driver/fixed_packet_tool.hpp"
+#include "rm_serial_driver/uart_transporter.hpp"
 
 namespace qd::serial_driver::protocol {
 typedef enum : unsigned char { Fire = 0x01, NotFire = 0x00 } FireState;
@@ -55,6 +56,12 @@ public:
     // Receive data from serial port
     virtual bool receive(rm_interfaces::msg::SerialReceiveData& data) = 0;
 
+    /**
+     * @brief 获取最近一帧合法反馈中的姿态年龄扩展字节。
+     * @return 反馈帧偏移 30 的原始值；0 表示旧协议未提供年龄。
+     */
+    uint8_t get_pose_timing_byte() const noexcept { return pose_timing_byte_.load(); }
+
     // Create subscriptions for SerialDriverNode
     virtual std::vector<rclcpp::SubscriptionBase::SharedPtr>
     getSubscriptions(rclcpp::Node::SharedPtr node) = 0;
@@ -65,8 +72,8 @@ public:
 
     virtual std::string getErrorMessage() = 0;
 
-    using SendPacket = wire::Frame;
-    using ReceivePacket = wire::Frame;
+    using SendPacket = v2::CommandFrame;
+    using ReceivePacket = v2::FeedbackFrame;
 
     uint8_t armor_id_to_uint8(const std::string& id) {
         const auto it = id_unit8_map.find(id);
@@ -88,39 +95,31 @@ public:
 
 protected:
     /**
-     * @brief 将弧度云台指令编码为一个 24 字节帧。
-     * @param data 绝对角（rad）、目标距离（m）、目标自转速度（rad/s）和开火建议。
-     * @return 包含全部云台指令字段的单帧数据。
-     * @note 调用方必须持有 send_mutex_，避免多个发送回调并发访问串口及编号日志缓存。
+     * @brief 显式编码 V2 规划参考，完整规划未就绪时发送无目标帧。
+     * @param data 绝对角（rad）、规划导数（rad/s、rad/s²），同一时刻且符号一致。
+     * @return 40 字节 float32 弧度帧。
      */
     SendPacket encodeGimbalCommand(const rm_interfaces::msg::GimbalCmd& data) {
-        return wire::encode_command(data, armor_id_to_uint8(data.id));
+        auto reference = data;
+        if (feedback_mode_.load() > 1) {
+            reference.reference_valid = false;
+        }
+        return v2::encode(reference, armor_id_to_uint8(data.id));
     }
 
-    /**
-     * @brief 校验并解码电控完整反馈。
-     * @param frame 一个完整的 24 字节帧。
-     * @param data 通过校验后写入的 ROS 数据；非法帧不修改原值。
-     * @return 取得完整反馈快照时为 true。
-     * @note 仅由接收线程调用；角度单位为 rad，弹速为 m/s。
-     */
+    /** @brief 通过完整反馈校验后更新模式，能量机关模式禁止有效规划发送。 */
     bool decodeFeedback(const ReceivePacket& frame, rm_interfaces::msg::SerialReceiveData& data) {
-        wire::Feedback decoded;
-        if (!wire::decode_feedback(frame, decoded)) {
+        if (!v2::decode(frame, data)) {
             return false;
         }
-        data.mode = decoded.mode;
-        data.roll = decoded.roll;
-        data.pitch = decoded.pitch;
-        data.yaw = decoded.yaw;
-        data.bullet_speed = decoded.bullet_speed;
-        data.mcu_timestamp = decoded.mcu_timestamp;
+        pose_timing_byte_.store(frame[30]);
+        feedback_mode_.store(data.mode);
         return true;
     }
 
-    std::mutex send_mutex_;
-
 private:
+    std::atomic<uint8_t> feedback_mode_{0};
+    std::atomic<uint8_t> pose_timing_byte_{0};
     std::set<std::string> warned_unknown_ids_;
 };
 

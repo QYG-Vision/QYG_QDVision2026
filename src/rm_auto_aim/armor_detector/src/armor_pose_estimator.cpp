@@ -230,8 +230,8 @@ void ArmorPoseEstimator::sortPnPResult(
         pnp_solver_->calculateReprojectionError(armor.landmarks(), rvec2, tvec2, coord_frame_name);
 
     // 两个解的重投影误差差距较大或者roll角度较大时，不做选择
-    if ((error2 / error1 > PROJECT_ERR_THRES) || (rpy1[0] > 0.17453292519943295)
-        || (rpy2[0] > 0.17453292519943295))
+    if ((error2 / error1 > PROJECT_ERR_THRES) || (rpy1[0] > 572.9577951308232)
+        || (rpy2[0] > 572.9577951308232))
     {
         return;
     }

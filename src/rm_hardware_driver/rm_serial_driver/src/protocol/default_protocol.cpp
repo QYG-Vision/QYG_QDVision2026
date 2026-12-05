@@ -19,7 +19,7 @@ namespace qd::serial_driver::protocol {
 
 DefaultProtocol::DefaultProtocol(std::string_view port_name, int speed, bool enable_data_print) {
     auto uart_transporter = std::make_shared<UartTransporter>(std::string(port_name), speed);
-    packet_tool_ = std::make_shared<FixedPacketTool<24>>(uart_transporter);
+    packet_tool_ = std::make_shared<FixedPacketTool<32>>(uart_transporter);
     packet_tool_->enbaleDataPrint(enable_data_print);
 }
 
@@ -43,27 +43,25 @@ DefaultProtocol::getClients(rclcpp::Node::SharedPtr node) const {
 }
 
 void DefaultProtocol::send(const rm_interfaces::msg::GimbalCmd& data) {
-    std::lock_guard<std::mutex> lock(send_mutex_);
-    const auto frame = encodeGimbalCommand(data);
-    FixedPacket<24> packet;
-    packet.copyFrom(frame.data());
-    if (!packet_tool_->sendPacket(packet)) {
-        return;
-    }
+    FixedPacket<40> packet;
+    const SendPacket pkt = encodeGimbalCommand(data);
+    packet.copyFrom(pkt.data());
 
-    // 不在 tracking 就不打印延迟了
-    if (data.distance < 0) {
+    packet_tool_->sendPacket(packet);
+
+    // 仅打印完整规划参考的前置时间，header.stamp 是 p/v/a 的共同参考时刻。
+    if (!data.reference_valid) {
         return;
     }
     FYT_DEBUG(
         "serial_driver",
-        "Latency(predict to send): {:.2f} ms",
-        (rclcpp::Clock(RCL_ROS_TIME).now() - data.header.stamp).seconds() * 1e3
+        "Reference lead(send to sample): {:.2f} ms",
+        (rclcpp::Time(data.header.stamp) - rclcpp::Clock(RCL_ROS_TIME).now()).seconds() * 1e3
     );
 }
 
 bool DefaultProtocol::receive(rm_interfaces::msg::SerialReceiveData& data) {
-    FixedPacket<24> packet;
+    FixedPacket<32> packet;
     if (!packet_tool_->recvPacket(packet)) {
         return false;
     }
