@@ -25,9 +25,9 @@ public:
 };
 
 const wire::Frame FEEDBACK_BYTES{
-    0xff, 0x01, 0xbe, 0x00, 0x00, 0x00, 0x3e, 0x80,
+    0xa5, 0x01, 0xbe, 0x00, 0x00, 0x00, 0x3e, 0x80,
     0x00, 0x00, 0x3f, 0x80, 0x00, 0x00, 0x41, 0x80,
-    0x00, 0x00, 0x12, 0x34, 0x56, 0x78, 0x00, 0x0d
+    0x00, 0x00, 0x12, 0x34, 0x56, 0x78, 0x00, 0x5a
 };
 
 TEST(ProtocolEncoding, commandMatches24ByteBigEndianFloat32GoldenBytes) {
@@ -40,9 +40,9 @@ TEST(ProtocolEncoding, commandMatches24ByteBigEndianFloat32GoldenBytes) {
     command.fire_advice = true;
     command.id = "3";
     const wire::Frame expected{
-        0xff, 0x01, 0x3f, 0x00, 0x00, 0x00, 0xbe, 0x80,
+        0xa5, 0x01, 0x3f, 0x00, 0x00, 0x00, 0xbe, 0x80,
         0x00, 0x00, 0x3f, 0xa0, 0x00, 0x00, 0x03, 0x3e,
-        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0d
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x5a
     };
     EXPECT_EQ(sizeof(wire::Frame), 24U);
     EXPECT_EQ(protocol.encodeGimbalCommand(command), expected);
@@ -148,6 +148,20 @@ TEST(ProtocolDecoding, acceptsTimestampBoundariesAndAllDefinedModes) {
             EXPECT_EQ(actual.mode, mode);
         }
     }
+}
+
+TEST(ProtocolDecoding, rejectsLegacyDelimitersWithoutChangingOutput) {
+    TestProtocol protocol;
+    rm_interfaces::msg::SerialReceiveData data;
+    data.yaw = 9.0f;
+    for (const int delimiter_mask : {1, 2, 3}) {
+        auto frame = FEEDBACK_BYTES;
+        if (delimiter_mask & 1) frame.front() = 0xff;
+        if (delimiter_mask & 2) frame.back() = 0x0d;
+        EXPECT_FALSE(protocol.decodeFeedback(frame, data));
+        EXPECT_FLOAT_EQ(data.yaw, 9.0f);
+    }
+    EXPECT_TRUE(protocol.decodeFeedback(FEEDBACK_BYTES, data));
 }
 
 } // namespace

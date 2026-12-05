@@ -26,15 +26,15 @@
 namespace qd::serial_driver {
 
 // 定长数据包封装
-// [head_byte(0xff),...(data_bytes)...,check_byte,tail_byte(0x0d)]
+// [head_byte(0xa5),...(data_bytes)...,check_byte,tail_byte(0x5a)]
 template <int capacity = 16>
 class FixedPacket {
  public:
   using SharedPtr = std::shared_ptr<FixedPacket>;
   FixedPacket() {
     memset(buffer_, 0, capacity);
-    buffer_[0] = 0xff;             // 帧头
-    buffer_[capacity - 1] = 0x0d;  // 帧尾
+    buffer_[0] = 0xa5;             // 帧头
+    buffer_[capacity - 1] = 0x5a;  // 帧尾
   }
 
  public:

@@ -75,12 +75,12 @@ inline float wire_float(double value) {
 
 /**
  * @brief 创建 24 字节帧，载荷与预留位初始化为零。
- * @return 帧头为 0xFF、帧尾为 0x0D 的空帧。
+ * @return 帧头为 0xA5、帧尾为 0x5A 的空帧。
  */
 inline Frame make_frame() {
     Frame frame{};
-    frame.front() = 0xff;
-    frame.back() = 0x0d;
+    frame.front() = 0xa5;
+    frame.back() = 0x5a;
     return frame;
 }
 
@@ -135,7 +135,7 @@ inline Frame encode_feedback(const Feedback& data) {
  * @return 帧头尾正确、模式在 0～5 且所有浮点值有限时为 true。
  */
 inline bool decode_feedback(const Frame& frame, Feedback& output) {
-    if (frame.front() != 0xff || frame.back() != 0x0d || frame[1] > 5) {
+    if (frame.front() != 0xa5 || frame.back() != 0x5a || frame[1] > 5) {
         return false;
     }
     Feedback decoded;

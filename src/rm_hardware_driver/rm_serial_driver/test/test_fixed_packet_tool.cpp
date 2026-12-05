@@ -108,8 +108,8 @@ TEST(FixedPacketTool, preservesPartialFramesAndResynchronizesAfterNoise) {
     serial_driver::FixedPacketTool<24> tool(transporter);
     auto expected = serial_driver::wire::make_frame();
     // 载荷内的帧头尾字节不能截断物理帧。
-    expected[5] = 0xff;
-    expected[6] = 0x0d;
+    expected[5] = 0xa5;
+    expected[6] = 0x5a;
     transporter->chunks.push_back({0x77, 0x88, 0x99});
     transporter->chunks.emplace_back(expected.begin(), expected.begin() + 5);
     transporter->chunks.emplace_back(expected.begin() + 5, expected.begin() + 11);
@@ -147,6 +147,26 @@ TEST(FixedPacketTool, receivesBackToBack24ByteFramesAcrossArbitraryReads) {
         }
     }
     EXPECT_EQ(received, frames.size());
+}
+
+TEST(FixedPacketTool, rejectsLegacyDelimitersAndRecoversAtNewFrame) {
+    for (const int delimiter_mask : {1, 2, 3}) {
+        auto transporter = std::make_shared<ChunkTransporter>();
+        serial_driver::FixedPacketTool<24> tool(transporter);
+        const auto expected = serial_driver::wire::make_frame();
+        auto legacy = expected;
+        if (delimiter_mask & 1) legacy.front() = 0xff;
+        if (delimiter_mask & 2) legacy.back() = 0x0d;
+        transporter->chunks.emplace_back(legacy.begin(), legacy.end());
+        transporter->chunks.emplace_back(expected.begin(), expected.end());
+        serial_driver::FixedPacket<24> actual;
+        EXPECT_EQ(actual.buffer()[0], 0xa5);
+        EXPECT_EQ(actual.buffer()[23], 0x5a);
+        EXPECT_FALSE(tool.recvPacket(actual));
+        ASSERT_TRUE(tool.recvPacket(actual));
+        EXPECT_TRUE(std::equal(expected.begin(), expected.end(), actual.buffer()));
+        EXPECT_FALSE(tool.recvPacket(actual));
+    }
 }
 
 } // namespace
