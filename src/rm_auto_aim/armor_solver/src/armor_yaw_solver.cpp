@@ -217,9 +217,7 @@ double get_pts_cost(
             (0.5 * ((refs[i] - pts[i]).norm() + (refs[p] - pts[p]).norm())
              + std::fabs(ref_d.norm() - pt_d.norm()))
             / ref_d.norm();
-        // atan2 避免近似平行边的 acos 输入因浮点误差超出 [-1, 1] 而产生 NaN。
-        double angular_dis =
-            std::atan2(std::abs(ref_d.x() * pt_d.y() - ref_d.y() * pt_d.x()), ref_d.dot(pt_d));
+        double angular_dis = ref_d.norm() * get_abs_angle(ref_d, pt_d) / ref_d.norm();
         // 平方可能是为了配合 sin 和 cos
         // 弧度差代价（0 度左右占比应该大）
         double cost_i = sq(pixel_dis * std::sin(inclined))

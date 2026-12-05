@@ -107,6 +107,22 @@ TEST_F(YawTimestampAlignmentTest, uses_image_pose_when_latest_gimbal_moves) {
     EXPECT_NEAR(moving_orientation.w, baseline_orientation.w, 1e-12);
 }
 
+TEST_F(YawTimestampAlignmentTest, angle_cost_stays_finite_for_parallel_edges) {
+    // 该向量的归一化点积可能因舍入略大于 1，平行与反向边都应保持有限。
+    const Eigen::Vector2d direction(2.0, 3.0);
+    EXPECT_NEAR(get_abs_angle(direction, direction), 0.0, 1e-7);
+    EXPECT_NEAR(get_abs_angle(direction, -direction), M_PI, 1e-7);
+    EXPECT_DOUBLE_EQ(get_abs_angle(Eigen::Vector2d::Zero(), direction), 0.0);
+
+    const std::vector<cv::Point2f> points { { 0.0f, 0.0f },
+                                          { 2.0f, 3.0f },
+                                          { 5.0f, 1.0f },
+                                          { 3.0f, -2.0f } };
+    const double cost = get_pts_cost(points, points, 0.0);
+    EXPECT_TRUE(std::isfinite(cost));
+    EXPECT_NEAR(cost, 0.0, 1e-6);
+}
+
 TEST_F(YawTimestampAlignmentTest, double_armor_cost_preserves_adjacent_plate_yaws) {
     auto converter = std::make_shared<CoordConverter>();
     const cv::Mat camera_matrix = (cv::Mat_<double>(3, 3) << 1348, 0, 804, 0, 1348, 631, 0, 0, 1);
@@ -134,7 +150,8 @@ TEST_F(YawTimestampAlignmentTest, double_armor_cost_preserves_adjacent_plate_yaw
     }
 
     DoubleArmor cost(observations, first_yaw, converter);
-    EXPECT_NEAR(cost(first_yaw), 0.0, 1e-9);
+    // acos 在完全重合边附近也可能留下约 1e-8 rad 的舍入误差。
+    EXPECT_NEAR(cost(first_yaw), 0.0, 1e-6);
     for (const auto& observation: cost.armor_datas) {
         for (std::size_t i = 0; i < observation.pix_points.size(); ++i) {
             EXPECT_LT(cv::norm(observation.projected_points[i] - observation.pix_points[i]), 1e-4);

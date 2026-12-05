@@ -716,10 +716,13 @@ bool ArmorSolverNode::processArmors(
 
         //三分法求yaw
         if (solveYawPnP_) {
+            // 先验推进到当前图像时刻；跟踪器内部仍只执行一次完整 EKF 预测。
+            const double image_time_yaw =
+                reduced_angle(tracker_->target_state(6) + tracker_->target_state(7) * dt_);
             solveYawPnP_->solve(
                 armors_msg,
                 source_header,
-                tracker_->target_state(6),
+                image_time_yaw,
                 tracker_->tracked_id,
                 tf2_buffer_
             );

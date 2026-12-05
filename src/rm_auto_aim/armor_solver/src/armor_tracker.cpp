@@ -112,6 +112,13 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
         int best_offset = -1;
         double min_mahalanobis = DBL_MAX;
         double min_yaw_diff = DBL_MAX;
+        int nearest_offset = -1;
+        double nearest_position_diff = DBL_MAX;
+        double nearest_yaw_diff = 0.0;
+        double nearest_mahalanobis = 0.0;
+        int position_rejections = 0;
+        int yaw_rejections = 0;
+        int nonfinite_rejections = 0;
         for (int i = 0; i < armors_num_int; ++i) {
             Measure h(i, armors_num_int);
             this->ekf->setMeasureFunc(h);
@@ -119,6 +126,36 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
             double mahalanobis = this->ekf->calculateMahalanobisDistance(measurement_candidate);
             double predicted_yaw = reduced_angle(target_state(6) + i * 2.0 * M_PI / armors_num_int);
             double yaw_diff = std::abs(reduced_angle(predicted_yaw - yaw));
+
+            // 先按物理位置和朝向筛选，再在合法板位中比较马氏距离。
+            double predicted_measurement[Z_N];
+            h(target_state.data(), predicted_measurement);
+            const double horizontal_distance =
+                predicted_measurement[2] * std::cos(predicted_measurement[1]);
+            const Eigen::Vector3d predicted_position(
+                horizontal_distance * std::cos(predicted_measurement[0]),
+                horizontal_distance * std::sin(predicted_measurement[0]),
+                predicted_measurement[2] * std::sin(predicted_measurement[1])
+            );
+            const double position_diff =
+                (predicted_position - Eigen::Vector3d(p.x, p.y, p.z)).norm();
+            if (!std::isfinite(mahalanobis) || !std::isfinite(position_diff)
+                || !std::isfinite(yaw_diff)) {
+                ++nonfinite_rejections;
+                continue;
+            }
+            // 诊断保留同一最近板位的残差，不能打印只在匹配成功后更新的哨兵值。
+            if (position_diff < nearest_position_diff) {
+                nearest_offset = i;
+                nearest_position_diff = position_diff;
+                nearest_yaw_diff = yaw_diff;
+                nearest_mahalanobis = mahalanobis;
+            }
+            position_rejections += position_diff > max_match_distance_ ? 1 : 0;
+            yaw_rejections += yaw_diff > max_match_yaw_diff_ ? 1 : 0;
+            if (position_diff > max_match_distance_ || yaw_diff > max_match_yaw_diff_) {
+                continue;
+            }
 
             if (mahalanobis < min_mahalanobis) {
                 min_mahalanobis = mahalanobis;
@@ -129,14 +166,31 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
 
         // 异常状态，有同 id 却匹配不到
         if (best_offset < 0) {
-            FYT_WARN(
-                "armor_solver",
-                "Armor {} best match yaw diff {:.3f} rad > {:.3f} rad, md {:.3f}, ignore this armor",
-                armor.number,
-                min_yaw_diff,
-                max_match_yaw_diff_,
-                min_mahalanobis
-            );
+            if (nearest_offset >= 0) {
+                FYT_WARN(
+                    "armor_solver",
+                    "Armor {} rejected: nearest slot {}, distance {:.3f}/{:.3f} m, "
+                    "yaw {:.3f}/{:.3f} rad, md {:.3f}; rejected slots "
+                    "position={}, yaw={}, nonfinite={}",
+                    armor.number,
+                    nearest_offset,
+                    nearest_position_diff,
+                    max_match_distance_,
+                    nearest_yaw_diff,
+                    max_match_yaw_diff_,
+                    nearest_mahalanobis,
+                    position_rejections,
+                    yaw_rejections,
+                    nonfinite_rejections
+                );
+            } else {
+                FYT_WARN(
+                    "armor_solver",
+                    "Armor {} rejected: all {} slots have nonfinite residuals or distances",
+                    armor.number,
+                    nonfinite_rejections
+                );
+            }
             continue;
         }
 
@@ -315,6 +369,12 @@ void Tracker::updateArmorStateEKF(const Armors::SharedPtr& armors_msg) noexcept 
     }
 
     auto p = best_armor.pose.position;
+    // 大距离离群点不能以“切板”为由直接覆盖状态；保留预测等待可靠观测。
+    const double selected_distance =
+        (predicted_position - Eigen::Vector3d(p.x, p.y, p.z)).norm();
+    if (!std::isfinite(selected_distance) || selected_distance > max_match_distance_) {
+        return;
+    }
     Eigen::Vector3d measurement_point(
         std::atan2(p.y, p.x),
         std::atan2(p.z, std::sqrt(p.x * p.x + p.y * p.y)),
