@@ -10,13 +10,13 @@
 
     ekf:
       lmtd_top_model:
-        q_pos_v: 50.0
-        q_orientation_yaw_v: 200.0
+        q_pos_v: 600.0
+        q_orientation_yaw_v: 400.0
         single_armor_r_scale: 100.0 # 单板帧整车观测协方差倍率，>=1；重启生效
 
       armor_model:
         q_x: 100.0
-        q_v: 20.0
+        q_v: 1.0
 
         r_yaw: 1.0
         r_pitch: 1.5 
@@ -62,7 +62,7 @@
         yaw:
           max_acceleration: 25.0 # rad/s²
         pitch:
-          max_acceleration: 100.0 # rad/s²
+          max_acceleration: 10.0 # rad/s²
 
       # ["距离下限, 距离上限, 高度下限, 高度上限, pitch轴补偿°, yaw轴补偿°"]
       # 原弧度值换成配置角度：degree = rad × 180 / π；读取时转回 rad = degree × π / 180

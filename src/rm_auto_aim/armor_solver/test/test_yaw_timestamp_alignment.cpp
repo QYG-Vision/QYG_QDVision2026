@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <utility>
 
 #include <gtest/gtest.h>
 #include <rclcpp/rclcpp.hpp>
@@ -222,6 +223,115 @@ TEST_F(YawTimestampAlignmentTest, fits_adjacent_plates_in_either_detection_order
                     << "armors_num=" << armors_num << ", reverse_order=" << reverse_order;
             }
         }
+    }
+}
+
+class YawContinuityTest: public YawTimestampAlignmentTest {
+protected:
+    /** @brief 为带角点噪声的可见板构造固定相机和独立 TF。 */
+    void SetUp() override {
+        YawTimestampAlignmentTest::SetUp();
+        geometry_msgs::msg::TransformStamped optical;
+        optical.header.frame_id = "gimbal_link";
+        optical.child_frame_id = "camera_optical_frame";
+        optical.transform.rotation.x = 0.5;
+        optical.transform.rotation.y = -0.5;
+        optical.transform.rotation.z = 0.5;
+        optical.transform.rotation.w = -0.5;
+        ASSERT_TRUE(buffer_->setTransform(optical, "test", true));
+
+        camera_matrix_ = (cv::Mat_<double>(3, 3) << 1348, 0, 804, 0, 1348, 631, 0, 0, 1);
+        distortion_ = cv::Mat::zeros(1, 5, CV_64F);
+        projector_.set_camera_params(camera_matrix_, distortion_);
+        projector_.set_gimbal_rpy(Eigen::Vector3d::Zero());
+        const Eigen::Quaterniond camera_to_world(-0.5, 0.5, -0.5, 0.5);
+        projector_.set_world2camera(
+            camera_to_world.toRotationMatrix().transpose(),
+            Eigen::Vector3d::Zero()
+        );
+        image_header_.frame_id = "camera_optical_frame";
+        image_header_.stamp = rclcpp::Time(10, 0);
+    }
+
+    /**
+     * @brief 生成包含固定角点噪声和轻微 PnP 朝向误差的模拟可见板。
+     * @param yaw 装甲板在 odom 中的真实 yaw，单位 rad。
+     * @param armors_num 目标装甲板数量，支持三板和四板模型。
+     * @param noise_scale 固定角点噪声的缩放比例，0 表示无噪声。
+     * @return 保留原始 PnP 朝向及图像角点的装甲板观测。
+     */
+    rm_interfaces::msg::Armor make_armor(double yaw, int armors_num, double noise_scale = 1.0) {
+        rm_interfaces::msg::Armor armor;
+        armor.number = armors_num == 3 ? "outpost" : "sentry";
+        armor.type = "small";
+        armor.pose.position.x = 2.0 - 0.26 * std::cos(yaw);
+        armor.pose.position.y = -0.26 * std::sin(yaw);
+        tf2::Quaternion orientation;
+        orientation.setRPY(0.0, 0.0, yaw + 0.05);
+        armor.pose.orientation = tf2::toMsg(orientation);
+        ArmorData data(armor);
+        projector_.update_projected_points(data, yaw);
+        const double noise_x[] = { 1.5, -0.8, 0.6, -1.0 };
+        const double noise_y[] = { -0.6, 1.0, -0.4, 0.8 };
+        for (std::size_t i = 0; i < armor.image_points.size(); ++i) {
+            armor.image_points[i].x = data.projected_points[i].x + noise_scale * noise_x[i];
+            armor.image_points[i].y = data.projected_points[i].y + noise_scale * noise_y[i];
+        }
+        return armor;
+    }
+
+    /**
+     * @brief 拟合相同图像观测并返回首块可见板的 yaw。
+     * @param observations 目标坐标系中的可见板观测，按值传递以保留原始输入。
+     * @param reference_yaw 当前图像时刻参考板的预测 yaw，单位 rad。
+     * @return 首块可见板在 odom 中的拟合 yaw，单位 rad。
+     */
+    double fit_yaw(std::vector<rm_interfaces::msg::Armor> observations, double reference_yaw) {
+        auto armors = std::make_shared<rm_interfaces::msg::Armors>();
+        armors->armors = std::move(observations);
+        SolveYawPnP solver(node_);
+        solver.set_camera_params(camera_matrix_, distortion_);
+        solver.solve(armors, image_header_, reference_yaw, armors->armors.front().number, buffer_);
+        const auto& q = armors->armors.front().pose.orientation;
+        return std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+    }
+
+    CoordConverter projector_;
+    cv::Mat camera_matrix_;
+    cv::Mat distortion_;
+    std_msgs::msg::Header image_header_;
+};
+
+TEST_F(YawContinuityTest, noisy_fit_is_independent_of_reference_plate_index_and_angle_wrap) {
+    for (const int armors_num: { 4, 3 }) {
+        const double separation = 2.0 * M_PI / armors_num;
+        for (const int visible_count: { 1, 2 }) {
+            const double first_yaw = visible_count == 1 ? -0.15 : -separation / 2.0 + 0.12;
+            std::vector<rm_interfaces::msg::Armor> observations;
+            for (int i = 0; i < visible_count; ++i) {
+                observations.push_back(make_armor(first_yaw + i * separation, armors_num));
+            }
+            const double baseline = fit_yaw(observations, first_yaw - 0.07);
+            for (int index = -2 * armors_num; index <= 2 * armors_num; ++index) {
+                const double actual = fit_yaw(observations, first_yaw - 0.07 + index * separation);
+                EXPECT_NEAR(reduced_angle(actual - baseline), 0.0, 1e-10)
+                    << "armors_num=" << armors_num << ", visible_count=" << visible_count
+                    << ", reference_index=" << index;
+            }
+        }
+    }
+}
+
+TEST_F(YawContinuityTest, adjacent_plate_disappearance_preserves_continuing_plate_yaw) {
+    const double separation = M_PI / 2.0;
+    const auto continuing = make_armor(0.3, 4, 0.0);
+    const auto neighbor = make_armor(0.3 - separation, 4, 0.0);
+    const double single_yaw = fit_yaw({ continuing }, 0.3);
+    for (int index = 0; index < 4; ++index) {
+        const double reference_yaw = 0.3 + index * separation;
+        const double double_yaw = fit_yaw({ continuing, neighbor }, reference_yaw);
+        EXPECT_NEAR(reduced_angle(double_yaw - single_yaw), 0.0, 0.002)
+            << "reference_index=" << index;
     }
 }
 

@@ -116,10 +116,19 @@ void SolveYawPnP::solve(
         armor_datas.emplace_back(*armor);
     }
 
-    double z_to_v_exp = reduced_angle(predict_yaw - converter->gimbal_rpy[2]);
     // 这里计算可能看见的装甲板最大偏转角度
     int armor_num = armor_msg_ptrs[0]->number == "outpost" ? 3 : 4;
     const double angle_between_armors = 2.0 * M_PI / armor_num;
+    tf2::Quaternion observed_q;
+    tf2::fromMsg(armor_msg_ptrs.front()->pose.orientation, observed_q);
+    double observed_roll, observed_pitch, observed_yaw;
+    tf2::Matrix3x3(observed_q).getRPY(observed_roll, observed_pitch, observed_yaw);
+    // EKF yaw 属于参考板，按原始 PnP 朝向关联到图像最左侧的可见板。
+    const double armor_offset =
+        std::round(reduced_angle(observed_yaw - predict_yaw) / angle_between_armors);
+    const double z_to_v_exp = reduced_angle(
+        predict_yaw + armor_offset * angle_between_armors - converter->gimbal_rpy[2]
+    );
     // 朝向角与相机 z 轴反方向的夹角在该角度之内的装甲板几乎必定被观察
     const double must_see_angle = M_PI / 4.0;
     const double must_not_see_angle = M_PI / 2.0;
@@ -326,7 +335,12 @@ double DoubleArmor::operator()(double x) {
     for (std::size_t i = 0; i < armor_datas.size(); ++i) {
         auto& armor = armor_datas[i];
         converter->update_projected_points(armor, x + i * angle_between_armors);
-        cost += get_pts_cost(armor.projected_points, armor.pix_points, this->z_to_v_exp);
+        // 每块板使用自身的入射角权重，与单板拟合保持一致。
+        cost += get_pts_cost(
+            armor.projected_points,
+            armor.pix_points,
+            this->z_to_v_exp + i * angle_between_armors
+        );
     }
     return cost;
 }

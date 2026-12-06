@@ -163,7 +163,7 @@ public:
 
 public:
     ArmorData armor_data;
-    const double z_to_v_exp; //EKF预测的装甲板yaw
+    const double z_to_v_exp; // 当前图像时刻可见板相对云台的预测 yaw，单位 rad
     std::shared_ptr<CoordConverter> converter;
 };
 
@@ -191,7 +191,7 @@ public:
 
 public:
     std::vector<ArmorData> armor_datas; // 两块装甲板数据
-    const double z_to_v_exp; //EKF预测的装甲板yaw
+    const double z_to_v_exp; // 当前图像时刻最左侧可见板相对云台的预测 yaw，单位 rad
     std::shared_ptr<CoordConverter> converter;
     const double angle_between_armors;
 };
@@ -201,6 +201,15 @@ public:
     explicit SolveYawPnP(std::weak_ptr<rclcpp::Node> node);
     ~SolveYawPnP() = default;
 
+    /**
+     * @brief 使用当前图像及对应预测朝向拟合可见装甲板 yaw。
+     * @param armors_msg 目标坐标系下的装甲板观测，原地更新匹配板的朝向。
+     * @param source_header 原始图像时间戳和相机坐标系，用于查询对应时刻的 TF。
+     * @param predict_yaw 当前图像时刻 EKF 参考板在目标坐标系中的预测 yaw，单位 rad。
+     * @param tracked_id 当前跟踪目标的编号，仅拟合该编号的可见板。
+     * @param tf2_buffer 图像时刻的坐标变换缓冲区，共享所有权。
+     * @note 通过原始 PnP 朝向关联参考板与可见板；调用前须设置相机内参。
+     */
     void solve(
         const rm_interfaces::msg::Armors::SharedPtr armors_msg,
         const std_msgs::msg::Header& source_header,
