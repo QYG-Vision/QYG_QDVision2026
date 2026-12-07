@@ -42,6 +42,11 @@ public:
   , stopbits_(stopbits)
   , parity_(parity) {}
 
+  /** @brief 关闭仍然打开的串口，释放设备描述符。 */
+  ~UartTransporter() override {
+      close();
+  }
+
   bool open() override;
   void close() override;
   bool isOpen() override;

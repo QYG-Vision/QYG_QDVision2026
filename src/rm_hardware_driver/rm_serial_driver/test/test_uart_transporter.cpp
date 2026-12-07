@@ -6,10 +6,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 
 #include "rm_serial_driver/fixed_packet_tool.hpp"
+#include "rm_serial_driver/protocol/infantry_protocol.hpp"
 #include "rm_serial_driver/uart_transporter.hpp"
 #include "gtest/gtest.h"
 
@@ -95,6 +97,108 @@ TEST_F(UartTransporterTest, receives_first_packet_without_failed_read_to_open_de
     qd::serial_driver::FixedPacket<32> received;
     ASSERT_TRUE(packet_tool.recvPacket(received));
     EXPECT_TRUE(std::equal(frame.begin(), frame.end(), received.buffer()));
+}
+
+TEST_F(UartTransporterTest, idle_read_times_out_without_waiting_for_first_byte) {
+    ASSERT_TRUE(transporter_->open());
+    std::array<uint8_t, 32> received {};
+    const auto begin = std::chrono::steady_clock::now();
+    EXPECT_EQ(transporter_->read(received.data(), received.size()), 0);
+    EXPECT_LT(std::chrono::steady_clock::now() - begin, std::chrono::milliseconds(500));
+}
+
+TEST_F(UartTransporterTest, preserves_every_byte_in_both_directions_with_inherited_flags) {
+    struct termios options {};
+    ASSERT_EQ(tcgetattr(slave_fd_, &options), 0);
+    options.c_iflag |= PARMRK | IGNCR | INLCR | ICRNL | IXON | IXOFF | IXANY | ISTRIP;
+    ASSERT_EQ(tcsetattr(slave_fd_, TCSANOW, &options), 0);
+    ASSERT_TRUE(transporter_->open());
+    ASSERT_EQ(tcgetattr(slave_fd_, &options), 0);
+    EXPECT_EQ(
+        options.c_iflag & (PARMRK | IGNCR | INLCR | ICRNL | IXON | IXOFF | IXANY | ISTRIP),
+        0U
+    );
+    EXPECT_EQ(cfgetispeed(&options), B921600);
+    EXPECT_EQ(options.c_cflag & (PARENB | CSTOPB | CRTSCTS), 0U);
+    EXPECT_EQ(options.c_cflag & CSIZE, static_cast<tcflag_t>(CS8));
+
+    std::array<uint8_t, 256> bytes {};
+    for (size_t i = 0; i < bytes.size(); ++i) {
+        bytes[i] = static_cast<uint8_t>(i);
+    }
+    ASSERT_EQ(::write(master_fd_, bytes.data(), bytes.size()), static_cast<ssize_t>(bytes.size()));
+    std::array<uint8_t, 256> received {};
+    ASSERT_EQ(transporter_->read(received.data(), received.size()), static_cast<int>(bytes.size()));
+    EXPECT_EQ(received, bytes);
+
+    ASSERT_EQ(transporter_->write(bytes.data(), bytes.size()), static_cast<int>(bytes.size()));
+    struct pollfd readable {
+        master_fd_, POLLIN, 0
+    };
+    ASSERT_EQ(::poll(&readable, 1, 1000), 1);
+    received.fill(0);
+    ASSERT_EQ(
+        ::read(master_fd_, received.data(), received.size()),
+        static_cast<ssize_t>(bytes.size())
+    );
+    EXPECT_EQ(received, bytes);
+}
+
+TEST_F(UartTransporterTest, rejects_unsupported_baud_rate) {
+    qd::serial_driver::UartTransporter unsupported(ptsname(master_fd_), 12345);
+    EXPECT_FALSE(unsupported.open());
+    EXPECT_FALSE(unsupported.isOpen());
+    EXPECT_EQ(unsupported.errorMessage(), "Unsupported baud rate");
+}
+
+TEST_F(UartTransporterTest, exchanges_real_40_byte_commands_and_fragmented_32_byte_feedback) {
+    qd::serial_driver::protocol::ProtocolInfantry protocol(ptsname(master_fd_), 921600, false);
+    rm_interfaces::msg::GimbalCmd command;
+    command.reference_valid = true;
+    command.fire_advice = true;
+    command.id = "3";
+    command.yaw = 0.5;
+    command.pitch = -0.25;
+    command.distance = 1.25;
+    command.target_v_yaw = 0.125;
+    command.yaw_vel_rad_s = 1.0;
+    command.pitch_vel_rad_s = -1.0;
+    command.yaw_acc_rad_s2 = 2.0;
+    command.pitch_acc_rad_s2 = -2.0;
+    const std::array<uint8_t, 40> expected { 0xfe, 0x01, 0x3f, 0x00, 0x00, 0x00, 0xbe, 0x80,
+                                             0x00, 0x00, 0x3f, 0xa0, 0x00, 0x00, 0x03, 0x3e,
+                                             0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x3f, 0x80,
+                                             0x00, 0x00, 0xbf, 0x80, 0x00, 0x00, 0x40, 0x00,
+                                             0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x0d };
+    protocol.send(command);
+    struct pollfd readable {
+        master_fd_, POLLIN, 0
+    };
+    ASSERT_EQ(::poll(&readable, 1, 1000), 1);
+    std::array<uint8_t, 40> received {};
+    ASSERT_EQ(
+        ::read(master_fd_, received.data(), received.size()),
+        static_cast<ssize_t>(received.size())
+    );
+    EXPECT_EQ(received, expected);
+
+    const std::array<uint8_t, 32> feedback { 0xfe, 0x01, 0xbe, 0x00, 0x00, 0x00, 0x3e, 0x80,
+                                             0x00, 0x00, 0x3f, 0x80, 0x00, 0x00, 0x41, 0x80,
+                                             0x00, 0x00, 0xff, 0x0d, 0x11, 0x13, 0x3f, 0x00,
+                                             0x00, 0x00, 0xbf, 0x00, 0x00, 0x00, 0x93, 0x0d };
+    ASSERT_EQ(::write(master_fd_, feedback.data(), 7), 7);
+    rm_interfaces::msg::SerialReceiveData decoded;
+    EXPECT_FALSE(protocol.receive(decoded));
+    ASSERT_EQ(
+        ::write(master_fd_, feedback.data() + 7, feedback.size() - 7),
+        static_cast<ssize_t>(feedback.size() - 7)
+    );
+    ASSERT_TRUE(protocol.receive(decoded));
+    EXPECT_FLOAT_EQ(decoded.roll, -0.125f);
+    EXPECT_FLOAT_EQ(decoded.pitch, 0.25f);
+    EXPECT_FLOAT_EQ(decoded.yaw, 1.0f);
+    EXPECT_EQ(decoded.mcu_timestamp, 0xff0d1113U);
+    EXPECT_EQ(protocol.get_pose_timing_byte(), 0x93);
 }
 
 } // namespace

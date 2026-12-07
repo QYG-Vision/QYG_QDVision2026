@@ -25,6 +25,9 @@ roll、pitch、yaw 和实际角速度共享的快照源时刻，因此 TF 直接
 `mcu_timestamp`，不会再次减去年龄。
 重复发送同一快照时保留相同的 ROS 消息时间，但不重复广播同时间戳 TF。
 
+串口使用原始二进制模式，清除继承的字符映射、转义和软件流控；无数据时读取在 100 ms
+内超时返回，节点卸载可停止接收线程。模式服务未启动时继续接收反馈，在后续帧重试服务请求。
+
 ## qd::SerialDriverNode
 
 串口驱动节点
@@ -44,7 +47,8 @@ roll、pitch、yaw 和实际角速度共享的快照源时刻，因此 TF 直接
 
 * `target_frame` (string, default: "odom") - 下位机欧拉角的相对坐标系
 * `timestamp_offset` (double, default: 0.0) - tf数据的时间戳补偿
-* `port_name` (string, default: "/dev/ttyUART") - 串口设备对应的文件名
+* `port_name` (string, default: "/dev/ttyUSB0") - 串口设备对应的文件名
+* `baud_rate` (int, default: 921600) - 串口波特率，必须与电控一致
 * `protocol` (string, default: "infantry") - 协议类型
 * `enable_data_print` (bool, default: false) - 是否打印串口读出的原始数据
 

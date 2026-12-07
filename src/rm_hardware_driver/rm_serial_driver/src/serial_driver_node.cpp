@@ -37,8 +37,14 @@ SerialDriverNode::SerialDriverNode(const rclcpp::NodeOptions& options):
     state_machine_(qd::utils::VisionStateMachine::getInstance()) {
     FYT_REGISTER_LOGGER("serial_driver", "qd2026-log", INFO);
 
-    // Task thread
-    listen_thread_ = std::make_unique<std::thread>(&SerialDriverNode::listenLoop, this);
+    // 等待执行器启动后初始化，避免构造期间 shared_from_this() 尚不可用的竞态。
+    init_timer_ = this->create_wall_timer(std::chrono::milliseconds(1), [this] {
+        init_timer_->cancel();
+        init();
+        if (protocol_ && !stop_requested_) {
+            listen_thread_ = std::make_unique<std::thread>(&SerialDriverNode::listenLoop, this);
+        }
+    });
 }
 
 void SerialDriverNode::init() {
@@ -49,7 +55,7 @@ void SerialDriverNode::init() {
     std::string port_name = this->declare_parameter("port_name", "/dev/ttyUSB0");
     std::string protocol_type = this->declare_parameter("protocol", "infantry");
     bool enable_data_print = this->declare_parameter("enable_data_print", false);
-    int baud_rate = this->declare_parameter("baud_rate", 115200);
+    int baud_rate = this->declare_parameter("baud_rate", 921600);
     // Create Protocol
     protocol_ =
         ProtocolFactory::createProtocol(protocol_type, port_name, baud_rate, enable_data_print);
@@ -99,19 +105,15 @@ void SerialDriverNode::init() {
 
 SerialDriverNode::~SerialDriverNode() {
     FYT_INFO("serial_driver", "Destroy SerialDriverNode!");
-    rclcpp::shutdown();
+    init_timer_->cancel();
+    stop_requested_ = true;
     if (listen_thread_ != nullptr) {
         listen_thread_->join();
     }
 }
 
 void SerialDriverNode::listenLoop() {
-    if (protocol_ == nullptr) {
-        // Lazy init because shared_from_this() is not available in constructor
-        init();
-    }
-
-    while (rclcpp::ok()) {
+    while (rclcpp::ok() && !stop_requested_) {
         rm_interfaces::msg::SerialReceiveData receive_data;
         if (protocol_->receive(receive_data)) {
             const auto pose_age = decode_pose_data_age(protocol_->get_pose_timing_byte());
@@ -207,30 +209,22 @@ void SerialDriverNode::listenLoop() {
         } else {
             auto error_message = protocol_->getErrorMessage();
             error_message = error_message.empty() ? "unknown" : error_message;
-            FYT_WARN("serial_driver", "Failed to reveive packet! error message :{}", error_message);
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            RCLCPP_WARN_THROTTLE(
+                this->get_logger(),
+                *this->get_clock(),
+                2000,
+                "No complete serial feedback: %s",
+                error_message.c_str()
+            );
+            // 半帧属于正常串口分片，及时继续读取，避免额外积压 50 ms。
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }
 }
 
 void SerialDriverNode::setMode(SetModeClient& client, const uint8_t mode) {
-    using namespace std::chrono_literals;
-
-    std::string service_name = client.ptr->get_service_name();
-    // Wait for service
-    while (!client.ptr->wait_for_service(1s)) {
-        if (!rclcpp::ok()) {
-            FYT_ERROR(
-                "serial_driver",
-                "Interrupted while waiting for the service {}. Exiting.",
-                service_name
-            );
-            return;
-        }
-        FYT_INFO("serial_driver", "Service {} not available, waiting again...", service_name);
-    }
+    // 服务尚未启动时继续接收串口，在后续反馈中重试模式同步。
     if (!client.ptr->service_is_ready()) {
-        FYT_WARN("serial_driver", "Service: {} is not available!", service_name);
         return;
     }
     // Send request

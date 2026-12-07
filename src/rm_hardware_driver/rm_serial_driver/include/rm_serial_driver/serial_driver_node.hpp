@@ -17,6 +17,7 @@
 #define SERIAL_DRIVER_SERIAL_DRIVER_NODE_HPP_
 
 // std
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -52,8 +53,10 @@ public:
 
   ~SerialDriverNode();
 
+  /** @brief 在独立线程持续接收反馈，直到节点停止或 ROS 关闭。 */
   void listenLoop();
 
+  /** @brief 在共享所有权建立后创建串口协议及 ROS 通信实体。 */
   void init();
 
   // Param client to set detect_color
@@ -64,13 +67,20 @@ public:
     rclcpp::Client<rm_interfaces::srv::SetMode>::SharedPtr ptr;
   };
   std::unordered_map<std::string, SetModeClient> set_mode_clients_;
+  /**
+   * @brief 向已就绪的模式服务提交异步请求，未就绪时留待下帧重试。
+   * @param client 模式服务客户端及请求状态。
+   * @param mode 电控反馈的视觉模式，范围 0～5。
+   */
   void setMode(SetModeClient &client, const uint8_t mode);
 
 private:
   // Heartbeat
   HeartBeatPublisher::SharedPtr heartbeat_;
 
+  rclcpp::TimerBase::SharedPtr init_timer_;
   std::unique_ptr<std::thread> listen_thread_;
+  std::atomic<bool> stop_requested_ { false };
   // Protocol
   std::unique_ptr<protocol::Protocol> protocol_;
 

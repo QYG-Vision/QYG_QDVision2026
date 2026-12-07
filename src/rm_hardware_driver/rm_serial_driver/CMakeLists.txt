@@ -58,9 +58,14 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_uart_transporter test/test_uart_transporter.cpp)
   target_link_libraries(test_uart_transporter ${PROJECT_NAME})
+  set_tests_properties(test_uart_transporter PROPERTIES TIMEOUT 20)
 
   ament_add_gtest(test_protocol_encoding test/test_protocol_encoding.cpp)
   target_link_libraries(test_protocol_encoding ${PROJECT_NAME})
+
+  ament_add_gtest(test_serial_driver_node test/test_serial_driver_node.cpp)
+  target_link_libraries(test_serial_driver_node ${PROJECT_NAME})
+  set_tests_properties(test_serial_driver_node PROPERTIES TIMEOUT 20)
 endif()
 
 #############

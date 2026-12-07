@@ -41,12 +41,21 @@ bool UartTransporter::setParam(int speed, int flow_ctrl, int databits, int stopb
     error_message_ = "Setup Serial err";
     return false;
   }
+  // 清除继承的字符映射、转义和软件流控，保证二进制载荷原样传输。
+  cfmakeraw(&options);
+  options.c_iflag &= ~(IXOFF | IXANY);
   // 设置串口输入波特率和输出波特率
+  bool speed_supported = false;
   for (size_t i = 0; i < sizeof(speed_arr) / sizeof(int); i++) {
     if (speed == name_arr[i]) {
-      cfsetispeed(&options, speed_arr[i]);
-      cfsetospeed(&options, speed_arr[i]);
+        speed_supported = true;
+        cfsetispeed(&options, speed_arr[i]);
+        cfsetospeed(&options, speed_arr[i]);
     }
+  }
+  if (!speed_supported) {
+      error_message_ = "Unsupported baud rate";
+      return false;
   }
   // 修改控制模式，保证程序不会占用串口
   options.c_cflag |= CLOCAL;
@@ -61,8 +70,9 @@ bool UartTransporter::setParam(int speed, int flow_ctrl, int databits, int stopb
       options.c_cflag |= CRTSCTS;
       break;
     case 2:  // 使用软件流控制
-      options.c_cflag |= IXON | IXOFF | IXANY;
-      break;
+        options.c_cflag &= ~CRTSCTS;
+        options.c_iflag |= IXON | IXOFF;
+        break;
   }
   // 设置数据位
   // 屏蔽其他标志位
@@ -124,16 +134,9 @@ bool UartTransporter::setParam(int speed, int flow_ctrl, int databits, int stopb
       return false;
   }
 
-  // 修改输出模式，原始数据输出
-  options.c_oflag &= ~OPOST;
-  options.c_lflag &= ~(ICANON | ECHO | ECHOE | ISIG);
-  // 传输特殊字符，否则特殊字符0x0d,0x11,0x13会被屏蔽或映射。
-  // 清除继承的 PARMRK，避免有效字节 0xff 被转义成 0xff 0xff，破坏定长帧。
-  options.c_iflag &= ~(BRKINT | ICRNL | INPCK | ISTRIP | IXON | PARMRK);
-
   // 设置等待时间和最小接收字符
   options.c_cc[VTIME] = 1;  // 读取一个字符等待1*(1/10)s
-  options.c_cc[VMIN] = 1;   // 读取字符的最少个数为1
+  options.c_cc[VMIN] = 0; // 无首字节时也在 100 ms 内返回，允许接收线程退出
   tcflush(fd_, TCIFLUSH);
 
   // 激活配置 (将修改后的termios数据设置到串口中）
@@ -156,6 +159,8 @@ bool UartTransporter::open() {
   // 恢复串口为阻塞状态
   if (fcntl(fd_, F_SETFL, 0) < 0) {
     error_message_ = "fcntl failed";
+    ::close(fd_);
+    fd_ = -1;
     return false;
   }
   // 测试是否为终端设备
@@ -166,8 +171,11 @@ bool UartTransporter::open() {
   // }
   // 设置串口数据帧格式
   if (!setParam(speed_, flow_ctrl_, databits_, stopbits_, parity_)) {
-    return false;
+      ::close(fd_);
+      fd_ = -1;
+      return false;
   }
+  error_message_.clear();
   is_open_ = true;
   return true;
 }
