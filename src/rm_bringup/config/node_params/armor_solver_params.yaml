@@ -1,6 +1,7 @@
 /**:
   ros__parameters:
     debug: true
+    debug_ekf_update: true  # 发布每次整车 EKF 更新前后的结构化诊断数据
     armor_solver.result_img.jpeg_quality: 50  # 结果图像的jpeg压缩质量，0-100，数值越大质量越好，文件也越大
     target_frame: odom
     gimble_frame: gimbal_link
@@ -10,12 +11,13 @@
 
     ekf:
       lmtd_top_model:
-        q_pos_v: 50.0
-        q_orientation_yaw_v: 200.0
+        q_pos_v: 100.0
+        q_orientation_yaw_v: 400.0
+        single_armor_r_scale: 100.0 # 单板帧整车观测协方差倍率，>=1；重启生效
 
       armor_model:
-        q_x: 100.0
-        q_v: 1.0
+        q_x: 0.01
+        q_v: 100.0
 
         r_yaw: 1.0
         r_pitch: 1.5 
@@ -67,7 +69,7 @@
       # 原弧度值换成配置角度：degree = rad × 180 / π；读取时转回 rad = degree × π / 180
       # 目标相对于odom
       angle_offset: [
-        "0.01 6.0 -3.0 3.0 1.2 -1.2",
+        "0.01 6.0 -3.0 3.0 0.0 0.0",
                          
 
       ]
