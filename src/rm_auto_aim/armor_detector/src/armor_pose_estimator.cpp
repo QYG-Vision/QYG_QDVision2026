@@ -31,7 +31,6 @@ ArmorPoseEstimator::ArmorPoseEstimator(sensor_msgs::msg::CameraInfo::SharedPtr c
         Armor::buildObjectPoints<cv::Point3f>(LARGE_ARMOR_WIDTH, LARGE_ARMOR_HEIGHT)
     );
     // BA solver
-    // ba_solver_ = std::make_unique<BaSolver>(camera_info->k, camera_info->d);
 
     R_gimbal_camera_ = Eigen::Matrix3d::Identity();
     R_gimbal_camera_ << 0, 0, 1, -1, 0, 0, 0, -1, 0;
@@ -108,14 +107,6 @@ std::vector<rm_interfaces::msg::Armor> ArmorPoseEstimator::extractArmorPoses(
                 continue;
             }
 
-            /*       double armor_roll =
-          rotationMatrixToRPY(R_gimbal_camera_ * R)[0];
-
-      if (use_ba_ && armor_roll < M_PI / 12.0) {
-        // Use BA alogorithm to optimize the pose from PnP
-        // solveBa() will modify the rotation_matrix
-        R = ba_solver_->solveBa(armor, t, R, R_imu_camera);
-      } */
             Eigen::Quaterniond q(R);
 
             // Fill the armor message

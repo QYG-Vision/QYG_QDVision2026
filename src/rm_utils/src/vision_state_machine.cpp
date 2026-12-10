@@ -37,7 +37,7 @@ bool VisionStateMachine::initialize(rclcpp::Node* node, const std::string& confi
         }
     } else {
         // 使用默认配置
-        CameraConfig config_near_range; // 近距离相机配置
+        CameraConfig config_near_range; // 6 mm 相机配置
         if (!node_->has_parameter("camera_6mm.device_serial_number")) {
             config_near_range.hik_params.device_serial_number =
                 node_->declare_parameter("camera_6mm.device_serial_number", "DA1564615");
@@ -121,106 +121,12 @@ bool VisionStateMachine::initialize(rclcpp::Node* node, const std::string& confi
             node_->declare_parameter("camera_6mm.camera_name", "camera_6mm");
         config_near_range.target_frame =
             node_->declare_parameter("camera_6mm.target_frame", "camera_optical_frame");
-        config_near_range.switch_to_8mm_distance =
-            node_->declare_parameter("camera_6mm.switch_to_8mm_distance", 5.0);
-        config_near_range.switch_to_6mm_distance =
-            node_->declare_parameter("camera_6mm.switch_to_6mm_distance", 3.0);
         camera_configs_[CameraType::CAMERA_NEAR_RANGE] = config_near_range;
-
-        CameraConfig config_far_range; // 远距离相机配置
-        if (!node_->has_parameter("camera_8mm.device_serial_number")) {
-            config_far_range.hik_params.device_serial_number =
-                node_->declare_parameter("camera_8mm.device_serial_number", "DA1041822");
-        } else {
-            config_far_range.hik_params.device_serial_number =
-                node_->get_parameter("camera_8mm.device_serial_number").as_string();
-        }
-        if (!node_->has_parameter("camera_8mm.enable_DeviceSerialNumber")) {
-            config_far_range.hik_params.enable_DeviceSerialNumber =
-                node_->declare_parameter("camera_8mm.enable_DeviceSerialNumber", true);
-        } else {
-            config_far_range.hik_params.enable_DeviceSerialNumber =
-                node_->get_parameter("camera_8mm.enable_DeviceSerialNumber").as_bool();
-        }
-        if (!node_->has_parameter("camera_8mm.exposure_time")) {
-            config_far_range.hik_params.exposure_time =
-                node_->declare_parameter("camera_8mm.exposure_time", 1800.0);
-        } else {
-            config_far_range.hik_params.exposure_time =
-                node_->get_parameter("camera_8mm.exposure_time").as_double();
-        }
-        if (!node_->has_parameter("camera_8mm.gain")) {
-            config_far_range.hik_params.gain = node_->declare_parameter("camera_8mm.gain", 1.0);
-        } else {
-            config_far_range.hik_params.gain = node_->get_parameter("camera_8mm.gain").as_double();
-        }
-        if (!node_->has_parameter("camera_8mm.acquisition_frame_rate")) {
-            config_far_range.hik_params.frame_rate =
-                node_->declare_parameter("camera_8mm.acquisition_frame_rate", 200.0);
-        } else {
-            config_far_range.hik_params.frame_rate =
-                node_->get_parameter("camera_8mm.acquisition_frame_rate").as_double();
-        }
-        if (!node_->has_parameter("camera_8mm.enable_frame_rate")) {
-            config_far_range.hik_params.enable_frame_rate =
-                node_->declare_parameter("camera_8mm.enable_frame_rate", true);
-        } else {
-            config_far_range.hik_params.enable_frame_rate =
-                node_->get_parameter("camera_8mm.enable_frame_rate").as_bool();
-        }
-        if (!node_->has_parameter("camera_8mm.pixel_format")) {
-            config_far_range.hik_params.pixel_format =
-                node_->declare_parameter("camera_8mm.pixel_format", "BayerRG8");
-        } else {
-            config_far_range.hik_params.pixel_format =
-                node_->get_parameter("camera_8mm.pixel_format").as_string();
-        }
-        if (!node_->has_parameter("camera_8mm.adc_bit_depth")) {
-            config_far_range.hik_params.adc_bit_depth =
-                node_->declare_parameter("camera_8mm.adc_bit_depth", "ADCBitDepth_8");
-        } else {
-            config_far_range.hik_params.adc_bit_depth =
-                node_->get_parameter("camera_8mm.adc_bit_depth").as_string();
-        }
-        if (!node_->has_parameter("camera_8mm.cvt_quality")) {
-            config_far_range.hik_params.cvt_quality =
-                node_->declare_parameter("camera_8mm.cvt_quality", 2);
-        } else {
-            config_far_range.hik_params.cvt_quality =
-                node_->get_parameter("camera_8mm.cvt_quality").as_int();
-        }
-        if (!node_->has_parameter("camera_8mm.ReverseXY")) {
-            config_far_range.hik_params.reverseXY =
-                node_->declare_parameter("camera_8mm.ReverseXY", false);
-        } else {
-            config_far_range.hik_params.reverseXY =
-                node_->get_parameter("camera_8mm.ReverseXY").as_bool();
-        }
-        if (!node_->has_parameter("camera_8mm.enable_opencv")) {
-            config_far_range.hik_params.enable_opencv =
-                node_->declare_parameter("camera_8mm.enable_opencv", false);
-        } else {
-            config_far_range.hik_params.enable_opencv =
-                node_->get_parameter("camera_8mm.enable_opencv").as_bool();
-        }
-        config_far_range.camera_info_url = node_->declare_parameter(
-            "camera_8mm.camera_info_url",
-            "package://rm_bringup/config/camera_info_copy.yaml"
-        );
-        config_far_range.camera_name =
-            node_->declare_parameter("camera_8mm.camera_name", "camera_8mm");
-        config_far_range.target_frame =
-            node_->declare_parameter("camera_8mm.target_frame", "camera_optical_frame2");
-        config_far_range.switch_to_8mm_distance =
-            node_->declare_parameter("camera_8mm.switch_to_8mm_distance", 5.0);
-        config_far_range.switch_to_6mm_distance =
-            node_->declare_parameter("camera_8mm.switch_to_6mm_distance", 3.0);
-        camera_configs_[CameraType::CAMERA_FAR_RANGE] = config_far_range;
     }
 
-    // 初始化近距离相机（默认相机）
+    // 初始化 6 mm 相机
     /*     if (!initializeCamera(CameraType::CAMERA_NEAR_RANGE)) {
-        FYT_ERROR("vision_state_machine", "Failed to initialize near-range camera!");
+        FYT_ERROR("vision_state_machine", "Failed to initialize 6mm camera!");
         return false;
     } */
 
@@ -242,7 +148,7 @@ bool VisionStateMachine::initializeCamera(CameraType camera_type) {
             FYT_ERROR(
                 "vision_state_machine",
                 "HikCamera {} handle is null, camera not found or failed to open",
-                (camera_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range")
+                "6mm"
             );
             hik_camera_.erase(camera_type);
             return false;
@@ -251,14 +157,14 @@ bool VisionStateMachine::initializeCamera(CameraType camera_type) {
         FYT_INFO(
             "vision_state_machine",
             "HikCamera {} created successfully",
-            (camera_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range")
+            "6mm"
         );
 
     } catch (const std::exception& e) {
         FYT_ERROR(
             "vision_state_machine",
             "Failed to create HikCamera {}: {}",
-            (camera_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range"),
+            "6mm",
             e.what()
         );
         return false;
@@ -281,7 +187,7 @@ bool VisionStateMachine::initializeCamera(CameraType camera_type) {
     FYT_INFO(
         "vision_state_machine",
         "Camera {} initialized successfully",
-        (camera_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range")
+        "6mm"
     );
     return true;
 }
@@ -330,14 +236,14 @@ void VisionStateMachine::cameraCaptureThread(CameraType camera_type) {
                 FYT_WARN(
                     "vision_state_machine",
                     "Empty image received from camera {}",
-                    (camera_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range")
+                    "6mm"
                 );
                 fail_count++;
                 if (fail_count > 5) {
                     FYT_ERROR(
                         "vision_state_machine",
                         "Camera {} failed!",
-                        (camera_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range")
+                        "6mm"
                     );
                     break;
                 }
@@ -371,7 +277,7 @@ void VisionStateMachine::cameraCaptureThread(CameraType camera_type) {
             FYT_WARN(
                 "vision_state_machine",
                 "Failed to read image from camera {}: {}",
-                (camera_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range"),
+                "6mm",
                 e.what()
             );
             fail_count++;
@@ -379,7 +285,7 @@ void VisionStateMachine::cameraCaptureThread(CameraType camera_type) {
                 FYT_ERROR(
                     "vision_state_machine",
                     "Camera {} failed!",
-                    (camera_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range")
+                    "6mm"
                 );
                 break;
             }
@@ -401,81 +307,10 @@ void VisionStateMachine::setTrackerState(TrackerState state) {
     if (current_tracker_state_.set(state)) {
         FYT_INFO("vision_state_machine", "Tracker state set to: {}", static_cast<int>(state));
     }
-    // 更新相机切换逻辑
-    updateCameraSwitchLogic();
 }
 
 TrackerState VisionStateMachine::getTrackerState() const {
     return current_tracker_state_.get();
-}
-
-void VisionStateMachine::updateTargetDistance(double distance) {
-    last_target_distance_.set(distance);
-    updateCameraSwitchLogic();
-}
-
-void VisionStateMachine::updateCameraSwitchLogic() {
-    double distance = last_target_distance_.get();
-    CameraType current_type = current_camera_type_.get();
-    TrackerState tracker_state = current_tracker_state_.get();
-
-    // 如果目标丢失，切换回近距离相机
-    if (tracker_state == TrackerState::LOST) {
-        if (current_type == CameraType::CAMERA_FAR_RANGE) {
-            switchCamera(CameraType::CAMERA_NEAR_RANGE);
-        }
-        return;
-    }
-
-    // 根据距离切换相机
-    const auto& config_near_range = camera_configs_[CameraType::CAMERA_NEAR_RANGE];
-    const auto& config_far_range = camera_configs_[CameraType::CAMERA_FAR_RANGE];
-
-    if (distance > config_near_range.switch_to_8mm_distance
-        && current_type == CameraType::CAMERA_NEAR_RANGE)
-    {
-        // 距离较远，切换到远距离相机以获得更好的精度
-        switchCamera(CameraType::CAMERA_FAR_RANGE);
-    } else if (distance < config_far_range.switch_to_6mm_distance && current_type == CameraType::CAMERA_FAR_RANGE)
-    {
-        // 距离较近，切换回近距离相机
-        switchCamera(CameraType::CAMERA_NEAR_RANGE);
-    }
-}
-
-void VisionStateMachine::switchCamera(CameraType target_type) {
-    CameraType current_type = current_camera_type_.get();
-    if (current_type == target_type) {
-        return;
-    }
-
-    // 检查目标相机是否存在（已初始化）
-    if (hik_camera_.find(target_type) == hik_camera_.end()) {
-        FYT_WARN(
-            "vision_state_machine",
-            "Target camera {} does not exist, keeping current camera {}",
-            (target_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range"),
-            (current_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range")
-        );
-        return;
-    }
-
-    FYT_INFO(
-        "vision_state_machine",
-        "Switching camera from {} to {}",
-        (current_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range"),
-        (target_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range")
-    );
-
-    // 标记当前相机停止，新相机启动
-    // 注意：实际的相机切换由采集线程根据current_camera_type_自动处理
-    current_camera_type_.set(target_type);
-
-    // 清空当前图像，等待新相机图像
-    {
-        std::lock_guard<std::mutex> lock(image_mutex_);
-        image_available_ = false;
-    }
 }
 
 bool VisionStateMachine::getCurrentImage(
@@ -502,7 +337,7 @@ bool VisionStateMachine::getCurrentImage(
         FYT_WARN(
             "vision_state_machine",
             "Target camera {} does not exist",
-            (camera_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range")
+            "6mm"
         );
         img = cv::Mat();
         return false;
@@ -512,7 +347,7 @@ bool VisionStateMachine::getCurrentImage(
         FYT_WARN(
             "vision_state_machine",
             "Camera info manager for {} does not exist",
-            (camera_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range")
+            "6mm"
         );
         img = cv::Mat();
         return false;
@@ -524,7 +359,7 @@ bool VisionStateMachine::getCurrentImage(
         FYT_DEBUG(
             "vision_state_machine",
             "Failed to get image from camera {}",
-            (camera_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range")
+            "6mm"
         );
         return false;
     }
@@ -547,7 +382,7 @@ bool VisionStateMachine::getCurrentCameraInfo(sensor_msgs::msg::CameraInfo& came
         FYT_WARN(
             "vision_state_machine",
             "Camera info manager for {} does not exist",
-            (current_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range")
+            "6mm"
         );
         return false;
     }
@@ -569,7 +404,7 @@ bool VisionStateMachine::getCurrentCameraParams(
         FYT_WARN(
             "vision_state_machine",
             "Camera info manager for {} does not exist",
-            (current_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range")
+            "6mm"
         );
         return false;
     }
@@ -640,7 +475,7 @@ std::string VisionStateMachine::getCurrentTargetFrame() const {
         FYT_WARN(
             "vision_state_machine",
             "Camera config for {} does not exist",
-            (current_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range")
+            "6mm"
         );
         return "";
     }
@@ -663,7 +498,7 @@ void VisionStateMachine::updateExposureTime(double exposure_time) {
         FYT_WARN(
             "vision_state_machine",
             "Camera {} does not exist, cannot update exposure time",
-            (current_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range")
+            "6mm"
         );
         return;
     }
@@ -679,7 +514,7 @@ void VisionStateMachine::updateExposureTime(double exposure_time) {
     FYT_INFO(
         "vision_state_machine",
         "Updated camera {} exposure time to: {}",
-        (current_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range"),
+        "6mm",
         exposure_time
     );
 }
@@ -692,7 +527,7 @@ void VisionStateMachine::updateGain(double gain) {
         FYT_WARN(
             "vision_state_machine",
             "Camera {} does not exist, cannot update gain",
-            (current_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range")
+            "6mm"
         );
         return;
     }
@@ -708,7 +543,7 @@ void VisionStateMachine::updateGain(double gain) {
     FYT_INFO(
         "vision_state_machine",
         "Updated camera {} gain to: {}",
-        (current_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range"),
+        "6mm",
         gain
     );
 }
@@ -716,55 +551,31 @@ void VisionStateMachine::updateGain(double gain) {
 bool VisionStateMachine::loadConfig(const std::string& config_file) {
     try {
         YAML::Node config = YAML::LoadFile(config_file);
-
-        // 加载近距离相机配置
-        if (config["camera_6mm"]) {
-            auto& cfg = camera_configs_[CameraType::CAMERA_NEAR_RANGE];
-            cfg.hik_params.device_serial_number =
-                config["camera_6mm"]["device_serial_number"].as<std::string>();
-            cfg.hik_params.enable_DeviceSerialNumber =
-                config["camera_6mm"]["enable_DeviceSerialNumber"].as<bool>(false);
-            cfg.hik_params.exposure_time = config["camera_6mm"]["exposure_time"].as<double>();
-            cfg.hik_params.gain = config["camera_6mm"]["gain"].as<double>();
-            cfg.hik_params.frame_rate = config["camera_6mm"]["acquisition_frame_rate"].as<double>();
-            cfg.hik_params.enable_frame_rate =
-                config["camera_6mm"]["enable_frame_rate"].as<bool>(true);
-            cfg.hik_params.pixel_format = config["camera_6mm"]["pixel_format"].as<std::string>();
-            cfg.hik_params.adc_bit_depth = config["camera_6mm"]["adc_bit_depth"].as<std::string>();
-            cfg.hik_params.cvt_quality = config["camera_6mm"]["cvt_quality"].as<int>();
-            cfg.hik_params.enable_opencv = config["camera_6mm"]["enable_opencv"].as<bool>(false);
-            cfg.camera_info_url = config["camera_6mm"]["camera_info_url"].as<std::string>();
-            cfg.camera_name = config["camera_6mm"]["camera_name"].as<std::string>();
-            cfg.target_frame = config["camera_6mm"]["target_frame"].as<std::string>();
-            cfg.switch_to_8mm_distance =
-                config["camera_6mm"]["switch_to_8mm_distance"].as<double>();
-            cfg.switch_to_6mm_distance =
-                config["camera_6mm"]["switch_to_6mm_distance"].as<double>();
+        YAML::Node parameters = config;
+        if (config["/**"] && config["/**"]["ros__parameters"]) {
+            parameters = config["/**"]["ros__parameters"];
         }
 
-        // 加载远距离相机配置
-        if (config["camera_8mm"]) {
-            auto& cfg = camera_configs_[CameraType::CAMERA_FAR_RANGE];
+        // 加载 6 mm 相机配置
+        if (parameters["camera_6mm"]) {
+            const auto camera_config = parameters["camera_6mm"];
+            auto& cfg = camera_configs_[CameraType::CAMERA_NEAR_RANGE];
             cfg.hik_params.device_serial_number =
-                config["camera_8mm"]["device_serial_number"].as<std::string>();
+                camera_config["device_serial_number"].as<std::string>();
             cfg.hik_params.enable_DeviceSerialNumber =
-                config["camera_8mm"]["enable_DeviceSerialNumber"].as<bool>(false);
-            cfg.hik_params.exposure_time = config["camera_8mm"]["exposure_time"].as<double>();
-            cfg.hik_params.gain = config["camera_8mm"]["gain"].as<double>();
-            cfg.hik_params.frame_rate = config["camera_8mm"]["acquisition_frame_rate"].as<double>();
+                camera_config["enable_DeviceSerialNumber"].as<bool>(false);
+            cfg.hik_params.exposure_time = camera_config["exposure_time"].as<double>();
+            cfg.hik_params.gain = camera_config["gain"].as<double>();
+            cfg.hik_params.frame_rate = camera_config["acquisition_frame_rate"].as<double>();
             cfg.hik_params.enable_frame_rate =
-                config["camera_8mm"]["enable_frame_rate"].as<bool>(true);
-            cfg.hik_params.pixel_format = config["camera_8mm"]["pixel_format"].as<std::string>();
-            cfg.hik_params.adc_bit_depth = config["camera_8mm"]["adc_bit_depth"].as<std::string>();
-            cfg.hik_params.cvt_quality = config["camera_8mm"]["cvt_quality"].as<int>();
-            cfg.hik_params.enable_opencv = config["camera_8mm"]["enable_opencv"].as<bool>(false);
-            cfg.camera_info_url = config["camera_8mm"]["camera_info_url"].as<std::string>();
-            cfg.camera_name = config["camera_8mm"]["camera_name"].as<std::string>();
-            cfg.target_frame = config["camera_8mm"]["target_frame"].as<std::string>();
-            cfg.switch_to_8mm_distance =
-                config["camera_8mm"]["switch_to_8mm_distance"].as<double>();
-            cfg.switch_to_6mm_distance =
-                config["camera_8mm"]["switch_to_6mm_distance"].as<double>();
+                camera_config["enable_frame_rate"].as<bool>(true);
+            cfg.hik_params.pixel_format = camera_config["pixel_format"].as<std::string>();
+            cfg.hik_params.adc_bit_depth = camera_config["adc_bit_depth"].as<std::string>();
+            cfg.hik_params.cvt_quality = camera_config["cvt_quality"].as<int>();
+            cfg.hik_params.enable_opencv = camera_config["enable_opencv"].as<bool>(false);
+            cfg.camera_info_url = camera_config["camera_info_url"].as<std::string>();
+            cfg.camera_name = camera_config["camera_name"].as<std::string>();
+            cfg.target_frame = camera_config["target_frame"].as<std::string>();
         }
 
         return true;
@@ -799,7 +610,7 @@ void VisionStateMachine::getCurrentImage(
         FYT_WARN(
             "vision_state_machine",
             "Target camera {} does not exist",
-            (camera_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range")
+            "6mm"
         );
         img = cv::Mat();
         return;
@@ -813,7 +624,7 @@ void VisionStateMachine::getCurrentImage(
         FYT_DEBUG(
             "vision_state_machine",
             "Failed to get image from camera {}",
-            (camera_type == CameraType::CAMERA_NEAR_RANGE ? "near-range" : "far-range")
+            "6mm"
         );
     }
 }
@@ -821,7 +632,6 @@ void VisionStateMachine::getCurrentImage(
 VisionStateMachine::~VisionStateMachine() {
     armor_frame_cv_.notify_all();
     closeCamera(CameraType::CAMERA_NEAR_RANGE);
-    closeCamera(CameraType::CAMERA_FAR_RANGE);
 }
 
 } // namespace qd::utils

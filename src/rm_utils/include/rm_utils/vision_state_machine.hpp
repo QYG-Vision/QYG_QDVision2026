@@ -39,8 +39,7 @@ using hikParame = qd::Device::HikCamera::Parameters;
  * @brief 相机类型枚举
  */
 enum class CameraType {
-    CAMERA_NEAR_RANGE = 0, // 近距离相机
-    CAMERA_FAR_RANGE = 1, // 远距离相机
+    CAMERA_NEAR_RANGE = 0, // 6 mm 相机
 };
 
 /**
@@ -55,9 +54,6 @@ struct CameraConfig {
     std::string camera_name; // 相机名称
     std::string target_frame; // 目标frame_id
 
-    // 相机切换阈值
-    double switch_to_8mm_distance; // 切换到远距离相机的距离阈值
-    double switch_to_6mm_distance; // 切换回近距离相机的距离阈值
 };
 
 /**
@@ -75,11 +71,10 @@ struct ArmorFrame {
  * @brief 视觉状态机（静态单例）
  * 
  * 功能：
- * 1. 管理双相机（近距离和远距离）
+ * 1. 管理 6 mm 相机
  * 2. 管理模式切换（VisionMode）
  * 3. 管理跟踪状态（TrackerState）
- * 4. 管理相机切换逻辑
- * 5. 线程安全的相机内参访问
+ * 4. 线程安全的相机内参访问
  */
 class VisionStateMachine {
 public:
@@ -123,17 +118,6 @@ public:
      * @brief 获取当前跟踪器状态
      */
     TrackerState getTrackerState() const;
-
-    /**
-     * @brief 更新目标距离（用于相机切换判断）
-     * @param distance 目标距离（米）
-     */
-    void updateTargetDistance(double distance);
-
-    /**
-     * @brief 更新相机切换逻辑
-     */
-    void updateCameraSwitchLogic();
 
     /**
      * @brief 获取当前图像（线程安全）
@@ -250,12 +234,6 @@ private:
     void closeCamera(CameraType camera_type);
 
     /**
-     * @brief 切换相机
-     * @param target_type 目标相机类型
-     */
-    void switchCamera(CameraType target_type);
-
-    /**
      * @brief 相机采集线程
      */
     void cameraCaptureThread(CameraType camera_type);
@@ -287,7 +265,6 @@ private:
     ThreadSafeState<CameraType> current_camera_type_ {
         CameraType::CAMERA_NEAR_RANGE
     }; // 使用的相机类型
-    ThreadSafeState<double> last_target_distance_ { 0.0 }; // 目标距离
 
     // 相机配置
     std::map<CameraType, CameraConfig> camera_configs_;

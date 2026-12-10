@@ -38,7 +38,7 @@ public:
 
     state_machine_.initialize(this);
     if (!state_machine_.initializeCamera(qd::utils::CameraType::CAMERA_NEAR_RANGE)) {
-      RCLCPP_FATAL(this->get_logger(), "Failed to initialize near-range camera in VisionStateMachine");
+      RCLCPP_FATAL(this->get_logger(), "Failed to initialize 6mm camera in VisionStateMachine");
       throw std::runtime_error("Failed to initialize camera in VisionStateMachine");
     }
 

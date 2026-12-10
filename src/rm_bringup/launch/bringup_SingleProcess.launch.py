@@ -42,8 +42,8 @@ def generate_launch_description():
     # 这一步通常可以使用官方的 robot_state_publisher::RobotStatePublisher 组件
     robot_gimbal_description = Command(['xacro ', os.path.join(
         get_package_share_directory('rm_robot_description'), 'urdf', 'rm_gimbal.urdf.xacro'),
-        ' xyz:=', launch_params['gimbal2camera']['xyz'], ' rpy:=', launch_params['gimbal2camera']['rpy'],
-        ' xyz_:=', launch_params['gimbal2camera']['xyz_'], ' rpy_:=', launch_params['gimbal2camera']['rpy_']
+        ' xyz:=', launch_params['gimbal2camera']['xyz'],
+        ' rpy:=', launch_params['gimbal2camera']['rpy']
     ])
     
     composable_nodes.append(ComposableNode(
@@ -121,23 +121,14 @@ def generate_launch_description():
     ))
 
     # 5. 装甲板解算 (Armor Solver)
-    if launch_params['hero_solver']:
-        composable_nodes.append(ComposableNode(
-            package='hero_armor_solver',
-            plugin='qd::auto_aim::ArmorSolverNode',
-            name='armor_solver',
-            parameters=[get_params('armor_solver')],
-            extra_arguments=[{'use_intra_process_comms': True}]
-        ))
-    else:
-        composable_nodes.append(ComposableNode(
-            package='armor_solver',
-            plugin='qd::auto_aim::ArmorSolverNode',
-            name='armor_solver',
-            namespace=node_namespace,
-            parameters=[get_params('armor_solver')],
-            extra_arguments=[{'use_intra_process_comms': True}]
-        ))
+    composable_nodes.append(ComposableNode(
+        package='armor_solver',
+        plugin='qd::auto_aim::ArmorSolverNode',
+        name='armor_solver',
+        namespace=node_namespace,
+        parameters=[get_params('armor_solver')],
+        extra_arguments=[{'use_intra_process_comms': True}]
+    ))
 
     if launch_params['rune']:
         # 6. 打符 (Rune)
@@ -212,24 +203,6 @@ def generate_launch_description():
     else:
         print('[rm_bringup] Foxglove bridge is disabled. To start it manually: '
               'ros2 run foxglove_bridge foxglove_bridge --ros-args -p port:=8765')
-
-    if launch_params.get('enable_dynamic_camera_tf', True):
-        # 动态 TF 调参节点（用于调试相机安装的 rpy 误差）
-        # 使用 ros2 param set /dynamic_camera_tf pitch 0.02 来调整
-        actions.append(Node(
-            package='rm_bringup',
-            executable='dynamic_camera_tf.py',
-            name='dynamic_camera_tf',
-            parameters=[{
-                'x': float(launch_params['gimbal2camera']['xyz'].strip('"').split()[0]),
-                'y': float(launch_params['gimbal2camera']['xyz'].strip('"').split()[1]),
-                'z': float(launch_params['gimbal2camera']['xyz'].strip('"').split()[2]),
-                'roll': float(launch_params['gimbal2camera']['rpy'].strip('"').split()[0]),
-                'pitch': float(launch_params['gimbal2camera']['rpy'].strip('"').split()[1]),
-                'yaw': float(launch_params['gimbal2camera']['rpy'].strip('"').split()[2]),
-            }],
-            output='screen'
-        ))
 
     if launch_params.get('enable_pitch_calibration', False):
         # gimbal2camera pitch 自动标定节点

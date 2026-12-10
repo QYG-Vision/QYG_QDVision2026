@@ -6,7 +6,6 @@ find_package(ament_cmake_python REQUIRED)
 
 # 安装 Python 脚本
 install(PROGRAMS
-  scripts/dynamic_camera_tf.py
   scripts/calibrate_gimbal2camera_pitch.py
   DESTINATION lib/${PROJECT_NAME}
 )

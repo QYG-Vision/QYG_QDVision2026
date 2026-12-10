@@ -112,7 +112,6 @@ private:
 
     // Pose Solver
     // 坐标估计器
-    bool use_ba_;
     std::unique_ptr<ArmorPoseEstimator> armor_pose_estimator_;
 
     rclcpp::Publisher<rm_interfaces::msg::Armors>::SharedPtr armors_pub_;

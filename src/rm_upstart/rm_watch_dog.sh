@@ -64,7 +64,6 @@ function bringup() {
     source /opt/ros/humble/setup.bash
     source $WORKING_DIR/install/setup.bash
     nohup ros2 launch $LAUNCH_FILE > "$ROS_LOG_FILE" 2>&1 &
-    nohup ros2 launch foxglove_bridge foxglove_bridge_launch.xml 2>&1 & # 调试用
 }
 
 function restart() {

@@ -4,7 +4,7 @@
 
 `VisionStateMachine` 是一个静态单例状态机类，用于管理视觉系统的所有状态和相机资源。它集成了以下功能：
 
-1. **双相机管理**：管理6mm和8mm两个相机，根据目标距离自动切换
+1. **相机管理**：统一管理 6 mm 相机及其内参
 2. **模式切换**：管理视觉模式（自瞄红/蓝、小符、大符等）
 3. **跟踪状态管理**：管理跟踪器状态（LOST, DETECTING, TRACKING, TEMP_LOST）
 4. **线程安全的图像获取**：提供线程安全的图像和相机内参访问接口
@@ -18,14 +18,9 @@
 ### 2. 相机集成
 - 不再需要单独的hik-camera节点
 - 相机直接集成在状态机中
-- 支持双相机（6mm和8mm）自动切换
+- 只管理 6 mm 相机，避免多相机配置和运行状态不一致
 
-### 3. 智能相机切换
-- 默认使用6mm相机
-- 当目标距离超过阈值时，自动切换到8mm相机以获得更好的PnP精度
-- 当目标丢失或距离过近时，自动切换回6mm相机
-
-### 4. 线程安全
+### 3. 线程安全
 - 所有状态访问都是线程安全的
 - 图像和相机内参的读写使用互斥锁保护
 
@@ -100,14 +95,6 @@ if (tracker_->tracker_state == Tracker::LOST) {
 }
 ```
 
-#### 更新目标距离（用于相机切换判断）
-
-```cpp
-// 在armor_solver中，计算目标距离后
-double distance = calculateTargetDistance(target);
-state_machine.updateTargetDistance(distance);
-```
-
 ### 4. 检查是否应该进行识别
 
 ```cpp
@@ -125,31 +112,19 @@ if (state_machine.shouldDetect()) {
 创建配置文件（参考 `config/vision_state_machine_config.yaml.example`）：
 
 ```yaml
-camera_6mm:
-  device_serial_number: "DA1564615"
-  camera_info_url: "package://rm_bringup/config/camera_info.yaml"
-  camera_name: "camera_6mm"
-  target_frame: "camera_optical_frame"
-  acquisition_frame_rate: 200.0
-  exposure_time: 1800.0
-  gain: 1.0
-  pixel_format: "BayerRG8"
-  adc_bit_depth: "ADCBitDepth_8"
-  switch_to_8mm_distance: 5.0
-  switch_to_6mm_distance: 3.0
-
-camera_8mm:
-  device_serial_number: "DA1041822"
-  camera_info_url: "package://rm_bringup/config/camera_info_copy.yaml"
-  camera_name: "camera_8mm"
-  target_frame: "camera_optical_frame2"
-  acquisition_frame_rate: 200.0
-  exposure_time: 1800.0
-  gain: 1.0
-  pixel_format: "BayerRG8"
-  adc_bit_depth: "ADCBitDepth_8"
-  switch_to_8mm_distance: 5.0
-  switch_to_6mm_distance: 3.0
+/**:
+  ros__parameters:
+    camera_6mm:
+      enable_DeviceSerialNumber: false
+      device_serial_number: "DA1564615"
+      camera_info_url: "package://rm_bringup/config/camera_info.yaml"
+      camera_name: "camera_6mm"
+      target_frame: "camera_optical_frame"
+      acquisition_frame_rate: 200.0
+      exposure_time: 1800.0
+      gain: 1.0
+      pixel_format: "BayerRG8"
+      adc_bit_depth: "ADCBitDepth_8"
 ```
 
 ### 方式2：使用ROS2参数
@@ -180,16 +155,7 @@ camera_6mm:
 - `TEMP_LOST`: 短暂丢失目标，通过预测继续跟踪
 
 ### CameraType（相机类型）
-- `CAMERA_6MM`: 6mm相机
-- `CAMERA_8MM`: 8mm相机
-
-## 相机切换逻辑
-
-1. **默认状态**：使用6mm相机
-2. **切换到8mm**：当目标距离 > `switch_to_8mm_distance` 时
-3. **切换回6mm**：
-   - 当目标距离 < `switch_to_6mm_distance` 时
-   - 当跟踪状态变为 `LOST` 时
+- `CAMERA_NEAR_RANGE`: 6 mm 相机
 
 ## 注意事项
 
@@ -197,7 +163,7 @@ camera_6mm:
 2. **线程安全**：所有状态访问都是线程安全的，可以在多线程环境中使用
 3. **相机SDK依赖**：需要hik-camera包的SDK，确保SDK路径正确配置
 4. **初始化顺序**：状态机必须在识别节点启动时初始化
-5. **图像获取**：`getCurrentImage()` 返回的是当前激活相机的图像
+5. **图像获取**：`getCurrentImage()` 返回 6 mm 相机的图像
 
 ## 集成到现有代码
 
@@ -211,13 +177,11 @@ camera_6mm:
 ### armor_solver节点
 
 1. 在tracker更新后同步跟踪状态到状态机
-2. 更新目标距离到状态机
-3. 从状态机获取相机内参（如果需要）
+2. 从状态机获取相机内参（如果需要）
 
 ## 故障排除
 
 1. **相机初始化失败**：检查相机序列号是否正确，相机是否连接
 2. **图像获取失败**：确保状态机已正确初始化，检查相机是否正常运行
-3. **相机切换不工作**：检查距离阈值配置，确保`updateTargetDistance()`被正确调用
 
 

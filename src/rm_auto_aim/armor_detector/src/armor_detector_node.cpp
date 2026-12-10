@@ -38,9 +38,6 @@ ArmorDetectorNode::ArmorDetectorNode(const rclcpp::NodeOptions& options):
         std::bind(&ArmorDetectorNode::onSetParameters, this, std::placeholders::_1)
     );
 
-    // Tricks to make pose more accurate
-    // use_ba_ = this->declare_parameter("use_ba", true);
-
     max_yaw_angle_ = this->declare_parameter("max_yaw_angle", 1.0471975511965976);
 
     // Armors Publisher
@@ -190,16 +187,6 @@ ArmorDetectorNode::ArmorDetectorNode(const rclcpp::NodeOptions& options):
         // 状态机线程模式：启动状态机和图像处理线程
         state_machine_.initialize(this);
         state_machine_.initializeCamera(qd::utils::CameraType::CAMERA_NEAR_RANGE);
-
-        // 单相机模式下，必须显式开启远距离相机；避免因为强制初始化第二台相机导致 OpenDevice 失败。
-        if (!this->has_parameter("camera_8mm.enable_DeviceSerialNumber")) {
-            this->declare_parameter("camera_8mm.enable_DeviceSerialNumber", false);
-        }
-        const bool enable_far_range_camera =
-            this->get_parameter("camera_8mm.enable_DeviceSerialNumber").as_bool();
-        if (enable_far_range_camera) {
-            state_machine_.initializeCamera(qd::utils::CameraType::CAMERA_FAR_RANGE);
-        }
     } else {
         // 话题订阅模式：订阅图像话题，使用 imageCallback
         img_sub_ = this->create_subscription<sensor_msgs::msg::Image>(
@@ -611,15 +598,12 @@ ArmorDetectorNode::onSetParameters(std::vector<rclcpp::Parameter> parameters) {
             }
         }
         // 相机参数更改 - 曝光时间
-        if (param.get_name() == "camera_6mm.exposure_time"
-            || param.get_name() == "camera_8mm.exposure_time")
-        {
+        if (param.get_name() == "camera_6mm.exposure_time") {
             state_machine_.updateExposureTime(param.as_double());
             FYT_INFO("armor_detector", "Updated exposure_time to: {}", param.as_double());
         }
         // 相机参数更改 - 增益
-        else if (param.get_name() == "camera_6mm.gain" || param.get_name() == "camera_8mm.gain")
-        {
+        else if (param.get_name() == "camera_6mm.gain") {
             state_machine_.updateGain(param.as_double());
             FYT_INFO("armor_detector", "Updated gain to: {}", param.as_double());
         } else if (param.get_name() == "max_yaw_angle") {

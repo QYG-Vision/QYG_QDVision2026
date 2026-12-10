@@ -246,7 +246,6 @@ limitations under the License.
 - [ ] 测试 龙格-库塔（RK4） 弹道解算
 - [ ] feat:加入能量机关自瞄
 - [x] feat:接入装甲板双轴约束 MPC 与 V2 p/v/a 参考（Eigen 活动集 QP 实现）
-- [ ] refactor:重构双相机共头代码，改用 FOV 重叠切换相机逻辑
 - [ ] feat:加入 robot 选择功能，操作手能选第一优先级 robot
 - [ ] refactor: 重构全向感知逻辑，更具鲁棒性，便于调试、观测
 - [ ] 测试 [jlu_vision_26](https://github.com/Fskaaaaaaaa/jlu_vision_26) 提出的 uv 系作为 EKF 观测量坐标系

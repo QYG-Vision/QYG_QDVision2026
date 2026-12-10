@@ -6,7 +6,6 @@
     target_frame: odom
     gimble_frame: gimbal_link
     max_armor_distance: 10.0
-    filter_reset_dt_thres: 1.0
     enable_solveYawPnp: true  #三分法求yaw
 
     ekf:
@@ -29,6 +28,7 @@
 
       tracking_thres: 2
       lost_time_thres: 0.3
+      filter_reset_dt_thres: 1.0
           
     solver:
       use_armor_top: true            # 兼容旧参数；当前济瞄 MPC 路径统一使用整车候选板

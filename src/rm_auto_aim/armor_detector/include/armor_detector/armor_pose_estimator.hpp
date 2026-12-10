@@ -29,7 +29,6 @@
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <tf2_ros/buffer.h>
 // project
-// #include "armor_detector/ba_solver.hpp"
 #include "armor_detector/types.hpp"
 #include "rm_interfaces/msg/armor.hpp"
 #include "rm_utils/math/pnp_solver.hpp"
@@ -42,8 +41,6 @@ public:
 
     std::vector<rm_interfaces::msg::Armor>
     extractArmorPoses(const std::vector<Armor>& armors, Eigen::Matrix3d R_imu_camera);
-
-    // void enableBA(bool enable) { use_ba_ = enable; }
 
     // 为 pnp_solver 设置相机参数，无参构造才需要
     void setCameraParame(cv::Mat& camera_matrix, cv::Mat& distortion_coefficients);
@@ -64,14 +61,11 @@ private:
     // Convert a rotation matrix to RPY
     static Eigen::Vector3d rotationMatrixToRPY(const Eigen::Matrix3d& R);
 
-    // bool use_ba_;
-
     Eigen::Matrix3d R_gimbal_camera_;
 
     // 最大偏航角阈值（单位：rad），用于过滤大朝向角装甲板
     double max_yaw_angle_;
 
-    // std::unique_ptr<BaSolver> ba_solver_;
     std::unique_ptr<PnPSolver> pnp_solver_;
 };
 } // namespace qd::auto_aim
