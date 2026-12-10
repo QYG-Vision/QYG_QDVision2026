@@ -27,7 +27,6 @@
     yolo.nms_threshold: 0.45
     yolo.min_large_center_distance: 3.5
 
-    enable_record: false
     record_fps: 60.0
     record_width: 1440
     record_height: 1080

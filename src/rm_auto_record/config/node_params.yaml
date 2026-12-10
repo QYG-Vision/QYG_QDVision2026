@@ -21,7 +21,6 @@
     # tf
     - "/tf" 
     - "/tf_static"
-    - "/joint_states"
     # robot
     - "/robot_description"
     # parameter
@@ -45,7 +44,6 @@
     # tf
     - "tf2_msgs/msg/TFMessage"
     - "tf2_msgs/msg/TFMessage"
-    - "sensor_msgs/msg/JointState"
     # robot
     - "std_msgs/msg/String"
     # parameter

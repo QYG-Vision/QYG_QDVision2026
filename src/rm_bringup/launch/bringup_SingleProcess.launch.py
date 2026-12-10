@@ -151,12 +151,14 @@ def generate_launch_description():
 
     if launch_params['replay']:
         # 7. 自动回放 (Auto Replay)
+        auto_replay_params = os.path.join(
+            get_package_share_directory('rm_auto_replay'), 'config', 'node_params.yaml')
         composable_nodes.append(ComposableNode(
             package='rm_auto_replay',
             plugin='qd::auto_replay::AutoReplayNode',
             name='auto_replay',
             namespace=node_namespace,
-            parameters=[get_params('auto_replay')],
+            parameters=[auto_replay_params],
             extra_arguments=[{'use_intra_process_comms': True}]
         ))
 
