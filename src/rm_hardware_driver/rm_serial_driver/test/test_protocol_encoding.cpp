@@ -129,13 +129,14 @@ TEST(SentryCommandEncoding, rejectsNonfiniteAndOverflowInEveryPhysicalField) {
     EXPECT_EQ(raw_bytes(ProtocolSentry::encode(reference(), 10)), INVALID_COMMAND);
 }
 
-TEST(SentryProtocolEncoding, decodes36ByteFeedbackAndPreservesLargeYaw) {
-    const std::array<uint8_t, 36> bytes{
+TEST(SentryProtocolEncoding, decodes43ByteFeedbackAndRefereeData) {
+    const std::array<uint8_t, 43> bytes{
         0xfe, 0x01, 0xbe, 0x00, 0x00, 0x00, 0x3e, 0x80,
         0x00, 0x00, 0x3f, 0x80, 0x00, 0x00, 0x3f, 0x00,
         0x00, 0x00, 0x41, 0x80, 0x00, 0x00, 0x12, 0x34,
         0x56, 0x78, 0x3f, 0x00, 0x00, 0x00, 0xbf, 0x00,
-        0x00, 0x00, 0x00, 0x0d
+        0x00, 0x00, 0x93, 0x01, 0x23, 0x04, 0x56, 0x00,
+        0x78, 0x07, 0x0d
     };
     ProtocolSentry::ReceivePacket frame;
     std::memcpy(&frame, bytes.data(), bytes.size());
@@ -152,12 +153,41 @@ TEST(SentryProtocolEncoding, decodes36ByteFeedbackAndPreservesLargeYaw) {
     EXPECT_FLOAT_EQ(data.yaw_actual_vel_rad_s, 0.5f);
     EXPECT_FLOAT_EQ(data.pitch_actual_vel_rad_s, -0.5f);
     EXPECT_TRUE(data.dual_yaw_feedback);
+    EXPECT_EQ(data.judge_system_data.barrel_heat, 0x0123U);
+    EXPECT_EQ(data.judge_system_data.heat_limit, 0x0456U);
+    EXPECT_EQ(data.judge_system_data.cooling_value, 0x0078U);
+    EXPECT_TRUE(data.judge_system_data.heat_valid);
+    EXPECT_TRUE(data.judge_system_data.bullet_speed_valid);
+    EXPECT_TRUE(data.judge_system_data.referee_online);
 
     const auto original = data;
     auto invalid = frame;
     invalid.yaw_large.bytes = {0x7f, 0xc0, 0x00, 0x00};
     EXPECT_FALSE(ProtocolSentry::decode(invalid, data));
     EXPECT_EQ(data, original);
+
+    invalid = frame;
+    invalid.referee_flags = 0x80;
+    EXPECT_FALSE(ProtocolSentry::decode(invalid, data));
+    EXPECT_EQ(data, original);
+}
+
+TEST(SentryProtocolEncoding, clearsInvalidHeatData) {
+    ProtocolSentry::ReceivePacket frame;
+    frame.mode = 1;
+    frame.barrel_heat.bytes = {0x01, 0x23};
+    frame.heat_limit.bytes = {0x04, 0x56};
+    frame.cooling_value.bytes = {0x00, 0x78};
+    frame.referee_flags = 0x02;
+
+    rm_interfaces::msg::SerialReceiveData data;
+    ASSERT_TRUE(ProtocolSentry::decode(frame, data));
+    EXPECT_EQ(data.judge_system_data.barrel_heat, 0U);
+    EXPECT_EQ(data.judge_system_data.heat_limit, 0U);
+    EXPECT_EQ(data.judge_system_data.cooling_value, 0U);
+    EXPECT_FALSE(data.judge_system_data.heat_valid);
+    EXPECT_TRUE(data.judge_system_data.bullet_speed_valid);
+    EXPECT_FALSE(data.judge_system_data.referee_online);
 }
 
 TEST(SentryPoseTiming, supportsLegacyTaggedAndInvalidAge) {

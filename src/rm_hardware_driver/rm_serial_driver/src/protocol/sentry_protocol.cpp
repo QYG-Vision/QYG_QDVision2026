@@ -39,6 +39,10 @@ uint32_t get_uint32_be(const std::array<uint8_t, 4> &in) {
   return value;
 }
 
+uint16_t get_uint16_be(const ProtocolSentry::Uint16Be &in) {
+  return static_cast<uint16_t>((static_cast<uint16_t>(in.bytes[0]) << 8U) | in.bytes[1]);
+}
+
 void put_float32_be(ProtocolSentry::Float32Be &out, float value) {
   uint32_t bits = 0;
   std::memcpy(&bits, &value, sizeof(bits));
@@ -112,7 +116,9 @@ ProtocolSentry::SendPacket ProtocolSentry::encode(
 
 bool ProtocolSentry::decode(
   const ReceivePacket &packet, rm_interfaces::msg::SerialReceiveData &data) {
-  if (packet.header != 0xfe || packet.tail_byte != 0x0d || packet.mode > 5) {
+  constexpr uint8_t reserved_referee_flags_mask = 0xf8;
+  if (packet.header != 0xfe || packet.tail_byte != 0x0d || packet.mode > 5 ||
+      (packet.referee_flags & reserved_referee_flags_mask) != 0) {
     return false;
   }
 
@@ -142,6 +148,18 @@ bool ProtocolSentry::decode(
   decoded.yaw_actual_vel_rad_s = values[5];
   decoded.pitch_actual_vel_rad_s = values[6];
   decoded.dual_yaw_feedback = true;
+  decoded.judge_system_data.heat_valid = (packet.referee_flags & 0x01U) != 0;
+  decoded.judge_system_data.bullet_speed_valid = (packet.referee_flags & 0x02U) != 0;
+  decoded.judge_system_data.referee_online = (packet.referee_flags & 0x04U) != 0;
+  if (decoded.judge_system_data.heat_valid) {
+    decoded.judge_system_data.barrel_heat = get_uint16_be(packet.barrel_heat);
+    decoded.judge_system_data.heat_limit = get_uint16_be(packet.heat_limit);
+    decoded.judge_system_data.cooling_value = get_uint16_be(packet.cooling_value);
+  } else {
+    decoded.judge_system_data.barrel_heat = 0;
+    decoded.judge_system_data.heat_limit = 0;
+    decoded.judge_system_data.cooling_value = 0;
+  }
   data = decoded;
   return true;
 }
@@ -156,7 +174,7 @@ bool ProtocolSentry::receive(rm_interfaces::msg::SerialReceiveData &data) {
   if (!decode(packet, data)) {
     return false;
   }
-  pose_timing_byte_.store(packet.check_byte);
+  pose_timing_byte_.store(packet.pose_age_byte);
   feedback_mode_.store(data.mode);
   return true;
 }

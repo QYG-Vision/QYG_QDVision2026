@@ -40,6 +40,11 @@ public:
     std::array<uint8_t, 4> bytes{};
   };
 
+  /** @brief 线路上的大端 uint16，占 2 字节。 */
+  struct Uint16Be {
+    std::array<uint8_t, 2> bytes{};
+  };
+
   /** @brief 视觉发给电控的 40 字节哨兵控制帧。 */
   struct SendPacket {
     uint8_t header = 0xfe;                 // 偏移 0：帧头
@@ -67,7 +72,7 @@ public:
   static_assert(std::is_standard_layout_v<SendPacket>);
   static_assert(std::is_trivially_copyable_v<SendPacket>);
 
-  /** @brief 电控发给视觉的 36 字节哨兵反馈帧。 */
+  /** @brief 电控发给视觉的 43 字节哨兵反馈帧。 */
   struct ReceivePacket {
     uint8_t header = 0xfe;                  // 偏移 0：帧头
     uint8_t mode = 0;                       // 偏移 1：视觉模式
@@ -79,16 +84,24 @@ public:
     Uint32Be mcu_timestamp;                 // 偏移 22～25：MCU 时间戳，ms
     Float32Be yaw_actual_vel_rad_s;         // 偏移 26～29：小 yaw 实际速度
     Float32Be pitch_actual_vel_rad_s;       // 偏移 30～33：pitch 实际速度
-    uint8_t check_byte = 0;                 // 偏移 34：姿态年龄扩展，旧协议填 0
-    uint8_t tail_byte = 0x0d;               // 偏移 35：帧尾
+    uint8_t pose_age_byte = 0;               // 偏移 34：姿态年龄位域
+    Uint16Be barrel_heat;                    // 偏移 35～36：17 mm 枪口实时热量
+    Uint16Be heat_limit;                     // 偏移 37～38：17 mm 枪口热量上限
+    Uint16Be cooling_value;                  // 偏移 39～40：17 mm 枪口每秒冷却值
+    uint8_t referee_flags = 0;               // 偏移 41：裁判数据有效性位图
+    uint8_t tail_byte = 0x0d;                // 偏移 42：帧尾
   };
 
-  static_assert(sizeof(ReceivePacket) == 36);
+  static_assert(sizeof(ReceivePacket) == 43);
   static_assert(offsetof(ReceivePacket, roll) == 2);
   static_assert(offsetof(ReceivePacket, yaw_large) == 10);
   static_assert(offsetof(ReceivePacket, mcu_timestamp) == 22);
-  static_assert(offsetof(ReceivePacket, check_byte) == 34);
-  static_assert(offsetof(ReceivePacket, tail_byte) == 35);
+  static_assert(offsetof(ReceivePacket, pose_age_byte) == 34);
+  static_assert(offsetof(ReceivePacket, barrel_heat) == 35);
+  static_assert(offsetof(ReceivePacket, heat_limit) == 37);
+  static_assert(offsetof(ReceivePacket, cooling_value) == 39);
+  static_assert(offsetof(ReceivePacket, referee_flags) == 41);
+  static_assert(offsetof(ReceivePacket, tail_byte) == 42);
   static_assert(std::is_standard_layout_v<ReceivePacket>);
   static_assert(std::is_trivially_copyable_v<ReceivePacket>);
 
@@ -115,7 +128,7 @@ public:
   static SendPacket encode(const rm_interfaces::msg::GimbalCmd &data, uint8_t id);
 
   /**
-   * @brief 校验并解码字段明确的 36 字节哨兵反馈帧。
+   * @brief 校验并解码字段明确的 43 字节哨兵反馈帧。
    * @param packet 电控反馈的完整线路帧。
    * @param data 解码成功时更新的 ROS 反馈消息。
    * @return 帧头尾、模式和全部浮点字段有效时为 true。
