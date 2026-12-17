@@ -31,7 +31,6 @@
 #include "rm_interfaces/msg/gimbal_cmd.hpp"
 #include "rm_interfaces/msg/serial_receive_data.hpp"
 #include "rm_interfaces/srv/set_mode.hpp"
-#include "rm_serial_driver/feedback_pose_timing.hpp"
 #include "rm_serial_driver/fixed_packet_tool.hpp"
 #include "rm_serial_driver/protocol/sentry_protocol.hpp"
 #include "rm_serial_driver/transporter_interface.hpp"

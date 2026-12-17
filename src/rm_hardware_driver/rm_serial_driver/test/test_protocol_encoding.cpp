@@ -130,14 +130,14 @@ TEST(SentryCommandEncoding, rejectsNonfiniteAndOverflowInEveryPhysicalField) {
     EXPECT_EQ(raw_bytes(ProtocolSentry::encode(reference(), 10)), INVALID_COMMAND);
 }
 
-TEST(SentryProtocolEncoding, decodes47ByteFeedbackAndRefereeData) {
-    const std::array<uint8_t, 47> bytes{
+TEST(SentryProtocolEncoding, decodes49ByteFeedbackAndRefereeData) {
+    const std::array<uint8_t, 49> bytes{
         0xfe, 0x01, 0xbe, 0x00, 0x00, 0x00, 0x3e, 0x80,
         0x00, 0x00, 0x3f, 0x80, 0x00, 0x00, 0x3f, 0x00,
         0x00, 0x00, 0x41, 0x80, 0x00, 0x00, 0x12, 0x34,
         0x56, 0x78, 0x3f, 0x00, 0x00, 0x00, 0xbf, 0x00,
         0x00, 0x00, 0x93, 0x01, 0x23, 0x04, 0x56, 0x00,
-        0x78, 0x1f, 0x01, 0x23, 0x01, 0x2c, 0x0d
+        0x78, 0x1f, 0x01, 0x23, 0x01, 0x2c, 0x00, 0x4b, 0x0d
     };
     ProtocolSentry::ReceivePacket frame;
     std::memcpy(&frame, bytes.data(), bytes.size());
@@ -154,6 +154,9 @@ TEST(SentryProtocolEncoding, decodes47ByteFeedbackAndRefereeData) {
     EXPECT_FLOAT_EQ(data.yaw_actual_vel_rad_s, 0.5f);
     EXPECT_FLOAT_EQ(data.pitch_actual_vel_rad_s, -0.5f);
     EXPECT_TRUE(data.dual_yaw_feedback);
+    EXPECT_TRUE(data.pose_valid);
+    EXPECT_TRUE(data.pose_age_supported);
+    EXPECT_EQ(data.pose_age_ms, 19U);
     EXPECT_EQ(data.judge_system_data.barrel_heat, 0x0123U);
     EXPECT_EQ(data.judge_system_data.heat_limit, 0x0456U);
     EXPECT_EQ(data.judge_system_data.cooling_value, 0x0078U);
@@ -164,6 +167,7 @@ TEST(SentryProtocolEncoding, decodes47ByteFeedbackAndRefereeData) {
     EXPECT_EQ(data.judge_system_data.shots_fired, 291U);
     EXPECT_TRUE(data.judge_system_data.remaining_time_valid);
     EXPECT_EQ(data.judge_system_data.remaining_time, 300);
+    EXPECT_EQ(data.judge_system_data.heat_age_ms, 75U);
 
     const auto original = data;
     auto invalid = frame;
@@ -215,6 +219,28 @@ TEST(SentryProtocolEncoding, validatesMatchFieldsIndependently) {
     EXPECT_TRUE(judge.shots_fired_valid);
 }
 
+TEST(SentryProtocolEncoding, preservesHeatAgeIndependentlyOfHeatValidity) {
+    ProtocolSentry::ReceivePacket frame;
+    rm_interfaces::msg::SerialReceiveData data;
+    const auto& judge = data.judge_system_data;
+    EXPECT_EQ(judge.heat_age_ms, 0xffffU);
+    frame.referee_flags = 0x01;
+    frame.heat_age_ms.bytes = {0, 0};
+    ASSERT_TRUE(ProtocolSentry::decode(frame, data));
+    EXPECT_EQ(judge.heat_age_ms, 0U);
+    EXPECT_TRUE(judge.heat_valid);
+
+    frame.referee_flags = 0;
+    frame.heat_age_ms.bytes = {0xff, 0xfe};
+    ASSERT_TRUE(ProtocolSentry::decode(frame, data));
+    EXPECT_EQ(judge.heat_age_ms, 65534U);
+    EXPECT_FALSE(judge.heat_valid);
+
+    frame.heat_age_ms.bytes = {0xff, 0xff};
+    ASSERT_TRUE(ProtocolSentry::decode(frame, data));
+    EXPECT_EQ(judge.heat_age_ms, 0xffffU);
+}
+
 TEST(SentryProtocolEncoding, clearsInvalidHeatData) {
     ProtocolSentry::ReceivePacket frame;
     frame.mode = 1;
@@ -231,6 +257,22 @@ TEST(SentryProtocolEncoding, clearsInvalidHeatData) {
     EXPECT_FALSE(data.judge_system_data.heat_valid);
     EXPECT_TRUE(data.judge_system_data.bullet_speed_valid);
     EXPECT_FALSE(data.judge_system_data.referee_online);
+}
+
+TEST(SentryPoseTiming, propagatesInvalidAndLegacyPoseInReusedMessage) {
+    ProtocolSentry::ReceivePacket frame{};
+    rm_interfaces::msg::SerialReceiveData data;
+    frame.pose_age_byte = 0xff;
+    ASSERT_TRUE(ProtocolSentry::decode(frame, data));
+    EXPECT_FALSE(data.pose_valid);
+    EXPECT_TRUE(data.pose_age_supported);
+    EXPECT_EQ(data.pose_age_ms, 127U);
+
+    frame.pose_age_byte = 0x00;
+    ASSERT_TRUE(ProtocolSentry::decode(frame, data));
+    EXPECT_TRUE(data.pose_valid);
+    EXPECT_FALSE(data.pose_age_supported);
+    EXPECT_EQ(data.pose_age_ms, 0U);
 }
 
 TEST(SentryPoseTiming, supportsLegacyTaggedAndInvalidAge) {

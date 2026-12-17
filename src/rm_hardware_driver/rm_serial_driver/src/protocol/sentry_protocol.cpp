@@ -13,6 +13,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "rm_serial_driver/feedback_pose_timing.hpp"
 #include "rm_serial_driver/protocol/sentry_protocol.hpp"
 #include "rm_serial_driver/uart_transporter.hpp"
 
@@ -149,6 +150,10 @@ bool ProtocolSentry::decode(
   decoded.yaw_actual_vel_rad_s = values[5];
   decoded.pitch_actual_vel_rad_s = values[6];
   decoded.dual_yaw_feedback = true;
+  const auto pose_age = decode_pose_data_age(packet.pose_age_byte);
+  decoded.pose_valid = pose_age.valid;
+  decoded.pose_age_supported = pose_age.supported;
+  decoded.pose_age_ms = pose_age.milliseconds;
   decoded.judge_system_data.heat_valid = (packet.referee_flags & 0x01U) != 0;
   decoded.judge_system_data.bullet_speed_valid = (packet.referee_flags & 0x02U) != 0;
   decoded.judge_system_data.referee_online = (packet.referee_flags & 0x04U) != 0;
@@ -162,6 +167,8 @@ bool ProtocolSentry::decode(
     decoded.judge_system_data.cooling_value = 0;
   }
   auto& judge = decoded.judge_system_data;
+  // 热量过期后仍保留接收年龄，供链路诊断。
+  judge.heat_age_ms = get_uint16_be(packet.heat_age_ms);
   judge.shots_fired_valid = (packet.referee_flags & 0x08U) != 0;
   judge.shots_fired = judge.shots_fired_valid ? get_uint16_be(packet.shots_fired) : 0;
   const auto seconds = get_uint16_be(packet.remaining_time);
@@ -181,7 +188,6 @@ bool ProtocolSentry::receive(rm_interfaces::msg::SerialReceiveData &data) {
   if (!decode(packet, data)) {
     return false;
   }
-  pose_timing_byte_.store(packet.pose_age_byte);
   feedback_mode_.store(data.mode);
   return true;
 }

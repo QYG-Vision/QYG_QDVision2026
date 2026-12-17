@@ -11,6 +11,7 @@ OperatorCommand operator_command       # 操作手下发给哨兵的战术指令
 uint16 barrel_heat                     # 当前枪口实时热量
 uint16 heat_limit                      # 枪口热量上限
 uint16 cooling_value                   # 每秒冷却值，单位热量/s
+uint16 heat_age_ms 65535               # 电控接收 0x0202 至组包的毫秒数，65535 表示未知
 bool heat_valid                        # 热量、上限与冷却值有效且未过期
 bool bullet_speed_valid                # SerialReceiveData.bullet_speed 来自裁判实测
 bool referee_online                    # 底盘裁判系统链路在线且转发未超时

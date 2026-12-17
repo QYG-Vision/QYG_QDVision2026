@@ -3,6 +3,11 @@
     debug: true
     debug_ekf_update: true
 
+    # 赛前按实测装填量（发）填写。750 仅为占位值，未实测前不可用于余量统计。
+    resource_monitor:
+      initial_loaded_count: 750
+      initial_loaded_count_verified: false
+
     # compressed_image_transport 的正确参数名
     armor_solver.result_img.compressed.jpeg_quality: 50
 

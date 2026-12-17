@@ -109,11 +109,10 @@ void SerialDriverNode::listenLoop() {
         rm_interfaces::msg::SerialReceiveData receive_data;
         if (protocol_->receive(receive_data)) {
             last_receive_time = std::chrono::steady_clock::now();
-            const auto pose_age = decode_pose_data_age(protocol_->get_pose_timing_byte());
             // 获取当前 PC 时间和 MCU 时间（转换为秒）
             rclcpp::Time pc_now = this->now();
             rclcpp::Time real_gimbal_time = pc_now; // 默认使用 PC 时间，后续会通过 PLL 同步调整
-            if (pose_age.valid) {
+            if (receive_data.pose_valid) {
                 // 0 是 uint32 毫秒计数回绕后的合法采样时刻，统一进行时钟映射。
                 const double sync_time_sec =
                     time_sync_.sync(receive_data.mcu_timestamp, pc_now.seconds(), false);
@@ -153,8 +152,8 @@ void SerialDriverNode::listenLoop() {
 
             std_msgs::msg::Float64 pose_age_msg;
             // NaN 表示旧电控未启用扩展；127 表示新电控报告姿态无效或年龄超限。
-            pose_age_msg.data = pose_age.supported
-                ? static_cast<double>(pose_age.milliseconds)
+            pose_age_msg.data = receive_data.pose_age_supported
+                ? static_cast<double>(receive_data.pose_age_ms)
                 : std::numeric_limits<double>::quiet_NaN();
             pose_data_age_pub_->publish(pose_age_msg);
 
@@ -167,7 +166,7 @@ void SerialDriverNode::listenLoop() {
                 }
             }
 
-            if (pose_age.valid) {
+            if (receive_data.pose_valid) {
                 geometry_msgs::msg::TransformStamped t;
                 // mcu_timestamp 已是 roll/pitch/yaw_small 同一快照的采样时刻，不再减 age。
                 t.header.stamp = real_gimbal_time;

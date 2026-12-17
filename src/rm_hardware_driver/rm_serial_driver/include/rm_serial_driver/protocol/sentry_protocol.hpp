@@ -74,7 +74,7 @@ public:
   static_assert(std::is_standard_layout_v<SendPacket>);
   static_assert(std::is_trivially_copyable_v<SendPacket>);
 
-  /** @brief 电控发给视觉的 47 字节哨兵反馈帧。 */
+  /** @brief 电控发给视觉的 49 字节哨兵反馈帧。 */
   struct ReceivePacket {
     uint8_t header = 0xfe;                  // 偏移 0：帧头
     uint8_t mode = 0;                       // 偏移 1：视觉模式
@@ -93,10 +93,11 @@ public:
     uint8_t referee_flags = 0;               // 偏移 41：裁判数据有效性位图
     Uint16Be shots_fired;                    // 偏移 42～43：本局累计实际发弹数
     Uint16Be remaining_time;                 // 偏移 44～45：本局剩余时间，s
-    uint8_t tail_byte = 0x0d;                // 偏移 46：帧尾
+    Uint16Be heat_age_ms{{0xff, 0xff}};      // 偏移 46～47：热量数据年龄，ms，0xFFFF 未知
+    uint8_t tail_byte = 0x0d;                // 偏移 48：帧尾
   };
 
-  static_assert(sizeof(ReceivePacket) == 47);
+  static_assert(sizeof(ReceivePacket) == 49);
   static_assert(offsetof(ReceivePacket, roll) == 2);
   static_assert(offsetof(ReceivePacket, yaw_large) == 10);
   static_assert(offsetof(ReceivePacket, mcu_timestamp) == 22);
@@ -107,7 +108,8 @@ public:
   static_assert(offsetof(ReceivePacket, referee_flags) == 41);
   static_assert(offsetof(ReceivePacket, shots_fired) == 42);
   static_assert(offsetof(ReceivePacket, remaining_time) == 44);
-  static_assert(offsetof(ReceivePacket, tail_byte) == 46);
+  static_assert(offsetof(ReceivePacket, heat_age_ms) == 46);
+  static_assert(offsetof(ReceivePacket, tail_byte) == 48);
   static_assert(std::is_standard_layout_v<ReceivePacket>);
   static_assert(std::is_trivially_copyable_v<ReceivePacket>);
 
@@ -120,12 +122,6 @@ public:
   bool receive(rm_interfaces::msg::SerialReceiveData &data) override;
 
   /**
-   * @brief 获取最近一帧反馈中的姿态年龄扩展字节。
-   * @return 反馈帧偏移 34 的原始值；0 表示旧协议不支持年龄扩展。
-   */
-  uint8_t get_pose_timing_byte() const noexcept { return pose_timing_byte_.load(); }
-
-  /**
    * @brief 将 ROS 控制消息编码为字段明确的 40 字节线路帧。
    * @param data 同一规划时刻的小 yaw、pitch 及其导数。
    * @param id 目标编号，合法范围 0～9。
@@ -134,7 +130,7 @@ public:
   static SendPacket encode(const rm_interfaces::msg::GimbalCmd &data, uint8_t id);
 
   /**
-   * @brief 校验并解码字段明确的 47 字节哨兵反馈帧。
+   * @brief 校验并解码字段明确的 49 字节哨兵反馈帧。
    * @param packet 电控反馈的完整线路帧。
    * @param data 解码成功时更新的 ROS 反馈消息。
    * @return 帧头尾、模式和全部浮点字段有效时为 true。
@@ -151,7 +147,6 @@ public:
 private:
   FixedPacketTool<sizeof(ReceivePacket)>::SharedPtr packet_tool_;
   std::atomic<uint8_t> feedback_mode_{0};
-  std::atomic<uint8_t> pose_timing_byte_{0};
 };
 }  // namespace qd::serial_driver::protocol
 
