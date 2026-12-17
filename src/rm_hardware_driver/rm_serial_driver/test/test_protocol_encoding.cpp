@@ -39,6 +39,7 @@ rm_interfaces::msg::GimbalCmd reference() {
     rm_interfaces::msg::GimbalCmd command;
     command.reference_valid = true;
     command.fire_advice = true;
+    command.feed_rate_hz = 12;
     command.yaw = 0.5;
     command.pitch = -0.25;
     command.distance = 1.25;
@@ -62,7 +63,7 @@ TEST(SentryCommandEncoding, matchesIndependent40ByteGoldenCommand) {
     const std::array<uint8_t, 40> expected{
         0xfe, 0x01, 0x3f, 0x00, 0x00, 0x00, 0xbe, 0x80,
         0x00, 0x00, 0x3f, 0xa0, 0x00, 0x00, 0x03, 0x3e,
-        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x3f, 0x80,
+        0x00, 0x00, 0x00, 0x01, 0x0c, 0x00, 0x3f, 0x80,
         0x00, 0x00, 0xbf, 0x80, 0x00, 0x00, 0x40, 0x00,
         0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x0d
     };
@@ -129,14 +130,14 @@ TEST(SentryCommandEncoding, rejectsNonfiniteAndOverflowInEveryPhysicalField) {
     EXPECT_EQ(raw_bytes(ProtocolSentry::encode(reference(), 10)), INVALID_COMMAND);
 }
 
-TEST(SentryProtocolEncoding, decodes43ByteFeedbackAndRefereeData) {
-    const std::array<uint8_t, 43> bytes{
+TEST(SentryProtocolEncoding, decodes47ByteFeedbackAndRefereeData) {
+    const std::array<uint8_t, 47> bytes{
         0xfe, 0x01, 0xbe, 0x00, 0x00, 0x00, 0x3e, 0x80,
         0x00, 0x00, 0x3f, 0x80, 0x00, 0x00, 0x3f, 0x00,
         0x00, 0x00, 0x41, 0x80, 0x00, 0x00, 0x12, 0x34,
         0x56, 0x78, 0x3f, 0x00, 0x00, 0x00, 0xbf, 0x00,
         0x00, 0x00, 0x93, 0x01, 0x23, 0x04, 0x56, 0x00,
-        0x78, 0x07, 0x0d
+        0x78, 0x1f, 0x01, 0x23, 0x01, 0x2c, 0x0d
     };
     ProtocolSentry::ReceivePacket frame;
     std::memcpy(&frame, bytes.data(), bytes.size());
@@ -159,6 +160,10 @@ TEST(SentryProtocolEncoding, decodes43ByteFeedbackAndRefereeData) {
     EXPECT_TRUE(data.judge_system_data.heat_valid);
     EXPECT_TRUE(data.judge_system_data.bullet_speed_valid);
     EXPECT_TRUE(data.judge_system_data.referee_online);
+    EXPECT_TRUE(data.judge_system_data.shots_fired_valid);
+    EXPECT_EQ(data.judge_system_data.shots_fired, 291U);
+    EXPECT_TRUE(data.judge_system_data.remaining_time_valid);
+    EXPECT_EQ(data.judge_system_data.remaining_time, 300);
 
     const auto original = data;
     auto invalid = frame;
@@ -170,6 +175,44 @@ TEST(SentryProtocolEncoding, decodes43ByteFeedbackAndRefereeData) {
     invalid.referee_flags = 0x80;
     EXPECT_FALSE(ProtocolSentry::decode(invalid, data));
     EXPECT_EQ(data, original);
+}
+
+TEST(SentryCommandEncoding, limitsFeedRateIndependentlyOfFireAdvice) {
+    auto command = reference();
+    command.fire_advice = false;
+    command.feed_rate_hz = 0;
+    EXPECT_EQ(ProtocolSentry::encode(command, 3).feed_rate_hz, 1U);
+    command.feed_rate_hz = 255;
+    const auto packet = ProtocolSentry::encode(command, 3);
+    EXPECT_EQ(packet.feed_rate_hz, 20U);
+    EXPECT_EQ(packet.fire_advice, 0U);
+}
+
+TEST(SentryProtocolEncoding, validatesMatchFieldsIndependently) {
+    ProtocolSentry::ReceivePacket frame;
+    rm_interfaces::msg::SerialReceiveData data;
+    const auto& judge = data.judge_system_data;
+    frame.referee_flags = 0x18;
+    ASSERT_TRUE(ProtocolSentry::decode(frame, data));
+    EXPECT_TRUE(judge.shots_fired_valid);
+    EXPECT_TRUE(judge.remaining_time_valid);
+    frame.shots_fired.bytes = {0x01, 0x02};
+    frame.remaining_time.bytes = {0x01, 0x2d};
+    ASSERT_TRUE(ProtocolSentry::decode(frame, data));
+    EXPECT_FALSE(judge.remaining_time_valid);
+    EXPECT_EQ(judge.remaining_time, 0);
+    EXPECT_EQ(judge.shots_fired, 258U);
+    frame.remaining_time.bytes = {0, 12};
+    frame.referee_flags = 0x10;
+    ASSERT_TRUE(ProtocolSentry::decode(frame, data));
+    EXPECT_FALSE(judge.shots_fired_valid);
+    EXPECT_EQ(judge.shots_fired, 0U);
+    EXPECT_EQ(judge.remaining_time, 12);
+    frame.referee_flags = 0x08;
+    ASSERT_TRUE(ProtocolSentry::decode(frame, data));
+    EXPECT_EQ(judge.remaining_time, 0);
+    EXPECT_FALSE(judge.remaining_time_valid);
+    EXPECT_TRUE(judge.shots_fired_valid);
 }
 
 TEST(SentryProtocolEncoding, clearsInvalidHeatData) {

@@ -100,6 +100,7 @@ ProtocolSentry::SendPacket ProtocolSentry::encode(
     return packet;
   }
 
+  packet.feed_rate_hz = std::clamp<uint8_t>(data.feed_rate_hz, 1, 20);
   packet.fire_advice = data.fire_advice ? 1 : 0;
   put_float32_be(packet.yaw, static_cast<float>(data.yaw));
   put_float32_be(packet.pitch, static_cast<float>(data.pitch));
@@ -116,7 +117,7 @@ ProtocolSentry::SendPacket ProtocolSentry::encode(
 
 bool ProtocolSentry::decode(
   const ReceivePacket &packet, rm_interfaces::msg::SerialReceiveData &data) {
-  constexpr uint8_t reserved_referee_flags_mask = 0xf8;
+  constexpr uint8_t reserved_referee_flags_mask = 0xe0;
   if (packet.header != 0xfe || packet.tail_byte != 0x0d || packet.mode > 5 ||
       (packet.referee_flags & reserved_referee_flags_mask) != 0) {
     return false;
@@ -160,6 +161,12 @@ bool ProtocolSentry::decode(
     decoded.judge_system_data.heat_limit = 0;
     decoded.judge_system_data.cooling_value = 0;
   }
+  auto& judge = decoded.judge_system_data;
+  judge.shots_fired_valid = (packet.referee_flags & 0x08U) != 0;
+  judge.shots_fired = judge.shots_fired_valid ? get_uint16_be(packet.shots_fired) : 0;
+  const auto seconds = get_uint16_be(packet.remaining_time);
+  judge.remaining_time_valid = (packet.referee_flags & 0x10U) != 0 && seconds <= 300U;
+  judge.remaining_time = judge.remaining_time_valid ? static_cast<int16_t>(seconds) : 0;
   data = decoded;
   return true;
 }
