@@ -1,8 +1,5 @@
 /**:
   ros__parameters:
-    debug: true
-    debug_ekf_update: true
-
     # 赛前按实测装填量（发）填写。750 仅为占位值，未实测前不可用于余量统计。
     resource_monitor:
       initial_loaded_count: 750
@@ -42,28 +39,24 @@
       additional_prediction_time: 0.00
 
       compensator_type: "ceres"
-      gravity: 9.8
       resistance: 0.022928514188
 
       mpc:
-        # false 会禁止有效瞄准输出，不会回退传统解算
-        enabled: true
-
         position_weight: 9000000.0
         velocity_weight: 0.0
         acceleration_weight: 1.0
 
         fire_thresh: 0.003
         armor_switch_guard_time: 0.05
-        max_iterations: 10
 
         yaw:
           max_acceleration: 60.0
-          acceleration_tolerance: 0.000001
 
         pitch:
           max_acceleration: 100.0
-          acceleration_tolerance: 0.000001
+
+        # 高级求解参数
+        max_iterations: 10
 
       angle_offset:
         - "0.01 3.0 -3.0 3.0 1.5 0.0"

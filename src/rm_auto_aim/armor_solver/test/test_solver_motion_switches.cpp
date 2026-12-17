@@ -17,7 +17,6 @@ protected:
     void SetUp() override {
         rclcpp::NodeOptions options;
         options.parameter_overrides({
-            rclcpp::Parameter("solver.use_armor_top", true),
             rclcpp::Parameter("solver.use_ballistic_compensation", false),
             rclcpp::Parameter("solver.compensator_type", "ideal"),
             rclcpp::Parameter("solver.mpc.fire_thresh", 100.0)});
@@ -53,6 +52,21 @@ protected:
     rm_interfaces::msg::Target target_;
     rm_interfaces::msg::SerialReceiveData feedback_;
 };
+
+TEST_F(SolverMotionSwitches, exposesOnlySupportedPlannerParameters) {
+    EXPECT_TRUE(node_->has_parameter("solver.mpc.position_weight"));
+    EXPECT_TRUE(node_->has_parameter("solver.mpc.max_iterations"));
+    EXPECT_TRUE(node_->has_parameter("solver.predict2send_delay"));
+    for (const auto* name: {
+             "solver.shooting_range_width", "solver.shooting_range_height",
+             "solver.controller_delay", "solver.use_armor_top", "solver.mpc.enabled",
+             "solver.mpc.feedback_timeout", "solver.mpc.target_timeout", "solver.mpc.dt",
+             "solver.mpc.horizon", "solver.mpc.yaw.acceleration_tolerance",
+             "solver.mpc.pitch.acceleration_tolerance", "solver.gravity", "solver.iteration_times",
+             "solver.rk4.time_step", "solver.rk4.max_steps", "solver.rk4.hit_distance_threshold"}) {
+        EXPECT_FALSE(node_->has_parameter(name)) << name;
+    }
+}
 
 TEST_F(SolverMotionSwitches, plansWithoutFeedback) {
     const auto command = solve();

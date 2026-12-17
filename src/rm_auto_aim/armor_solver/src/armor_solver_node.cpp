@@ -79,14 +79,10 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
     FYT_REGISTER_LOGGER("armor_solver", "qd2026-log", INFO);
     FYT_INFO("armor_solver", "Starting ArmorSolverNode!");
 
-    debug_mode_ = this->declare_parameter("debug", true);
-    debug_ekf_update_ = this->declare_parameter("debug_ekf_update", false);
-
     // Tracker 初始化参数
     double max_match_distance = this->declare_parameter("tracker.max_match_distance", 0.2);
     double max_match_yaw_diff = this->declare_parameter("tracker.max_match_yaw_diff", 1.0);
     tracker_ = std::make_unique<Tracker>(max_match_distance, max_match_yaw_diff);
-    tracker_->collect_ekf_update_debug = debug_ekf_update_;
     tracker_->tracking_thres = this->declare_parameter("tracker.tracking_thres", 5);
     lost_time_thres_ = this->declare_parameter("tracker.lost_time_thres", 0.3);
     filter_reset_dt_thres_ = this->declare_parameter("tracker.filter_reset_dt_thres", 1.0);
@@ -109,12 +105,10 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
         "armor_solver/measurement",
         rclcpp::SensorDataQoS()
     );
-    if (debug_ekf_update_) {
-        ekf_update_debug_pub_ = this->create_publisher<rm_interfaces::msg::EkfUpdateDebug>(
-            "armor_solver/ekf_update_debug",
-            rclcpp::SensorDataQoS()
-        );
-    }
+    ekf_update_debug_pub_ = this->create_publisher<rm_interfaces::msg::EkfUpdateDebug>(
+        "armor_solver/ekf_update_debug",
+        rclcpp::SensorDataQoS()
+    );
 
     // Publisher
     armors_pub_ = this->create_publisher<rm_interfaces::msg::Armors>(
@@ -268,7 +262,7 @@ void ArmorSolverNode::timerCallback() {
         }
     }
 
-    if (debug_mode_) {
+    if (mpc_debug_pub_->get_subscription_count() > 0) {
         auto debug = armor_target_.tracking ? solver_->get_mpc_debug()
                                            : rm_interfaces::msg::MpcDebug {};
         debug.header.frame_id = armor_target_.header.frame_id;
@@ -495,7 +489,7 @@ void ArmorSolverNode::armorFrameWorkerLoop() {
         publishArmors(std::move(*armors_msg));
 
         // 发布可视化
-        if (armor_frame.image.empty()) {
+        if (armor_frame.image.empty() || result_img_pub_.getNumSubscribers() == 0) {
             continue;
         }
 
@@ -517,10 +511,6 @@ void ArmorSolverNode::publishArmors(rm_interfaces::msg::Armors&& armors_msg) {
 }
 
 void ArmorSolverNode::publishEkfUpdateDebug(const std_msgs::msg::Header& header) {
-    if (!debug_ekf_update_ || ekf_update_debug_pub_ == nullptr) {
-        return;
-    }
-
     for (const auto& record: tracker_->ekf_update_debug_records) {
         rm_interfaces::msg::EkfUpdateDebug msg;
         msg.header = header;
@@ -681,9 +671,7 @@ void ArmorSolverNode::publishResultImage(ResultImageTask result_image_task) {
         return;
     }
 
-    if (debug_mode_) {
-        drawArmors(result_image_task.image, {}, result_image_task.reprojected_armors, true);
-    }
+    drawArmors(result_image_task.image, {}, result_image_task.reprojected_armors, true);
 
     auto result_msg = cv_bridge::CvImage(
                           result_image_task.header,
@@ -826,6 +814,7 @@ bool ArmorSolverNode::processArmors(
         }
 
         // 更新模型
+        tracker_->collect_ekf_update_debug = ekf_update_debug_pub_->get_subscription_count() > 0;
         tracker_->update(armors_msg, raw_pnp_yaws);
         publishEkfUpdateDebug(armors_msg->header);
 

@@ -110,9 +110,6 @@ private:
         std::shared_ptr<rm_interfaces::srv::SetMode::Response> response
     );
 
-    bool debug_mode_;
-    bool debug_ekf_update_;
-
     // Heartbeat
     HeartBeatPublisher::SharedPtr heartbeat_;
 

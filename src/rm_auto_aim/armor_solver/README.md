@@ -2,9 +2,9 @@
 
 ## 装甲板 V2 TinyMPC
 
-规划器使用与同济实现一致的双积分模型、10 ms 步长和 100 点参考窗口，yaw、pitch 分轴运行 TinyMPC，并输出窗口中点的绝对角度、角速度和角加速度。目标、反馈、弹道或坐标系检查失败时输出无效参考并撤销开火建议。开火检查继续使用实际反馈与瞄准角的误差。
+规划器使用与同济实现一致的双积分模型、10 ms 步长和 100 点参考窗口，yaw、pitch 分轴运行 TinyMPC，并输出窗口中点的绝对角度、角速度和角加速度。实际姿态反馈用于误差诊断，规划器用参考轨迹首点初始化。当前开火建议沿用规划误差和切板窗口判断。
 
-参数位于 `solver.mpc`，修改配置后重启节点。
+参数位于 [armor_solver_params.yaml](../../rm_bringup/config/node_params/armor_solver_params.yaml)。修改 MPC 配置后重启节点。
 
 ## qd::ArmorSolverNode
 
@@ -12,6 +12,7 @@
 
 ### 发布话题 
 
+* `armor_solver/mpc_debug` (`rm_interfaces/msg/MpcDebug`) - MPC 参考窗口、规划结果及求解诊断
 * `armor_solver/target` (`rm_interfaces/msg/Target`) - 整车估计的状态
 * `armor_solver/measurement` (`rm_interfaces/msg/Measurement`) - EKF的输入观测量
 * `armor_solver/ekf_update_debug` (`rm_interfaces/msg/EkfUpdateDebug`) - 每次整车 EKF
@@ -25,47 +26,23 @@
   
 ### 参数 
 
-* `debug` (`bool`, default: false) - 是否开启调试模式
-* `debug_ekf_update` (`bool`, default: false) - 是否发布逐次整车 EKF 更新诊断话题
-* `ekf.lmtd_top_model.single_armor_r_scale` (`double`, default: 4.0) - 当前跟踪 ID 仅有一块观测板时，整车 EKF 的全部观测方差倍率；必须有限且 >= 1，设为 1 恢复原权重，重启生效。按匹配前观测数量判定，双板中一块被拒绝仍使用基础噪声。
-* `target_frame` (`string`, default: "odom") - 目标坐标系
-* `ekf.sigma2_q_xyz` (`double`, default: 0.05) - 状态转移噪声方差 (x,y,z)
-* `ekf.sigma2_q_yaw` (`double`, default: 1.0) - 状态转移噪声方差 (yaw)
-* `ekf.sigma2_q_r` (`double`, default: 80.0) - 状态转移噪声方差 (r)
-* `r_xyz_factor` (`double`, default: 1.0) - 位置观测噪声方差系数 (x,y,z)
-* `r_yaw_factor` (`double`, default: 1.0) - 位置观测噪声方差系数 (yaw)
-* `tracker.max_match_distance` (`double`, default: 0.5) - 两帧间目标可匹配的最大距离
-* `tracker.max_match_yaw_diff` (`double`, default: 0.5) - 两帧间目标同一块装甲板可匹配的最大yaw角差（大于这个值则认为装甲板发生跳变）
-* `tracker.tracking_thres` (`int`, default: 2) - `DETECTING` 状态进入 `TRACKING` 状态需要连续识别到的帧数
-* `tracker.lost_thres` (`double`, default: 1.0) - `TRACKING` 状态进入 `LOST` 状态需要连续丢失的时间（s）
-* `solver.prediction_delay` (`double`, default: 0.0) - 预测延迟时间（s），会影响选版
-* `solver.controller_delay` (`double`, default: 0.0) - 控制延迟时间（s），不会影响选版
-* `solver.max_tracking_v_yaw` (`double`, default: 60.0) - 转速大于这个值时，瞄准中心
-* `solver.side_angle` (`double`, default: 15.0) - 跳转到下一装甲板的角度阈值,越大越容易切板
-* `solver.gravity` (`double`, default: 9.8) - 重力加速度
+Foxglove 或录包工具订阅对应话题时，节点才发布 MPC 诊断、采集整车 EKF 更新记录或排队绘制结果图。三项独立按需启用，无需 YAML 调试开关。MPC 内部仍保留求解诊断数据。
+
+* `target_frame` 和 `gimble_frame` 指定目标与云台坐标系。
+* `ekf.lmtd_top_model` 配置整车模型。当前跟踪 ID 仅有一块观测板时，`single_armor_r_scale` 放大整车 EKF 观测方差。按匹配前数量判定，倍率必须有限且不小于 1。
+* `ekf.armor_model` 配置并行的单板平移模型，保留单板位置和速度输出。
+* `tracker` 下的 `max_match_distance`、`max_match_yaw_diff` 控制匹配，`tracking_thres`、`lost_time_thres` 和 `filter_reset_dt_thres` 控制跟踪状态与长间隔重置。
+* `solver.predict2send_delay` 和 `solver.additional_prediction_time` 均以秒计。前者同时用于参考时间戳。
+* `solver.mpc` 保留三项权重、两轴加速度限制、规划误差阈值、切板保护时间和高级参数 `max_iterations`。固定窗口、步长和验收容差沿用 `AxisMpc::Config` 默认值。
+* 当前只支持 MPC。旧配置中的 `enabled: false` 不再禁用规划，部署前请移除该覆盖项。
+* 补偿器使用自身默认的重力、迭代次数和 RK4 数值参数。
+* `resource_monitor` 暂存待实测装填量。反馈与目标超时归入后续跟踪监测设计，当前没有启用超时判据。
+
 * `solver.compensator_type` (`string`, default: "ideal") - 补偿器类型，可选 `ideal` / `resistance` / `ceres`
 * `solver.resistance` (`double`, default: 0.001) - 空气阻力
 
 弹速直接采用 `/serial/receive.bullet_speed`，视觉不再设置弹速参数或二次滤波。收到首个有效弹速前不会进行弹道补偿或建议开火。
 
-
-## ArmorSolverNode
-装甲板处理节点
-
-订阅识别节点发布的装甲板三维位置及机器人的坐标转换信息，将装甲板三维位置变换到指定惯性系（一般是以云台中心为原点，IMU 上电时的 Yaw 朝向为 X 轴的惯性系）下，然后将装甲板目标送入跟踪器中，输出跟踪机器人在指定惯性系下的状态
-
-订阅：
-- 已识别到的装甲板 `/detector/armors`
-- 机器人的坐标转换信息 `/tf` `/tf_static`
-
-发布：
-- 最终锁定的目标 `/tracker/target`
-
-参数：
-- 跟踪器参数 tracker
-  - 两帧间目标可匹配的最大距离 max_match_distance
-  - `DETECTING` 状态进入 `TRACKING` 状态的阈值 tracking_threshold
-  - `TRACKING` 状态进入 `LOST` 状态的阈值 lost_threshold
 
 ## ExtendedKalmanFilter
 

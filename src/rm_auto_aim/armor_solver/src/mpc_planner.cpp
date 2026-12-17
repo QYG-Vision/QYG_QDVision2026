@@ -64,7 +64,6 @@ bool Solver::plan_mpc(const rm_interfaces::msg::Target& target,
         command.reference_status = reason;
         return false;
     };
-    if (!mpc_enabled_) return reject("mpc_disabled");
     if (mpc_config_.horizon != 100 || mpc_config_.dt != 0.01
         || !std::isfinite(fire_thresh_) || fire_thresh_ <= 0.0
         || !std::isfinite(armor_switch_guard_time_) || armor_switch_guard_time_ < 0.0

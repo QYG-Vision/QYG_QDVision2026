@@ -22,35 +22,17 @@
 namespace qd::auto_aim {
 Solver::Solver(std::weak_ptr<rclcpp::Node> n): node_(n) {
     auto node = node_.lock();
-    // 装甲板大小
-    shooting_range_w_ = node->declare_parameter("solver.shooting_range_width", 0.135);
-    shooting_range_h_ = node->declare_parameter("solver.shooting_range_height", 0.135);
     // 延迟时间
     predict2send_delay_ = node->declare_parameter("solver.predict2send_delay", 0.0);
-    controller_delay_ = node->declare_parameter("solver.controller_delay", 0.0);
     additional_prediction_time = node->declare_parameter("solver.additional_prediction_time", 0.0);
-    gravity = node->declare_parameter("solver.gravity", 9.8);
-    // 空气阻力
-    resistance = node->declare_parameter("solver.resistance", 0.001);
-
-    use_armor_top_ = node->declare_parameter("solver.use_armor_top", false);
     use_ballistic_compensation_ =
         node->declare_parameter("solver.use_ballistic_compensation", true);
 
     // 补偿器
     std::string compenstator_type = node->declare_parameter("solver.compensator_type", "ideal");
     trajectory_compensator_ = CompensatorFactory::createCompensator(compenstator_type);
-    trajectory_compensator_->iteration_times =
-        node->declare_parameter("solver.iteration_times", 20);
     trajectory_compensator_->velocity = get_bullet_speed();
-    trajectory_compensator_->gravity = gravity;
-    trajectory_compensator_->resistance = resistance;
-    trajectory_compensator_->rk4_time_step =
-        node->declare_parameter("solver.rk4.time_step", 0.003);
-    trajectory_compensator_->rk4_max_steps =
-        static_cast<int>(node->declare_parameter("solver.rk4.max_steps", 8000));
-    trajectory_compensator_->rk4_hit_distance_threshold =
-        node->declare_parameter("solver.rk4.hit_distance_threshold", 0.02);
+    trajectory_compensator_->resistance = node->declare_parameter("solver.resistance", 0.001);
 
     // 角度补偿器
     manual_compensator_ = std::make_unique<ManualCompensator>();
@@ -59,9 +41,6 @@ Solver::Solver(std::weak_ptr<rclcpp::Node> n): node_(n) {
         FYT_WARN("armor_solver", "Manual compensator update failed!");
     }
 
-    mpc_enabled_ = node->declare_parameter("solver.mpc.enabled", true);
-    mpc_config_.horizon = node->declare_parameter("solver.mpc.horizon", 100);
-    mpc_config_.dt = node->declare_parameter("solver.mpc.dt", 0.01);
     mpc_config_.position_weight = node->declare_parameter("solver.mpc.position_weight", 9e6);
     mpc_config_.velocity_weight = node->declare_parameter("solver.mpc.velocity_weight", 0.0);
     mpc_config_.acceleration_weight =
@@ -70,18 +49,12 @@ Solver::Solver(std::weak_ptr<rclcpp::Node> n): node_(n) {
     fire_thresh_ = node->declare_parameter("solver.mpc.fire_thresh", 0.003);
     armor_switch_guard_time_ =
         node->declare_parameter("solver.mpc.armor_switch_guard_time", 0.05);
-    feedback_timeout_ = node->declare_parameter("solver.mpc.feedback_timeout", 0.1);
-    target_timeout_ = node->declare_parameter("solver.mpc.target_timeout", 0.3);
     mpc_config_.max_acceleration =
         node->declare_parameter("solver.mpc.yaw.max_acceleration", 50.0);
-    mpc_config_.acceleration_tolerance =
-        node->declare_parameter("solver.mpc.yaw.acceleration_tolerance", 1e-6);
     yaw_mpc_ = std::make_unique<AxisMpc>(mpc_config_);
     auto pitch_config = mpc_config_;
     pitch_config.max_acceleration =
         node->declare_parameter("solver.mpc.pitch.max_acceleration", 100.0);
-    pitch_config.acceleration_tolerance =
-        node->declare_parameter("solver.mpc.pitch.acceleration_tolerance", 1e-6);
     pitch_mpc_ = std::make_unique<AxisMpc>(pitch_config);
 
     node.reset();
@@ -115,16 +88,12 @@ rm_interfaces::msg::GimbalCmd Solver::solve(
     try {
         auto node = node_.lock();
         predict2send_delay_ = node->get_parameter("solver.predict2send_delay").as_double();
-        controller_delay_ = node->get_parameter("solver.controller_delay").as_double();
         additional_prediction_time =
             node->get_parameter("solver.additional_prediction_time").as_double();
-        use_armor_top_ = node->get_parameter("solver.use_armor_top").as_bool();
         use_ballistic_compensation_ =
             node->get_parameter("solver.use_ballistic_compensation").as_bool();
         gimble_frame_ = node->get_parameter("gimble_frame").as_string();
         node.reset();
-
-        prediction_delay_ = (current_time - target.header.stamp).seconds();
     } catch (const std::runtime_error& e) {
         FYT_ERROR("armor_solver", "{}", e.what());
     }

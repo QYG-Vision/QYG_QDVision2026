@@ -182,11 +182,8 @@ private:
     AxisMpc::Config mpc_config_;
     rm_interfaces::msg::MpcDebug mpc_debug_;
     std::optional<rm_interfaces::msg::SerialReceiveData> feedback_;
-    bool mpc_enabled_ = true;
     double fire_thresh_ = 0.003; // 第 52 点两轴规划误差范数阈值，rad。
     double armor_switch_guard_time_ = 0.05; // 开火采样点前后的切板禁火保护时间，s。
-    double feedback_timeout_ = 0.1;
-    double target_timeout_ = 0.3;
 
     std::unique_ptr<TrajectoryCompensator> trajectory_compensator_;
     std::unique_ptr<ManualCompensator> manual_compensator_;
@@ -214,19 +211,11 @@ private:
 private:
     Eigen::Vector3d gimbal_rpy_; // 当前云台姿态
 
-    double gravity = 9.8;
-    double resistance = 0.001;
     BulletSpeedState bullet_speed_state_;
 
-    double prediction_delay_;
     double predict2send_delay_;
-    double controller_delay_;
     double additional_prediction_time;
 
-    double shooting_range_w_;
-    double shooting_range_h_;
-
-    bool use_armor_top_ = false;
     bool use_ballistic_compensation_ = true;
     std::optional<BallisticDebugData> ballistic_debug_;
 };

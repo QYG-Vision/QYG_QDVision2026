@@ -22,10 +22,10 @@
 
 ## 保留内容
 
-- predict2send_delay=0.17 s、controller_delay、additional_prediction_time 配置值不变；controller_delay 不再用于已替换的旧火控链。
+- 时间补偿保留 predict2send_delay 和 additional_prediction_time，具体数值以启动配置为准。
 - Ceres 线阻力弹道、重力/阻力参数、弹速估计、手动角度补偿保持原实现。没有引入济瞄的默认 22 m/s 回退，以免改变奇点弹道输入。
 - 奇点跟踪器的整车状态、候选板几何、ROS 调度和串口接收端未替换。因此这是规划路径对齐，不是整套自瞄移植。
-- 旧 use_armor_top、feedback_timeout、target_timeout 参数保留兼容，当前规划路径不使用对应切换/门槛。
+- 已移除旧模型选择和未使用的超时参数。反馈与目标新鲜度留给跟踪监测模块。
 
 ## 验证
 
