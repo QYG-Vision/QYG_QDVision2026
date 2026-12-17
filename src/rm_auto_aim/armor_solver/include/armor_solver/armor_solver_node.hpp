@@ -48,10 +48,12 @@
 #include "armor_solver/armor_tracker.hpp"
 // #include "armor_solver/solveYawPnP.hpp"
 #include "armor_solver/armor_yaw_solver.hpp"
+#include "armor_solver/tracking_monitor.hpp"
 #include "rm_interfaces/msg/armors.hpp"
 #include "rm_interfaces/msg/ballistic_debug.hpp"
 #include "rm_interfaces/msg/ekf_update_debug.hpp"
 #include "rm_interfaces/msg/measurement.hpp"
+#include "rm_interfaces/msg/mpc_summary.hpp"
 #include "rm_interfaces/msg/serial_receive_data.hpp"
 #include "rm_interfaces/msg/target.hpp"
 #include "rm_interfaces/srv/set_mode.hpp"
@@ -98,7 +100,8 @@ private:
     void publishResultImage(ResultImageTask result_image_task);
 
     void initMarkers() noexcept;
-    void init_ArmorStateEKF();
+    /** @brief 初始化整车 EKF 及其过程和观测噪声模型。 */
+    void init_robot_ekf();
 
     void publishMarkers(
         const rm_interfaces::msg::Target& target_msg,
@@ -120,9 +123,6 @@ private:
 
     // Armor tracker
     double q_pos_v_, q_orientation_yaw_v_;
-
-    double q_armor_x_, q_armor_v_;
-    double r_armor_yaw_, r_armor_pitch_, r_armor_dis_;
 
     double lost_time_thres_;
     std::unique_ptr<Tracker> tracker_;
@@ -147,7 +147,11 @@ private:
     rclcpp::Publisher<rm_interfaces::msg::Armors>::SharedPtr armors_pub_;
     rclcpp::Publisher<rm_interfaces::msg::Target>::SharedPtr target_pub_;
     rclcpp::Publisher<rm_interfaces::msg::GimbalCmd>::SharedPtr gimbal_pub_;
-    rclcpp::Publisher<rm_interfaces::msg::MpcDebug>::SharedPtr mpc_debug_pub_;
+    TrackingMonitor tracking_monitor_;
+    rclcpp::Publisher<rm_interfaces::msg::MpcSummary>::SharedPtr mpc_debug_pub_;
+    rclcpp::Publisher<rm_interfaces::msg::MpcDebug>::SharedPtr mpc_detail_pub_;
+    rclcpp::Publisher<rm_interfaces::msg::TrackingDebug>::SharedPtr tracking_debug_pub_;
+    rclcpp::Publisher<rm_interfaces::msg::TrackingRmse>::SharedPtr tracking_rmse_pub_;
     rclcpp::Publisher<rm_interfaces::msg::BallisticDebug>::SharedPtr ballistic_debug_pub_;
     image_transport::Publisher result_img_pub_;
 
@@ -179,8 +183,6 @@ private:
     visualization_msgs::msg::Marker trajectory_marker_;
     visualization_msgs::msg::Marker armors_marker_;
     visualization_msgs::msg::Marker selection_marker_;
-    visualization_msgs::msg::Marker armor_position_marker_;
-    visualization_msgs::msg::Marker armor_linear_v_marker_;
     rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_pub_;
 
     double max_armor_distance_ = 10.0;

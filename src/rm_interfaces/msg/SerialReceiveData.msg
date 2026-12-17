@@ -18,3 +18,4 @@ float32 yaw_small                          # 小 yaw 轴的实际绝对姿态角
 bool pose_valid true                       # 姿态未被标记无效，兼容旧协议和虚拟反馈
 bool pose_age_supported                    # 本帧包含 IMU 姿态年龄扩展
 uint16 pose_age_ms                         # 组包时姿态年龄，仅支持且有效时可用，不重复扣减时间戳
+bool pose_stamp_fallback                  # 同步异常时使用 PC 接收时间，不能用于对齐统计

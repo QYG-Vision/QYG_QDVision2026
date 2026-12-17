@@ -89,13 +89,6 @@ public:
         center_velocity_.x() = target_msg.velocity.x;
         center_velocity_.y() = target_msg.velocity.y;
         center_velocity_.z() = target_msg.velocity.z;
-        // 平移运动
-        armor_position_.x() = target_msg.position_armor.x;
-        armor_position_.y() = target_msg.position_armor.y;
-        armor_position_.z() = target_msg.position_armor.z;
-        armor_velocity_.x() = target_msg.velocity_armor.x;
-        armor_velocity_.y() = target_msg.velocity_armor.y;
-        armor_velocity_.z() = target_msg.velocity_armor.z;
         yaw_ = target_msg.yaw;
         v_yaw_ = target_msg.v_yaw;
         dz_list_.clear();
@@ -114,9 +107,6 @@ public:
     // 整车模型
     Eigen::Vector3d center_position_;
     Eigen::Vector3d center_velocity_;
-    // 平移运动
-    Eigen::Vector3d armor_position_;
-    Eigen::Vector3d armor_velocity_;
     double yaw_, v_yaw_;
     std::vector<double> dz_list_;
     std::vector<double> radius_list_;

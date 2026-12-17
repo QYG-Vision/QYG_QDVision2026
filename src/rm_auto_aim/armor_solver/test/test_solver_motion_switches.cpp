@@ -35,7 +35,6 @@ protected:
         target_.id = "3";
         target_.armors_num = 4;
         target_.position.x = 5.2;
-        target_.position_armor.x = 5;
         target_.radius_list = {0.2, 0.2, 0.2, 0.2};
         target_.dz_list = {0, 0, 0, 0};
         feedback_.header = target_.header;
@@ -114,8 +113,7 @@ TEST_F(SolverMotionSwitches, keepsSelectionAndTrajectoryWhenMpcOutputIsRejected)
     EXPECT_FALSE(diagnostic_solver.get_mpc_debug().yaw.attempted);
 }
 
-TEST_F(SolverMotionSwitches, usesWholeTargetInsteadOfTranslationArmor) {
-    target_.position_armor.y = 100;
+TEST_F(SolverMotionSwitches, usesWholeTargetForYaw) {
     const auto command = solve();
     ASSERT_TRUE(command.reference_valid) << command.reference_status;
     EXPECT_NEAR(command.yaw, 0, 1e-8);

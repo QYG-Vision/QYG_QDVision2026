@@ -12,12 +12,25 @@
 
 ### 发布话题 
 
-* `armor_solver/mpc_debug` (`rm_interfaces/msg/MpcDebug`) - MPC 参考窗口、规划结果及求解诊断
+* `armor_solver/mpc_debug` (`rm_interfaces/msg/MpcSummary`) - 当前规划中点与规划误差，不含数组
+* `armor_solver/mpc_detail` (`rm_interfaces/msg/MpcDebug`) - 原完整窗口及求解诊断，按需订阅
+* `armor_solver/tracking_debug` (`rm_interfaces/msg/TrackingDebug`) - 对齐到反馈时刻的角度、位置误差和角速度误差
+* `armor_solver/tracking_rmse` (`rm_interfaces/msg/TrackingRmse`) - 最近一秒的分轴 RMSE、样本数和覆盖时长
 * `armor_solver/target` (`rm_interfaces/msg/Target`) - 整车估计的状态
 * `armor_solver/measurement` (`rm_interfaces/msg/Measurement`) - EKF的输入观测量
 * `armor_solver/ekf_update_debug` (`rm_interfaces/msg/EkfUpdateDebug`) - 每次整车 EKF
   更新前后的单板诊断记录；双板帧会按更新顺序发布两条
 * `armor_solver/cmd_gimbal` (`rm_interfaces/msg/GimbalCmd`) - 云台控制指令
+
+### 跟踪诊断
+
+日常绘图使用 [plot.xml](../../../plot.xml) 的 MPC 页。Foxglove 中将 tracking_debug 的 reference_yaw、planned_yaw、actual_yaw 放在同一图，Pitch 同理。两条 tracking 话题用相同的反馈采样时间，角度为 rad，角速度为 rad/s。mpc_debug 的 header 是规划生成时刻，plan_stamp 是参考时刻，不能把生成时刻直接当反馈采样时刻。
+
+* plan_error 表示参考减规划，error 表示规划减实测，total_error 表示参考减实测。Yaw 用最短角差。
+* 仅使用同一目标和坐标系的连续有效规划。按指令 header 时间在相邻中点间线性插值，Yaw 沿最短弧插值，不外推。精确命中时 plan_gap_ms 为 0。诊断假定两端时间和角度约定一致，不校正硬件延迟。
+* 规划间隔超过 20 ms、规划时间倒退、规划失效、目标或坐标系变化、退出自瞄或两条 tracking 话题都无人订阅时清空历史。无匹配、无效姿态、串口时间回退到 PC 接收时刻、重复或乱序反馈不生成误差样本。
+* 每个有效反馈等权，窗口为 (t - 1 s, t]。sample_count 和 span_ms 指示实际覆盖。只订阅 RMSE 也能独立统计。停更时旧值不能当作新样本。
+* 仅供诊断，不参与规划与控制。需要整段轨迹时另订阅 mpc_detail。
 
 ### 订阅话题
 
@@ -30,7 +43,7 @@ Foxglove 或录包工具订阅对应话题时，节点才发布 MPC 诊断、采
 
 * `target_frame` 和 `gimble_frame` 指定目标与云台坐标系。
 * `ekf.lmtd_top_model` 配置整车模型。当前跟踪 ID 仅有一块观测板时，`single_armor_r_scale` 放大整车 EKF 观测方差。按匹配前数量判定，倍率必须有限且不小于 1。
-* `ekf.armor_model` 配置并行的单板平移模型，保留单板位置和速度输出。
+* `ekf.armor_model` 已移除。整车 EKF 仍直接接收单板和多板观测。Target 不再包含 position_armor 和 velocity_armor。
 * `tracker` 下的 `max_match_distance`、`max_match_yaw_diff` 控制匹配，`tracking_thres`、`lost_time_thres` 和 `filter_reset_dt_thres` 控制跟踪状态与长间隔重置。
 * `solver.predict2send_delay` 和 `solver.additional_prediction_time` 均以秒计。前者同时用于参考时间戳。
 * `solver.mpc` 保留三项权重、两轴加速度限制、规划误差阈值、切板保护时间和高级参数 `max_iterations`。固定窗口、步长和验收容差沿用 `AxisMpc::Config` 默认值。

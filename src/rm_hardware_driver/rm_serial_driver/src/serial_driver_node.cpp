@@ -135,6 +135,7 @@ void SerialDriverNode::listenLoop() {
                         time_sync_.reset();
                         timestamp_fallback_active_ = true;
                     }
+                    receive_data.pose_stamp_fallback = true;
                     real_gimbal_time = pc_now;
                 } else {
                     timestamp_fallback_active_ = false;

@@ -19,13 +19,6 @@
         q_orientation_yaw_v: 400.0
         single_armor_r_scale: 100.0
 
-      armor_model:
-        q_x: 0.01
-        q_v: 100.0
-        r_yaw: 1.0
-        r_pitch: 1.5
-        r_distance: 50.0
-
     tracker:
       max_match_distance: 0.5
       max_match_yaw_diff: 0.7

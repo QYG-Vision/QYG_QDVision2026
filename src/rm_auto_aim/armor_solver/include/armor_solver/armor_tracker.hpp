@@ -47,7 +47,6 @@ namespace qd::auto_aim {
 
 constexpr double OUTPOST_SPEED = 0.8 * M_PI;
 constexpr double OUTPOST_RADIUS = 553. / 2. * 1e-3; // 553mm 直径
-constexpr double MAX_AREA_RATIO = 0.7; // 最大面积比
 
 enum ArmorsNum { NORMAL_4 = 4, BALANCE_2 = 2, OUTPOST_3 = 3 };
 
@@ -98,7 +97,6 @@ public:
     TrackerState tracker_state;
 
     std::unique_ptr<RobotStateEKF> ekf;
-    std::unique_ptr<ArmorStateEKF> ekf_point;
 
     int tracking_thres; // frame
     int lost_thres; // second
@@ -108,14 +106,12 @@ public:
     ArmorsNum tracked_armors_num;
     Eigen::VectorXd measurement;
     Eigen::VectorXd target_state;
-    Eigen::VectorXd armor_state;
 
     // 从状态量推导的装甲板参数（每次 update 后重新计算）
     std::vector<double> dz_list_;
     std::vector<double> radius_list_;
 
     double choose_yaw_diff;
-    double choose_position_diff;
 
     // 单板帧整车观测协方差倍率；1 表示沿用基础噪声。
     double single_armor_r_scale = 4.0;
@@ -127,8 +123,6 @@ public:
 
 private:
     void initEKF(const Armor& a) noexcept;
-
-    void updateArmorStateEKF(const Armors::SharedPtr& armors_msg) noexcept;
 
     void computeArmorParams() noexcept;
 

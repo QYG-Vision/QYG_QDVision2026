@@ -27,9 +27,7 @@ Tracker::Tracker(double max_match_distance, double max_match_yaw_diff):
     tracked_id(std::string("")),
     measurement(Eigen::VectorXd::Zero(Z_N)),
     target_state(Eigen::VectorXd::Zero(X_N)),
-    armor_state(Eigen::VectorXd::Zero(X_N_)),
     choose_yaw_diff(DBL_MAX),
-    choose_position_diff(DBL_MAX),
     max_match_distance_(max_match_distance),
     max_match_yaw_diff_(max_match_yaw_diff),
     detect_count_(0),
@@ -75,8 +73,6 @@ void Tracker::update(
 ) noexcept {
     utils::AutoTimer timer("armor_solver", "Tracker::update");
     ekf_update_debug_records.clear();
-    // 丢检帧也要推进两个运动模型，避免旧状态配上新时间戳后形成指令平台。
-    updateArmorStateEKF(armors_msg);
 
     // EKF predict
     Eigen::VectorXd ekf_prediction = ekf->predict();
@@ -322,9 +318,6 @@ void Tracker::initEKF(const Armor& a) noexcept {
     target_state << xc, 0, yc, 0, zc, 0, yaw, 0, r, 0, 0, 0;
 
     ekf->init(target_state);
-
-    armor_state << xa, 0, ya, 0, za, 0;
-    ekf_point->init(armor_state);
 }
 
 /**
@@ -361,85 +354,6 @@ void Tracker::computeArmorParams() noexcept {
             // 半径相等
             radius_list_[i] = target_state(8);
         }
-    }
-}
-
-// 平移运动模型更新
-void Tracker::updateArmorStateEKF(const Armors::SharedPtr& armors_msg) noexcept {
-    armor_state = ekf_point->predict();
-    auto predicted_position =
-        Eigen::Vector3d(armor_state(0), armor_state(2), armor_state(4));
-
-    bool matched = false;
-    double min_distance = DBL_MAX;
-    Armor closest_armor;
-    Armor max_area_armor;
-    double max_area = 0.0;
-
-    // 找最近的一块目标装甲板，并记录最大面积的装甲板
-    for (const auto& armor: armors_msg->armors) {
-        if (armor.number != tracked_id) {
-            continue;
-        }
-
-        // 记录最大面积
-        if (armor.area > max_area) {
-            max_area = armor.area;
-            max_area_armor = armor;
-        }
-
-        auto p = armor.pose.position;
-        Eigen::Vector3d position_vec(p.x, p.y, p.z);
-        double position_diff = (predicted_position - position_vec).norm();
-        if (position_diff < min_distance) {
-            min_distance = position_diff;
-            closest_armor = armor;
-            matched = true;
-        }
-    }
-
-    // 没同号装甲板的话返回
-    if (!matched) {
-        choose_position_diff = DBL_MAX;
-        return;
-    }
-
-    choose_position_diff = min_distance;
-
-    Armor best_armor;
-    bool is_jumped = false;
-    // 如果预测跟踪的最近板面积小于最大面积的 MAX_AREA_RATIO 倍，则发生切板
-    if (closest_armor.area < MAX_AREA_RATIO * max_area) {
-        best_armor = max_area_armor;
-        is_jumped = true;
-    } else {
-        best_armor = closest_armor;
-    }
-
-    auto p = best_armor.pose.position;
-    // 大距离离群点不能以“切板”为由直接覆盖状态；保留预测等待可靠观测。
-    const double selected_distance =
-        (predicted_position - Eigen::Vector3d(p.x, p.y, p.z)).norm();
-    if (!std::isfinite(selected_distance) || selected_distance > max_match_distance_) {
-        return;
-    }
-    Eigen::Vector3d measurement_point(
-        std::atan2(p.y, p.x),
-        std::atan2(p.z, std::sqrt(p.x * p.x + p.y * p.y)),
-        std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z)
-    );
-    if (!is_jumped && min_distance < max_match_distance_) {
-        // 如果没有发生切板，并且匹配距离小于阈值，就进行平滑更新
-        armor_state = ekf_point->update(measurement_point);
-    } else {
-        // 发生切板或匹配距离过大，强制重置滤波器参数
-        armor_state(0) = p.x;
-        armor_state(1) = 0;
-        armor_state(2) = p.y;
-        armor_state(3) = 0;
-        armor_state(4) = p.z;
-        armor_state(5) = 0;
-        ekf_point->setState(armor_state);
     }
 }
 

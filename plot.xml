@@ -112,50 +112,49 @@
   <Tab tab_name="mpc_debug" containers="1">
    <Container>
     <DockSplitter count="6" sizes="0.166667;0.166667;0.166667;0.166667;0.166667;0.166667" orientation="-">
-     <DockArea name="selection">
+     <DockArea name="mpc_summary">
       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
        <limitY/>
-       <curve color="#1f77b4" name="/armor_solver/mpc_debug/selected_armor_index"/>
-       <curve color="#ff7f0e" name="/armor_solver/mpc_debug/tracking"/>
-       <curve color="#2ca02c" name="/armor_solver/mpc_debug/reference_valid"/>
+       <curve color="#1f77b4" name="/armor_solver/mpc_debug/reference_valid"/>
+       <curve color="#ff7f0e" name="/armor_solver/mpc_debug/selected_armor_index"/>
+       <curve color="#2ca02c" name="/armor_solver/mpc_debug/solve_time_ms"/>
       </plot>
      </DockArea>
-     <DockArea name="yaw_reference_and_plan">
+     <DockArea name="yaw_rad">
       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
        <limitY/>
-       <curve color="#1f77b4" name="/armor_solver/mpc_debug/reference_yaw"/>
-       <curve color="#ff7f0e" name="/armor_solver/mpc_debug/yaw/position"/>
+       <curve color="#1f77b4" name="/armor_solver/tracking_debug/reference_yaw"/>
+       <curve color="#ff7f0e" name="/armor_solver/tracking_debug/planned_yaw"/>
+       <curve color="#2ca02c" name="/armor_solver/tracking_debug/actual_yaw"/>
       </plot>
      </DockArea>
-     <DockArea name="yaw_acceleration">
+     <DockArea name="pitch_rad">
       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
        <limitY/>
-       <curve color="#1f77b4" name="/armor_solver/mpc_debug/yaw/acceleration"/>
-       <curve color="#ff7f0e" name="/armor_solver/mpc_debug/yaw/max_acceleration"/>
-       <curve color="#2ca02c" name="/armor_solver/mpc_debug/yaw/acceleration_excess"/>
+       <curve color="#1f77b4" name="/armor_solver/tracking_debug/reference_pitch"/>
+       <curve color="#ff7f0e" name="/armor_solver/tracking_debug/planned_pitch"/>
+       <curve color="#2ca02c" name="/armor_solver/tracking_debug/actual_pitch"/>
       </plot>
      </DockArea>
-     <DockArea name="solver_status">
+     <DockArea name="position_error_rad">
       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
        <limitY/>
-       <curve color="#1f77b4" name="/armor_solver/mpc_debug/yaw/accepted"/>
-       <curve color="#ff7f0e" name="/armor_solver/mpc_debug/yaw/converged"/>
-       <curve color="#2ca02c" name="/armor_solver/mpc_debug/pitch/accepted"/>
-       <curve color="#d62728" name="/armor_solver/mpc_debug/pitch/converged"/>
+       <curve color="#1f77b4" name="/armor_solver/tracking_debug/yaw_error"/>
+       <curve color="#ff7f0e" name="/armor_solver/tracking_debug/pitch_error"/>
       </plot>
      </DockArea>
-     <DockArea name="constraint_residual">
+     <DockArea name="position_rmse_rad">
       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
        <limitY/>
-       <curve color="#1f77b4" name="/armor_solver/mpc_debug/yaw/primal_residual_input"/>
-       <curve color="#ff7f0e" name="/armor_solver/mpc_debug/pitch/primal_residual_input"/>
+       <curve color="#1f77b4" name="/armor_solver/tracking_rmse/yaw_rmse"/>
+       <curve color="#ff7f0e" name="/armor_solver/tracking_rmse/pitch_rmse"/>
       </plot>
      </DockArea>
-     <DockArea name="solve_time">
+     <DockArea name="velocity_rmse_rad_s">
       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
        <limitY/>
-       <curve color="#1f77b4" name="/armor_solver/mpc_debug/yaw/solve_time_ms"/>
-       <curve color="#ff7f0e" name="/armor_solver/mpc_debug/pitch/solve_time_ms"/>
+       <curve color="#1f77b4" name="/armor_solver/tracking_rmse/yaw_velocity_rmse"/>
+       <curve color="#ff7f0e" name="/armor_solver/tracking_rmse/pitch_velocity_rmse"/>
       </plot>
      </DockArea>
     </DockSplitter>
@@ -181,6 +180,8 @@
      <topic name="/armor_solver/measurement"/>
      <topic name="/armor_solver/target"/>
      <topic name="/armor_solver/mpc_debug"/>
+     <topic name="/armor_solver/tracking_debug"/>
+     <topic name="/armor_solver/tracking_rmse"/>
      <topic name="/serial/receive"/>
     </topics>
    </foxglove_client>
@@ -192,6 +193,8 @@
      <topic name="/armor_solver/measurement"/>
      <topic name="/armor_solver/target"/>
      <topic name="/armor_solver/mpc_debug"/>
+     <topic name="/armor_solver/tracking_debug"/>
+     <topic name="/armor_solver/tracking_rmse"/>
     </topics>
    </websocket_client>
   </plugin>

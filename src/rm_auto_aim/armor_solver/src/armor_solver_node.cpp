@@ -18,6 +18,7 @@
 
 #include "armor_solver/armor_solver_node.hpp"
 
+#include <limits>
 #include <stdexcept>
 
 #include <cv_bridge/cv_bridge.h>
@@ -127,7 +128,13 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
         "armor_solver/ballistic_debug",
         rclcpp::SensorDataQoS()
     );
-    mpc_debug_pub_ = this->create_publisher<rm_interfaces::msg::MpcDebug>(
+    mpc_detail_pub_ = this->create_publisher<rm_interfaces::msg::MpcDebug>(
+        "armor_solver/mpc_detail", rclcpp::SensorDataQoS());
+    tracking_debug_pub_ = this->create_publisher<rm_interfaces::msg::TrackingDebug>(
+        "armor_solver/tracking_debug", rclcpp::SensorDataQoS());
+    tracking_rmse_pub_ = this->create_publisher<rm_interfaces::msg::TrackingRmse>(
+        "armor_solver/tracking_rmse", rclcpp::SensorDataQoS());
+    mpc_debug_pub_ = this->create_publisher<rm_interfaces::msg::MpcSummary>(
         "armor_solver/mpc_debug", rclcpp::SensorDataQoS());
     result_img_pub_ = image_transport::create_publisher(this, "armor_solver/result_img");
     result_image_publish_thread_ = std::thread(&ArmorSolverNode::resultImagePublishLoop, this);
@@ -163,8 +170,7 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
     // Heartbeat
     heartbeat_ = HeartBeatPublisher::create(this);
 
-    //平移运动模型ekf
-    init_ArmorStateEKF();
+    init_robot_ekf();
 
     enable_YawPnP = this->declare_parameter("enable_solveYawPnp", false);
     max_armor_distance_ = this->declare_parameter("max_armor_distance", 10.0);
@@ -196,6 +202,8 @@ ArmorSolverNode::~ArmorSolverNode() {
 void ArmorSolverNode::timerCallback() {
     enable_ = state_machine_.shouldDetect();
     if (!enable_) {
+        std::lock_guard<std::mutex> lock(solver_state_mutex_);
+        tracking_monitor_.reset();
         return;
     }
 
@@ -217,6 +225,7 @@ void ArmorSolverNode::timerCallback() {
 
     // If target never detected
     if (armor_target_.header.frame_id.empty()) {
+        tracking_monitor_.reset();
         gimbal_pub_->publish(std::make_unique<rm_interfaces::msg::GimbalCmd>(std::move(control_msg))
         );
         return;
@@ -262,7 +271,40 @@ void ArmorSolverNode::timerCallback() {
         }
     }
 
+    if (tracking_debug_pub_->get_subscription_count() > 0
+        || tracking_rmse_pub_->get_subscription_count() > 0) {
+        tracking_monitor_.record(control_msg);
+    } else {
+        tracking_monitor_.reset();
+    }
+
     if (mpc_debug_pub_->get_subscription_count() > 0) {
+        rm_interfaces::msg::MpcSummary summary;
+        const auto& detail = solver_->get_mpc_debug();
+        summary.header = armor_target_.header;
+        summary.header.stamp = detail.header.stamp;
+        if (!armor_target_.tracking) summary.header.stamp = this->now();
+        summary.target_id = armor_target_.id;
+        summary.reference_valid = control_msg.reference_valid;
+        summary.status = control_msg.reference_status;
+        if (armor_target_.tracking) {
+            summary.selected_armor_index = detail.selected_armor_index;
+            summary.solve_time_ms = detail.yaw.solve_time_ms + detail.pitch.solve_time_ms;
+        }
+        const double missing = std::numeric_limits<double>::quiet_NaN();
+        if (control_msg.reference_valid) {
+            summary.plan_stamp = control_msg.header.stamp;
+        }
+        summary.reference_yaw = control_msg.reference_valid ? control_msg.exp_yaw : missing;
+        summary.reference_pitch = control_msg.reference_valid ? control_msg.exp_pitch : missing;
+        summary.planned_yaw = control_msg.reference_valid ? control_msg.yaw : missing;
+        summary.planned_pitch = control_msg.reference_valid ? control_msg.pitch : missing;
+        summary.yaw_plan_error = std::remainder(summary.reference_yaw - summary.planned_yaw, 2 * M_PI);
+        summary.pitch_plan_error = summary.reference_pitch - summary.planned_pitch;
+        mpc_debug_pub_->publish(summary);
+    }
+
+    if (mpc_detail_pub_->get_subscription_count() > 0) {
         auto debug = armor_target_.tracking ? solver_->get_mpc_debug()
                                            : rm_interfaces::msg::MpcDebug {};
         debug.header.frame_id = armor_target_.header.frame_id;
@@ -271,7 +313,7 @@ void ArmorSolverNode::timerCallback() {
         debug.tracking = armor_target_.tracking;
         debug.reference_valid = control_msg.reference_valid;
         debug.status = control_msg.reference_status;
-        mpc_debug_pub_->publish(std::move(debug));
+        mpc_detail_pub_->publish(std::move(debug));
     }
 
     publishMarkers(armor_target_, control_msg);
@@ -325,20 +367,6 @@ void ArmorSolverNode::initMarkers() noexcept {
     trajectory_marker_.color.g = 0.0;
     trajectory_marker_.color.b = 0.0;
     trajectory_marker_.points.clear();
-    armor_position_marker_.ns = "armor_position";
-    armor_position_marker_.type = visualization_msgs::msg::Marker::SPHERE;
-    armor_position_marker_.scale.x = armor_position_marker_.scale.y =
-        armor_position_marker_.scale.z = 0.1;
-    armor_position_marker_.color.a = 0.5;
-    armor_position_marker_.color.g = 1.0;
-    armor_linear_v_marker_.type = visualization_msgs::msg::Marker::ARROW;
-    armor_linear_v_marker_.ns = "armor_linear_v_";
-    armor_linear_v_marker_.scale.x = 0.03;
-    armor_linear_v_marker_.scale.y = 0.05;
-    armor_linear_v_marker_.color.a = 0.5;
-    armor_linear_v_marker_.color.r = 1.0;
-    armor_linear_v_marker_.color.g = 1.0;
-
     marker_pub_ =
         this->create_publisher<visualization_msgs::msg::MarkerArray>("armor_solver/marker", 10);
 }
@@ -347,17 +375,10 @@ void ArmorSolverNode::initMarkers() noexcept {
  * @brief 初始化卡尔曼滤波器
  * 
  */
-void ArmorSolverNode::init_ArmorStateEKF() {
+void ArmorSolverNode::init_robot_ekf() {
     // update_Q - process noise covariance matrix
     q_pos_v_ = declare_parameter("ekf.lmtd_top_model.q_pos_v", 20.0);
     q_orientation_yaw_v_ = declare_parameter("ekf.lmtd_top_model.q_orientation_yaw_v", 800.0);
-
-    q_armor_x_ = declare_parameter("ekf.armor_model.q_x", 0.01);
-    q_armor_v_ = declare_parameter("ekf.armor_model.q_v", 100.0);
-
-    r_armor_yaw_ = declare_parameter("ekf.armor_model.r_yaw", 1.0);
-    r_armor_pitch_ = declare_parameter("ekf.armor_model.r_pitch", 1.5);
-    r_armor_dis_ = declare_parameter("ekf.armor_model.r_distance", 50.0);
 
     // 辅助函数：生成 2x2 的 CV 模型协方差块，减少重复代码
     // sp_vision
@@ -371,10 +392,6 @@ void ArmorSolverNode::init_ArmorStateEKF() {
         // clang-format on
         return block;
     };
-
-    // ==========================================
-    // 1. Robot State EKF (整车模型)
-    // ==========================================
 
     // 整车模型
     // xa = x_armor, xc = x_robot_center
@@ -433,38 +450,6 @@ void ArmorSolverNode::init_ArmorStateEKF() {
     p0_sys = P0_dig.asDiagonal();
     tracker_->ekf =
         std::make_unique<RobotStateEKF>(f_sys, h_sys, u_q_sys, u_r_sys, p0_sys, u_i_sys);
-
-    // ==========================================
-    // 2. Armor State EKF (平移运动模型)
-    // ==========================================
-
-    // 平移运动模型
-    auto f_xyz = EkfPredict(0.005);
-    auto h_xyz = EkfMeasure();
-
-    auto u_q_xyz = [this]() {
-        Eigen::Matrix<double, X_N_, X_N_> q = Eigen::Matrix<double, X_N_, X_N_>::Zero();
-        q.diagonal() << q_armor_x_, q_armor_v_, q_armor_x_, q_armor_v_, q_armor_x_, q_armor_v_;
-        return q;
-    };
-
-    auto u_r_xyz = [this](const Eigen::Matrix<double, Z_N_, 1>& z) {
-        Eigen::DiagonalMatrix<double, Z_N_> r;
-        r.diagonal() << r_armor_yaw_, r_armor_pitch_, r_armor_dis_ * pow(z[2], 2);
-        return r;
-    };
-    auto u_i_xyz = [](const Eigen::Matrix<double, Z_N_, 1>& z,
-                      const Eigen::Matrix<double, Z_N_, 1>& z_pri) {
-        Eigen::Matrix<double, Z_N_, 1> innovation = z - z_pri;
-        innovation(0) = reduced_angle(innovation(0));
-        return innovation;
-    };
-
-    // P - error estimate covariance matrix
-    Eigen::DiagonalMatrix<double, X_N_> p0_xyz;
-    p0_xyz.setIdentity();
-    tracker_->ekf_point =
-        std::make_unique<ArmorStateEKF>(f_xyz, h_xyz, u_q_xyz, u_r_xyz, p0_xyz, u_i_xyz);
 }
 
 void ArmorSolverNode::armorFrameWorkerLoop() {
@@ -797,7 +782,6 @@ bool ArmorSolverNode::processArmors(
 
         // 更新 EKF 的预测时间 dt
         tracker_->ekf->setPredictFunc(Predict { dt_ });
-        tracker_->ekf_point->setPredictFunc(EkfPredict { dt_ });
 
         //三分法求yaw
         if (solveYawPnP_) {
@@ -873,17 +857,6 @@ bool ArmorSolverNode::processArmors(
             target_msg.radius_list.emplace_back(r);
         }
 
-        //平移运动模型
-        {
-            const auto& state_armor = tracker_->armor_state;
-            target_msg.position_armor.x = state_armor(0);
-            target_msg.velocity_armor.x = state_armor(1);
-            target_msg.position_armor.y = state_armor(2);
-            target_msg.velocity_armor.y = state_armor(3);
-            target_msg.position_armor.z = state_armor(4);
-            target_msg.velocity_armor.z = state_armor(5);
-        }
-
         // NIS chi-square consistency test
         target_msg.nis = tracker_->ekf->getNIS();
     }
@@ -913,8 +886,6 @@ void ArmorSolverNode::publishMarkers(
     armors_marker_.header = target_msg.header;
     selection_marker_.header = target_msg.header;
     trajectory_marker_.header = target_msg.header;
-    armor_position_marker_.header = target_msg.header;
-    armor_linear_v_marker_.header = target_msg.header;
 
     visualization_msgs::msg::MarkerArray marker_array;
 
@@ -996,27 +967,6 @@ void ArmorSolverNode::publishMarkers(
             trajectory_marker_.color.g = 1;
             trajectory_marker_.color.b = 1;
         }
-
-        //平移运动模型可视化
-/*         {
-            double xa = target_msg.position_armor.x, ya = target_msg.position_armor.y,
-                   za = target_msg.position_armor.z;
-            double vxa = target_msg.velocity_armor.x, vya = target_msg.velocity_armor.y,
-                   vza = target_msg.velocity_armor.z;
-            armor_position_marker_.action = visualization_msgs::msg::Marker::ADD;
-            armor_position_marker_.pose.position.x = xa;
-            armor_position_marker_.pose.position.y = ya;
-            armor_position_marker_.pose.position.z = za;
-
-            armor_linear_v_marker_.action = visualization_msgs::msg::Marker::ADD;
-            armor_linear_v_marker_.points.clear();
-            armor_linear_v_marker_.points.emplace_back(armor_position_marker_.pose.position);
-            geometry_msgs::msg::Point armor_arrow_end = armor_position_marker_.pose.position;
-            armor_arrow_end.x += vxa;
-            armor_arrow_end.y += vya;
-            armor_arrow_end.z += vza;
-            armor_linear_v_marker_.points.emplace_back(armor_arrow_end);
-        } */
     } else {
         position_marker_.action = visualization_msgs::msg::Marker::DELETE;
         linear_v_marker_.action = visualization_msgs::msg::Marker::DELETE;
@@ -1024,8 +974,6 @@ void ArmorSolverNode::publishMarkers(
         armors_marker_.action = visualization_msgs::msg::Marker::DELETE;
         trajectory_marker_.action = visualization_msgs::msg::Marker::DELETE;
         selection_marker_.action = visualization_msgs::msg::Marker::DELETE;
-        armor_position_marker_.action = visualization_msgs::msg::Marker::DELETE;
-        armor_linear_v_marker_.action = visualization_msgs::msg::Marker::DELETE;
     }
 
     marker_array.markers.emplace_back(position_marker_);
@@ -1034,8 +982,6 @@ void ArmorSolverNode::publishMarkers(
     marker_array.markers.emplace_back(angular_v_marker_);
     marker_array.markers.emplace_back(armors_marker_);
     marker_array.markers.emplace_back(selection_marker_);
-    marker_array.markers.emplace_back(armor_position_marker_);
-    marker_array.markers.emplace_back(armor_linear_v_marker_);
     marker_pub_->publish(
         std::make_unique<visualization_msgs::msg::MarkerArray>(std::move(marker_array))
     );
@@ -1120,6 +1066,14 @@ void ArmorSolverNode::serialCallback(
 
     solver_->update_bullet_speed(bullet_speed);
     solver_->update_feedback(*serial_data);
+    if (const auto result = tracking_monitor_.observe(*serial_data)) {
+        if (tracking_debug_pub_->get_subscription_count() > 0) {
+            tracking_debug_pub_->publish(result->sample);
+        }
+        if (tracking_rmse_pub_->get_subscription_count() > 0) {
+            tracking_rmse_pub_->publish(result->stats);
+        }
+    }
 }
 
 } // namespace qd::auto_aim
