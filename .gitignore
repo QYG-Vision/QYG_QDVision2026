@@ -17,8 +17,4 @@ record*/
 qd2026-log/
 watchdog/
 rosbag/
-# pixi environments
-.pixi/*
-!.pixi/config.toml
-
-
+.pixi/

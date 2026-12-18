@@ -103,6 +103,47 @@ public:
     }
 };
 
+class FaultTransporter: public ChunkTransporter {
+public:
+    bool online = false;
+    int opens = 0;
+    int writes = 0;
+    int reads = 0;
+    bool open() override { ++opens; return online; }
+    bool isOpen() override { return online; }
+    int write(const void*, size_t) override { ++writes; return 1; }
+    int read(void*, size_t) override { ++reads; return -1; }
+};
+
+TEST(FixedPacketTool, missingDeviceNeverWritesOrReopens) {
+    auto transport = std::make_shared<FaultTransporter>();
+    serial_driver::FixedPacketTool<24> tool(transport);
+    serial_driver::FixedPacket<24> packet;
+    transport->online = true;
+    for (int i = 0; i < 100; ++i) {
+        EXPECT_FALSE(tool.sendPacket(packet));
+        EXPECT_FALSE(tool.recvPacket(packet));
+    }
+    EXPECT_EQ(transport->opens, 1);
+    EXPECT_EQ(transport->writes, 0);
+    EXPECT_EQ(transport->reads, 0);
+}
+
+TEST(FixedPacketTool, readErrorOrShortWriteStopsBothDirections) {
+    for (const bool read_first : {true, false}) {
+        auto transport = std::make_shared<FaultTransporter>();
+        transport->online = true;
+        serial_driver::FixedPacketTool<24> tool(transport);
+        serial_driver::FixedPacket<24> packet;
+        EXPECT_FALSE(read_first ? tool.recvPacket(packet) : tool.sendPacket(packet));
+        EXPECT_FALSE(tool.isOpen());
+        EXPECT_FALSE(tool.sendPacket(packet));
+        EXPECT_FALSE(tool.recvPacket(packet));
+        EXPECT_EQ(transport->opens, 0);
+        EXPECT_EQ(transport->writes + transport->reads, 1);
+    }
+}
+
 TEST(FixedPacketTool, preservesPartialFramesAndResynchronizesAfterNoise) {
     auto transporter = std::make_shared<ChunkTransporter>();
     serial_driver::FixedPacketTool<24> tool(transporter);

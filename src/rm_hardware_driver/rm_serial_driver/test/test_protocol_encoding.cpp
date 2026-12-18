@@ -21,6 +21,7 @@ public:
     getSubscriptions(rclcpp::Node::SharedPtr) override { return {}; }
     std::vector<rclcpp::Client<rm_interfaces::srv::SetMode>::SharedPtr>
     getClients(rclcpp::Node::SharedPtr) const override { return {}; }
+    bool isOpen() const override { return true; }
     std::string getErrorMessage() override { return {}; }
 };
 

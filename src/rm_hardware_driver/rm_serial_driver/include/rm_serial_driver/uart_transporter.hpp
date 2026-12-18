@@ -42,6 +42,10 @@ public:
   , stopbits_(stopbits)
   , parity_(parity) {}
 
+  ~UartTransporter() override { close(); }
+  UartTransporter(const UartTransporter&) = delete;
+  UartTransporter& operator=(const UartTransporter&) = delete;
+
   bool open() override;
   void close() override;
   bool isOpen() override;

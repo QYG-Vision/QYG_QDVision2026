@@ -20,6 +20,7 @@
 #define SERIAL_DRIVER_FIXED_PACKET_TOOL_HPP_
 
 // std
+#include <atomic>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -46,15 +47,16 @@ public:
       throw std::invalid_argument("transporter is nullptr");
     }
     FYT_REGISTER_LOGGER("serial_driver", "qd2026-log", INFO);
-    // 首次读写前先打开设备，避免对无效描述符读写后才触发重连。
+    // 每个实例只打开一次。设备失效后保持停用，避免误连其他设备。
     if (!transporter_->isOpen() && !transporter_->open()) {
-      FYT_WARN("serial_driver", "Failed to open transporter: {}", transporter_->errorMessage());
+      faulted_ = true;
+      FYT_ERROR("serial_driver", "Serial disabled: {}", transporter_->errorMessage());
     }
   }
 
   ~FixedPacketTool() { enbaleRealtimeSend(false); }
 
-  bool isOpen() { return transporter_->isOpen(); }
+  bool isOpen() const { return !faulted_ && transporter_->isOpen(); }
   void enbaleRealtimeSend(bool enable);
   void enbaleDataPrint(bool enable) { use_data_print_ = enable; }
   bool sendPacket(const FixedPacket<capacity> &packet);
@@ -68,11 +70,12 @@ private:
 
 private:
   std::shared_ptr<TransporterInterface> transporter_;
+  std::atomic<bool> faulted_{false};
   // data
   uint8_t tmp_buffer_[capacity];       // NOLINT
   std::vector<uint8_t> recv_buffer_;
   // for realtime sending
-  bool use_realtime_send_{false};
+  std::atomic<bool> use_realtime_send_{false};
   bool use_data_print_{false};
   std::mutex realtime_send_mut_;
   std::unique_ptr<std::thread> realtime_send_thread_;
@@ -95,15 +98,16 @@ bool FixedPacketTool<capacity>::checkPacket(uint8_t *buffer, int recv_len) {
 
 template <int capacity>
 bool FixedPacketTool<capacity>::simpleSendPacket(const FixedPacket<capacity> &packet) {
-  if (transporter_->write(packet.buffer(), capacity) == capacity) {
-    return true;
-  } else {
-    // reconnect
-    FYT_ERROR("serial_driver", "transporter_->write() failed");
-    transporter_->close();
-    transporter_->open();
+  if (!isOpen()) {
     return false;
   }
+  if (transporter_->write(packet.buffer(), capacity) == capacity) {
+    return true;
+  }
+  if (!faulted_.exchange(true)) {
+    FYT_ERROR("serial_driver", "Serial write failed or incomplete, I/O disabled until restart");
+  }
+  return false;
 }
 
 template <int capacity>
@@ -141,6 +145,9 @@ void FixedPacketTool<capacity>::enbaleRealtimeSend(bool enable) {
 
 template <int capacity>
 bool FixedPacketTool<capacity>::sendPacket(const FixedPacket<capacity> &packet) {
+  if (!isOpen()) {
+    return false;
+  }
   if (use_realtime_send_) {
     std::lock_guard<std::mutex> lock(realtime_send_mut_);
     realtime_packets_.push(packet);
@@ -152,6 +159,9 @@ bool FixedPacketTool<capacity>::sendPacket(const FixedPacket<capacity> &packet) 
 
 template <int capacity>
 bool FixedPacketTool<capacity>::recvPacket(FixedPacket<capacity>& packet) {
+  if (!isOpen()) {
+    return false;
+  }
   const auto extract = [&]() {
     while (recv_buffer_.size() >= static_cast<size_t>(capacity)) {
       if (checkPacket(recv_buffer_.data(), capacity)) {
@@ -180,8 +190,9 @@ bool FixedPacketTool<capacity>::recvPacket(FixedPacket<capacity>& packet) {
   }
   if (recv_len < 0) {
     recv_buffer_.clear();
-    transporter_->close();
-    transporter_->open();
+    if (!faulted_.exchange(true)) {
+      FYT_ERROR("serial_driver", "Serial read failed, I/O disabled until restart");
+    }
   }
   return false;
 }

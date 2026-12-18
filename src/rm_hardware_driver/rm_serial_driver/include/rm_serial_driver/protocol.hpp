@@ -63,6 +63,7 @@ public:
     virtual std::vector<rclcpp::Client<rm_interfaces::srv::SetMode>::SharedPtr>
     getClients(rclcpp::Node::SharedPtr node) const = 0;
 
+    virtual bool isOpen() const = 0;
     virtual std::string getErrorMessage() = 0;
 
     using SendPacket = wire::Frame;

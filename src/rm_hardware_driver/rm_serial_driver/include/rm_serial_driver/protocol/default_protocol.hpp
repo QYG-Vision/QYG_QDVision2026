@@ -35,6 +35,7 @@ public:
   std::vector<rclcpp::Client<rm_interfaces::srv::SetMode>::SharedPtr> getClients(
     rclcpp::Node::SharedPtr node) const override;
 
+  bool isOpen() const override { return packet_tool_->isOpen(); }
   std::string getErrorMessage() override { return packet_tool_->getErrorMessage(); }
 
 private:

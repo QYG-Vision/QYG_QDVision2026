@@ -1,4 +1,5 @@
-# 实机自瞄使用物理相机与电控串口，保留原有相机内参和手眼标定配置。
+# 仅监测这台 Jetson 的指定设备。未验证固件，禁止将监测数据接入控制链路。
+serial_monitor_port: "/dev/serial/by-id/usb-Echo_Echo_385533403134-if00"
 rune: false
 record: false
 auto_record: false

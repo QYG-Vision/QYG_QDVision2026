@@ -60,6 +60,12 @@ int MV_CC_CloseDevice(void*) { return MV_OK; }
 int MV_CC_DestroyHandle(void*) { return MV_OK; }
 int MV_CC_StartGrabbing(void*) { return MV_OK; }
 int MV_CC_StopGrabbing(void*) { return MV_OK; }
+// 与真实 SDK 隔离，包括新增的参数能力查询。
+int MV_XML_GetNodeAccessMode(void*, const char*, MV_XML_AccessMode*) { return MV_E_HANDLE; }
+int MV_CC_GetEnumValue(void*, const char*, MVCC_ENUMVALUE*) { return MV_E_HANDLE; }
+int MV_CC_GetEnumEntrySymbolic(void*, const char*, MVCC_ENUMENTRY*) { return MV_E_HANDLE; }
+int MV_CC_GetFloatValue(void*, const char*, MVCC_FLOATVALUE*) { return MV_E_HANDLE; }
+int MV_CC_GetBoolValue(void*, const char*, bool*) { return MV_E_HANDLE; }
 int MV_CC_SetBoolValue(void*, const char*, bool) { return MV_OK; }
 int MV_CC_SetFloatValue(void*, const char*, float) { return MV_OK; }
 int MV_CC_SetEnumValueByString(void*, const char*, const char*) { return MV_OK; }

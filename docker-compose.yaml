@@ -1,11 +1,10 @@
-# docker compose up -d 运行构建容器
+# Jetson 部署请叠加 docker-compose.jetson.yaml，GPU 版本再叠加 docker-compose.jetson.gpu.yaml。
 # 使用 X11 转发时需主机需要先 xhost +local:root
 services:
   rv_devel:  # 服务名，可以随便起
     build:
         context: .             # 在当前目录下找构建上下文
         dockerfile: Dockerfile # 指定 Dockerfile 的名字
-    image: slirute/qidian:latest
     container_name: rv_devel_  # --name rv_devel_
     
     # 网络与权限

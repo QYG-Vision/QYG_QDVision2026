@@ -1,5 +1,13 @@
 # rm_auto_record
 
+## db3_to_mcap.sh
+
+在已加载 ROS 2 Humble 环境的 Jetson 容器里运行。脚本使用 `ros2 bag convert` 和 SQLite3、MCAP 存储插件，将指定目录下的每个 `.db3` 转为同名 `.mcap`，保留原文件并跳过已有结果。
+
+```bash
+bash /ros_ws/src/rm_auto_record/tool/db3_to_mcap.sh /path/to/recording
+```
+
 ## read.py
 
 将 mcap 包里的图像话题提取出来，组成视频

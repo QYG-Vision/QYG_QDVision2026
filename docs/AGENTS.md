@@ -5,11 +5,11 @@
 - The README and current `docker-compose.yaml` use the default dev container name `rv_devel_`; `docker exec -it rv_devel_ bash` is the expected shell entrypoint.
 - If container shell does not auto-source ROS env, run `source /opt/ros/humble/setup.bash` first.
 - Install deps in workspace root: `rosdep install --from-paths src --ignore-src -r -y` then `sudo apt install ros-humble-asio-cmake-module` (`README.md` notes this one is not auto-installed).
-- Build whole workspace: `colcon build --symlink-install --parallel-workers 4` (thread cap is intentional for this repo).
+- Build the Jetson GPU workspace with `ENABLE_TENSORRT=ON bash scripts/jetson/build.sh` inside the container.
 - Build one package: `colcon build --symlink-install --packages-select <pkg>`.
 - Always source before running ROS nodes: `source install/setup.bash`.
 - Main runtime launch in this repo is `ros2 launch rm_bringup bringup_SingleProcess.launch.py` (there is no `bringup.launch.py` in `src/rm_bringup/launch/`).
-- `docker-compose.yaml` already points at `Dockerfile` with the correct case. It also binds `${HOME}/rmvision2025` to `/ros_ws`, so adjust that host path if your checkout lives elsewhere.
+- Compose mounts the repository at `/ros_ws`. For Jetson GPU deployment, combine `docker-compose.yaml`, `docker-compose.jetson.yaml` and `docker-compose.jetson.gpu.yaml` in that order.
 
 ## Real package boundaries
 - `src/rm_auto_aim/rm_auto_aim` and `src/rm_rune/rm_rune` are meta-packages; actual nodes live in leaf packages (`armor_detector`, `armor_solver`, `rune_detector`, `rune_solver`).
@@ -62,7 +62,7 @@
 
 ## Toolchain/dependency quirks
 - OpenVINO is a hard dependency for detector packages (`armor_detector`, `rune_detector`) via `find_package(OpenVINO ...)`.
-- `hik_camera` links Hik SDK from repo-local path `src/rm_utils/hikSDK` (arch-specific libs under `lib/amd64` or `lib/arm64`).
+- `hik_camera` links Hik SDK from repo-local path `src/rm_utils/hikSDK` (ARM64 headers in `include/arm64` and libraries in `lib/arm64`).
 
 ## Ignore generated/runtime artifacts
 - Do not edit/commit runtime/build outputs under `build/`, `install/`, `log/`, `qd2026-log/`, `MvSdkLog/`, `.cache/` (already ignored in `.gitignore`).

@@ -95,6 +95,8 @@ ros2 topic echo /armor_solver/cmd_gimbal --once --qos-reliability best_effort
 
 ## 5. 真实串口没有数据或方向不对
 
+> 2026-12-18 更新　当前 Jetson 配置仅监测指定的 STM32 设备，不发布串口反馈或姿态 TF。以下旧版双向串口检查不适用于监测模式。详见[修复总结](Jetson故障修复总结-20261218.md)。
+
 先停主程序，将 Jetson 覆盖的 `virtual_serial` 设为 `false`；核对 `config/node_params/serial_driver_params.yaml`。当前端口为 `/dev/ttyUSB0`，波特率为 `921600`，必须与实际设备和电控一致。
 
 ```bash

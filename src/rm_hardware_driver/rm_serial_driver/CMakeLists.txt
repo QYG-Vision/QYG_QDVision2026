@@ -44,6 +44,9 @@ target_include_directories(${PROJECT_NAME}_node PUBLIC include)
 #############
 
 if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_serial_monitor test/test_serial_monitor.py
+    ENV "SERIAL_TEST_BUILD=${CMAKE_CURRENT_BINARY_DIR}" TIMEOUT 35)
   find_package(ament_lint_auto REQUIRED)
   list(APPEND AMENT_LINT_AUTO_EXCLUDE
     ament_cmake_copyright

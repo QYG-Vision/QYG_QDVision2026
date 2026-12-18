@@ -48,12 +48,27 @@ void SerialDriverNode::init() {
     std::string protocol_type = this->declare_parameter("protocol", "infantry");
     bool enable_data_print = this->declare_parameter("enable_data_print", false);
     int baud_rate = this->declare_parameter("baud_rate", 115200);
+    // 本机监测端口仅接收，旧驱动不会把这个新参数误作控制端口。
+    const auto monitor_port = this->declare_parameter<std::string>("monitor_port", "");
+    const auto wire_format = this->declare_parameter<std::string>("wire_format", "");
+    if (wire_format != "qd24-a5-5a") {
+        FYT_ERROR("serial_driver", "Missing or incompatible wire_format, serial disabled");
+        return;
+    }
+    if (!monitor_port.empty()) {
+        port_name = monitor_port;
+        monitor_only_ = true;
+        FYT_WARN("serial_driver", "Monitor only on {}, command subscriptions disabled", port_name);
+    }
     // Create Protocol
     protocol_ =
         ProtocolFactory::createProtocol(protocol_type, port_name, baud_rate, enable_data_print);
     if (protocol_ == nullptr) {
         FYT_FATAL("serial_driver", "Failed to create protocol with type: {}", protocol_type);
         rclcpp::shutdown();
+        return;
+    }
+    if (!protocol_->isOpen()) {
         return;
     }
     FYT_INFO(
@@ -64,6 +79,10 @@ void SerialDriverNode::init() {
     );
 
     // Subscriptions
+    if (monitor_only_) {
+        FYT_INFO("serial_driver", "Monitoring frame validity only, no control or TF output");
+        return;
+    }
     subscriptions_ = protocol_->getSubscriptions(this->shared_from_this());
     for (auto sub: subscriptions_) {
         FYT_INFO("serial_driver", "Subscribe to topic: {}", sub->get_topic_name());
@@ -105,9 +124,21 @@ void SerialDriverNode::listenLoop() {
         init();
     }
 
-    while (rclcpp::ok()) {
+    if (!protocol_ || !protocol_->isOpen()) {
+        return;
+    }
+    auto next_warning = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    size_t misses = 0;
+    size_t valid_frames = 0;
+    while (rclcpp::ok() && protocol_->isOpen()) {
         rm_interfaces::msg::SerialReceiveData receive_data;
         if (protocol_->receive(receive_data)) {
+            if (monitor_only_) {
+                if (++valid_frames == 1) {
+                    FYT_INFO("serial_driver", "First decodable frame received, output remains disabled");
+                }
+                continue;
+            }
             // 获取当前 PC 时间和 MCU 时间（转换为秒）
             rclcpp::Time pc_now = this->now();
             rclcpp::Time real_gimbal_time = pc_now; // 默认使用 PC 时间，后续会通过 PLL 同步调整
@@ -186,11 +217,20 @@ void SerialDriverNode::listenLoop() {
 
             heartbeat_->publish();
         } else {
-            auto error_message = protocol_->getErrorMessage();
-            error_message = error_message.empty() ? "unknown" : error_message;
-            FYT_WARN("serial_driver", "Failed to reveive packet! error message :{}", error_message);
+            if (!protocol_->isOpen()) {
+                return;
+            }
+            ++misses;
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= next_warning) {
+                FYT_WARN("serial_driver", "No complete valid feedback, unsuccessful reads: {}", misses);
+                next_warning = now + std::chrono::seconds(5);
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
+    }
+    if (monitor_only_) {
+        FYT_INFO("serial_driver", "Monitor stopped, valid frames: {}, incomplete reads: {}", valid_frames, misses);
     }
 }
 

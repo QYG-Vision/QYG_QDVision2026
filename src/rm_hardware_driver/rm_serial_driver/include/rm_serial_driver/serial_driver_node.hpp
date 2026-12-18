@@ -67,6 +67,7 @@ private:
   HeartBeatPublisher::SharedPtr heartbeat_;
 
   std::unique_ptr<std::thread> listen_thread_;
+  bool monitor_only_{false};
   // Protocol
   std::unique_ptr<protocol::Protocol> protocol_;
 

@@ -1,4 +1,4 @@
-# 普通开发使用原生架构 Ubuntu；Jetson 可传入配套的 L4T JetPack 开发镜像。
+# Jetson ARM64 基础镜像，也可传入配套的 L4T JetPack 开发镜像。
 ARG BASE_IMAGE=ubuntu:22.04
 FROM ${BASE_IMAGE} AS final
 
@@ -20,20 +20,11 @@ ARG ROS_BASE_PACKAGE=ros-humble-desktop
 
 # 更换软件源为中科大源
 RUN \
+    test "$(dpkg --print-architecture)" = arm64 && \
     if [ -f /etc/apt/sources.list ]; then \
-        if [ "$(dpkg --print-architecture)" = "arm64" ]; then \
-            sed -i \
-                -e 's@//ports.ubuntu.com\(:80\)\?/ubuntu-ports@//mirrors.ustc.edu.cn/ubuntu-ports@g' \
-                /etc/apt/sources.list; \
-        else \
-            sed -i 's@//.*archive.ubuntu.com@//mirrors.ustc.edu.cn@g' /etc/apt/sources.list; \
-        fi; \
+        sed -i 's@//ports.ubuntu.com\(:80\)\?/ubuntu-ports@//mirrors.ustc.edu.cn/ubuntu-ports@g' /etc/apt/sources.list; \
     else \
-        if [ "$(dpkg --print-architecture)" = "arm64" ]; then \
-            sed -i 's@//ports.ubuntu.com\(:80\)\?/ubuntu-ports@//mirrors.ustc.edu.cn/ubuntu-ports@g' /etc/apt/sources.list.d/ubuntu.sources; \
-        else \
-            sed -i 's@//.*archive.ubuntu.com@//mirrors.ustc.edu.cn@g' /etc/apt/sources.list.d/ubuntu.sources; \
-        fi; \
+        sed -i 's@//ports.ubuntu.com\(:80\)\?/ubuntu-ports@//mirrors.ustc.edu.cn/ubuntu-ports@g' /etc/apt/sources.list.d/ubuntu.sources; \
     fi && \
     # 国内镜像走直连，避免全局代理节点访问镜像站返回 502。
     printf '%s\n' \
@@ -78,30 +69,21 @@ RUN \
 # ARM64 优先使用宿主机准备的预编译包，避免容器构建时重复下载。
 RUN --mount=type=bind,source=scripts/jetson/openvino-cache,target=/mnt/openvino-cache \
     set -eu; \
-    if [ "$(dpkg --print-architecture)" = "arm64" ]; then \
-        archive=openvino_toolkit_ubuntu22_2025.3.0.19807.44526285f24_arm64.tgz; \
-        archive_path="/mnt/openvino-cache/$archive"; \
-        if [ -f "$archive_path" ]; then \
-            echo "Using local OpenVINO archive: $archive"; \
-        else \
-            archive_path="/tmp/$archive"; \
-            curl -fSL --retry 3 --retry-all-errors --connect-timeout 20 \
-                "https://storage.openvinotoolkit.org/repositories/openvino/packages/2025.3/linux/$archive" \
-                -o "$archive_path"; \
-        fi; \
-        printf '%s  %s\n' '470f5c0ffbbf7c6983bd73c9cabf540fbc869043f5cc12f296e26011089464c0' "$archive_path" \
-            | sha256sum -c - && \
-        mkdir -p /opt/openvino && \
-        tar -xzf "$archive_path" --strip-components=1 -C /opt/openvino && \
-        rm -f "/tmp/$archive"; \
+    archive=openvino_toolkit_ubuntu22_2025.3.0.19807.44526285f24_arm64.tgz; \
+    archive_path="/mnt/openvino-cache/$archive"; \
+    if [ -f "$archive_path" ]; then \
+        echo "Using local OpenVINO archive: $archive"; \
     else \
-        echo "Installing OpenVINO from Intel APT repository for amd64..." && \
-        wget -O /tmp/intel-gpg-key.pub https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB && \
-        gpg --dearmor < /tmp/intel-gpg-key.pub > /etc/apt/trusted.gpg.d/intel-openvino.gpg && \
-        echo "deb https://apt.repos.intel.com/openvino ubuntu22 main" > /etc/apt/sources.list.d/intel-openvino.list && \
-        apt update && apt install -y openvino-2025.3.0 && \
-        apt clean && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* ; \
-    fi
+        archive_path="/tmp/$archive"; \
+        curl -fSL --retry 3 --retry-all-errors --connect-timeout 20 \
+            "https://storage.openvinotoolkit.org/repositories/openvino/packages/2025.3/linux/$archive" \
+            -o "$archive_path"; \
+    fi; \
+    printf '%s  %s\n' '470f5c0ffbbf7c6983bd73c9cabf540fbc869043f5cc12f296e26011089464c0' "$archive_path" \
+        | sha256sum -c - && \
+    mkdir -p /opt/openvino && \
+    tar -xzf "$archive_path" --strip-components=1 -C /opt/openvino && \
+    rm -f "/tmp/$archive"
 
 ENV OpenVINO_DIR=/opt/openvino/runtime/cmake
 
@@ -142,26 +124,6 @@ RUN echo "if [ -f /opt/ros/humble/setup.bash ]; then source /opt/ros/humble/setu
     && echo "if [ -f /usr/share/colcon_argcomplete/hook/colcon-argcomplete.bash ]; then source /usr/share/colcon_argcomplete/hook/colcon-argcomplete.bash; fi" >> /root/.bashrc \
     && echo "if [ -f /usr/share/bash-completion/bash_completion ]; then source /usr/share/bash-completion/bash_completion; fi" >> /root/.bashrc  \
     && echo 'export ROSDISTRO_INDEX_URL=https://mirrors.ustc.edu.cn/rosdistro/index-v4.yaml' >> /root/.bashrc
-
-# 安装Intel GPU驱动
-RUN \
-    if [ "$(dpkg --print-architecture)" = "amd64" ]; then \
-        echo "Installing Intel GPU Drivers for amd64..." && \
-        # 添加Intel Graphics官方GPG密钥
-        wget -qO - https://repositories.intel.com/gpu/intel-graphics.key | gpg --dearmor --output /usr/share/keyrings/intel-graphics.gpg && \
-        # 添加Intel Graphics官方软件源
-        echo "deb [arch=amd64 signed-by=/usr/share/keyrings/intel-graphics.gpg] https://repositories.intel.com/gpu/ubuntu jammy client" | tee /etc/apt/sources.list.d/intel-gpu-jammy.list && \
-        apt update && \
-        # 安装核心驱动组件：
-        apt install -y \
-            intel-opencl-icd \
-            intel-level-zero-gpu \
-            level-zero \
-            ocl-icd-libopencl1 && \
-        apt clean && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* ; \
-    else \
-        echo "Skipping Intel GPU Drivers for non-amd64 architecture" ; \
-    fi
 
 # 启动环境变量
 RUN cat <<'EOF' > /rm_entrypoint.sh

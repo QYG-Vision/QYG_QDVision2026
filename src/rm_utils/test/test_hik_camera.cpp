@@ -10,6 +10,11 @@
 namespace {
 
 struct FakeSdkState {
+    float rate = 30.0f;
+    int rate_reads = 0;
+    int rate_writes = 0;
+    int adc_writes = 0;
+    MV_XML_AccessMode adc_access = AM_RW;
     int enum_result { MV_OK };
     int open_result { MV_OK };
     int start_result { MV_OK };
@@ -51,6 +56,34 @@ protected:
 
     qd::Device::HikCamera::Parameters params_ {};
 };
+
+TEST_F(HikCameraTest, boundsRateAndSkipsUnsupportedAdc) {
+    params_.frame_rate = 160.0;
+    qd::Device::HikCamera camera(params_);
+    EXPECT_EQ(sdk.rate, 90.0f);
+    EXPECT_EQ(sdk.rate_reads, 2);
+    EXPECT_EQ(sdk.rate_writes, 1);
+    EXPECT_EQ(sdk.adc_writes, 0);
+}
+
+TEST_F(HikCameraTest, writesOnlyWritableAdcAndRespectsDisabledRate) {
+    params_.adc_bit_depth = "Supported";
+    params_.enable_frame_rate = false;
+    qd::Device::HikCamera camera(params_);
+    EXPECT_EQ(sdk.adc_writes, 1);
+    sdk.adc_access = AM_RO;
+    camera.update_camera_setting();
+    EXPECT_EQ(sdk.adc_writes, 1);
+    EXPECT_EQ(sdk.rate_writes, 0);
+}
+
+TEST_F(HikCameraTest, invalidRateAndDeviceDefaultAreNotWritten) {
+    params_.frame_rate = -1.0;
+    params_.adc_bit_depth = "device_default";
+    qd::Device::HikCamera camera(params_);
+    EXPECT_EQ(sdk.rate_writes, 0);
+    EXPECT_EQ(sdk.adc_writes, 0);
+}
 
 TEST_F(HikCameraTest, destroys_device_handle_itself_on_normal_shutdown) {
     {
@@ -324,11 +357,47 @@ int MV_CC_SetBoolValue(void*, const char*, bool) {
     return MV_OK;
 }
 
-int MV_CC_SetFloatValue(void*, const char*, float) {
+int MV_XML_GetNodeAccessMode(void*, const char*, MV_XML_AccessMode* value) {
+    *value = sdk.adc_access;
     return MV_OK;
 }
 
-int MV_CC_SetEnumValueByString(void*, const char*, const char*) {
+int MV_CC_GetEnumValue(void*, const char*, MVCC_ENUMVALUE* values) {
+    values->nSupportedNum = 1;
+    values->nSupportValue[0] = 1;
+    return MV_OK;
+}
+
+int MV_CC_GetEnumEntrySymbolic(void*, const char*, MVCC_ENUMENTRY* entry) {
+    std::copy_n("Supported", 10, entry->chSymbolic);
+    return MV_OK;
+}
+
+int MV_CC_GetBoolValue(void*, const char*, bool* value) {
+    *value = true;
+    return MV_OK;
+}
+
+int MV_CC_GetFloatValue(void*, const char*, MVCC_FLOATVALUE* value) {
+    ++sdk.rate_reads;
+    value->fMin = 1;
+    value->fMax = 90;
+    value->fCurValue = sdk.rate;
+    return MV_OK;
+}
+
+int MV_CC_SetFloatValue(void*, const char* key, float value) {
+    if (std::string(key) == "AcquisitionFrameRate") {
+        sdk.rate = value;
+        ++sdk.rate_writes;
+    }
+    return MV_OK;
+}
+
+int MV_CC_SetEnumValueByString(void*, const char* key, const char*) {
+    if (std::string(key) == "ADCBitDepth") {
+        ++sdk.adc_writes;
+    }
     return MV_OK;
 }
 

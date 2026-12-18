@@ -1,5 +1,7 @@
 #include "rm_utils/driver/HikCamera.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <memory>
 
@@ -253,12 +255,6 @@ void HikCamera::set_hik_param(void* handle, const Parameters& params) {
         return;
     }
 
-    // 锁帧
-    nRet = MV_CC_SetBoolValue(handle, "AcquisitionFrameRateEnable", params.enable_frame_rate);
-    printf("Set AcquisitionFrameRateEnable! nRet [0x%x]\n", nRet);
-    // 帧率限制
-    nRet = MV_CC_SetFloatValue(handle, "AcquisitionFrameRate", params.frame_rate);
-    printf("Set AcquisitionFrameRate! nRet [0x%x]\n", nRet);
     // 曝光
     nRet = MV_CC_SetFloatValue(handle, "ExposureTime", params.exposure_time);
     printf("Set ExposureTime! nRet [0x%x]\n", nRet);
@@ -268,9 +264,61 @@ void HikCamera::set_hik_param(void* handle, const Parameters& params) {
     // 像素格式
     nRet = MV_CC_SetEnumValueByString(handle, "PixelFormat", params.pixel_format.c_str());
     printf("Set PixelFormat! nRet [0x%x]\n", nRet);
-    // ADC比特深度
-    nRet = MV_CC_SetEnumValueByString(handle, "ADCBitDepth", params.adc_bit_depth.c_str());
-    printf("Set ADCBitDepth! nRet [0x%x]\n", nRet);
+    // 位深与像素格式独立。没有匹配的可写枚举时保留相机当前设置。
+    if (!params.adc_bit_depth.empty() && params.adc_bit_depth != "device_default") {
+        MV_XML_AccessMode access = AM_Undefined;
+        MVCC_ENUMVALUE values {};
+        bool found = false;
+        if (MV_XML_GetNodeAccessMode(handle, "ADCBitDepth", &access) == MV_OK && access == AM_RW
+            && MV_CC_GetEnumValue(handle, "ADCBitDepth", &values) == MV_OK
+            && values.nSupportedNum <= MV_MAX_XML_SYMBOLIC_NUM) {
+            for (unsigned int i = 0; i < values.nSupportedNum; ++i) {
+                MVCC_ENUMENTRY entry {};
+                entry.nValue = values.nSupportValue[i];
+                if (MV_CC_GetEnumEntrySymbolic(handle, "ADCBitDepth", &entry) == MV_OK
+                    && params.adc_bit_depth == entry.chSymbolic) {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (!found || MV_CC_SetEnumValueByString(handle, "ADCBitDepth",
+                                                params.adc_bit_depth.c_str()) != MV_OK) {
+            FYT_WARN("hik_camera", "ADCBitDepth '{}' unavailable, keeping device setting",
+                     params.adc_bit_depth);
+        }
+    }
+
+    // 在像素格式和曝光确定后查询范围，回读的是设定值，实际取帧率需单独统计。
+    if (MV_CC_SetBoolValue(handle, "AcquisitionFrameRateEnable", params.enable_frame_rate) != MV_OK) {
+        FYT_WARN("hik_camera", "Unable to change frame rate control");
+    }
+    if (params.enable_frame_rate) {
+        MVCC_FLOATVALUE rate {};
+        if (MV_CC_GetFloatValue(handle, "AcquisitionFrameRate", &rate) != MV_OK
+            || !std::isfinite(rate.fMin) || !std::isfinite(rate.fMax)
+            || rate.fMax <= 0 || rate.fMax < rate.fMin
+            || !std::isfinite(params.frame_rate) || params.frame_rate <= 0) {
+            FYT_WARN("hik_camera", "Invalid frame rate or unavailable bounds, keeping device setting");
+        } else {
+            const double bounded = std::clamp<double>(params.frame_rate, rate.fMin, rate.fMax);
+            if (bounded != params.frame_rate) {
+                FYT_WARN("hik_camera", "Requested {} Hz outside SDK limits [{}, {}], using {} Hz",
+                         params.frame_rate, rate.fMin, rate.fMax, bounded);
+            }
+            if (MV_CC_SetFloatValue(handle, "AcquisitionFrameRate", bounded) != MV_OK) {
+                FYT_WARN("hik_camera", "Frame rate write rejected");
+            }
+        }
+        bool enabled = false;
+        if (MV_CC_GetBoolValue(handle, "AcquisitionFrameRateEnable", &enabled) != MV_OK
+            || MV_CC_GetFloatValue(handle, "AcquisitionFrameRate", &rate) != MV_OK || !enabled) {
+            FYT_WARN("hik_camera", "Frame rate control could not be verified");
+        } else {
+            FYT_INFO("hik_camera", "Frame rate requested {} Hz, device setting {} Hz",
+                     params.frame_rate, rate.fCurValue);
+        }
+    }
     //设置插值方法
     nRet = MV_CC_SetBayerCvtQuality(handle, params.cvt_quality);
     printf("Set BayerCvtQuality! nRet [0x%x]\n", nRet);

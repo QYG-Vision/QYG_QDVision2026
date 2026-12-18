@@ -48,6 +48,19 @@ protected:
     std::shared_ptr<qd::serial_driver::UartTransporter> transporter_;
 };
 
+TEST_F(UartTransporterTest, idlePortCanExitAndHangupStopsIo) {
+    qd::serial_driver::FixedPacketTool<24> tool(transporter_);
+    qd::serial_driver::FixedPacket<24> frame;
+    ASSERT_TRUE(tool.isOpen());
+    EXPECT_FALSE(tool.recvPacket(frame));
+    EXPECT_TRUE(tool.isOpen());
+    ::close(master_fd_);
+    master_fd_ = -1;
+    EXPECT_FALSE(tool.recvPacket(frame));
+    EXPECT_FALSE(tool.isOpen());
+    EXPECT_FALSE(tool.sendPacket(frame));
+}
+
 TEST_F(UartTransporterTest, preserves_binary_frame_with_inherited_parmrk) {
     struct termios options {};
     ASSERT_EQ(tcgetattr(slave_fd_, &options), 0);

@@ -14,7 +14,7 @@
 | 接相机、电控、标定与上车验收 | [自瞄上车验收流程 - Lonesome George](自瞄上车验收流程-Lonesome-George.md) |
 | 根据故障现象定位问题 | [自瞄故障排查速查 - Lonesome George](自瞄故障排查速查-Lonesome-George.md) |
 
-2026-11-19：GPU 视频与虚拟电控链路已验证，最新相机加固相关 39 个用例通过；真实相机和电控闭环待验收。Jetson 优先按上表操作，下文保留通用开发环境说明，不要混用 CPU/GPU 构建步骤。
+本分支面向 Jetson Orin Nano Super（ARM64）。默认使用 TensorRT FP16，保留 OpenVINO CPU 后端和模型转换工具。
 
 ## 一、项目结构
 
@@ -66,76 +66,21 @@ sudo udevadm trigger -v --action=add
 
 ### Docker
 
-```bash
-# x86
-docker pull slirute/qidian:latest
-# arm64
-docker pull slirute/qidian:arm64v8 
-```
-
-使用 docker 部署环境，根据需要注释`docker-compose.yaml`里的`command`（只能有一条 command）
+首次部署按[部署与软件验收](Jetson部署与软件验收-Lonesome-George.md)第 2、3 节构建 ARM64 基础镜像和 GPU 镜像、生成 TensorRT 引擎。日常启动已有 GPU 镜像时，在仓库根目录执行以下命令。
 
 ```bash
-# 构建容器
-docker compose up -d 
-# 进入容器
+docker compose -f docker-compose.yaml -f docker-compose.jetson.yaml \
+  -f docker-compose.jetson.gpu.yaml up -d --no-build rv_devel
 docker exec -it rv_devel_ bash
-# 进入工作空间
-cd /ros_ws
-```
-
-### Local
-
-#### 1. 基础
-
-- Ubuntu 22.04
-- ROS2 Humble
-
-#### 2. APT 
-
-```bash
-sudo apt install libfmt-dev libceres-dev
-```
-
-### 3. openvino
-
-参考[OpenVINO官方文档](https://docs.openvino.ai/2022.3/openvino_docs_install_guides_installing_openvino_from_archive_linux.html)，建议同时安装GPU相关依赖
-
-### 4. ROS包
-
-使用`rosdep`安装剩下依赖
-
-```bash
-rosdep install --from-paths src --ignore-src -r -y
-sudo apt install ros-humble-asio-cmake-module       #该包不会自动安装
-```
-
-如果还有欠缺的请看根目录下的Dockerfile文件
-
-### Pixi
-
-```bash
-# 安装 pixi
-curl -fsSL https://pixi.sh/install.sh | sh
-# 安装依赖
-pixi install
-# 进入环境
-pixi shell
 ```
 
 ## 三、编译与运行
 
-修改[rm_bringup/config/launch_params.yaml](../src/rm_bringup/config/launch_params.yaml)，选择需要启动的功能
+在容器内执行。启动时先读取 [基础配置](../src/rm_bringup/config/launch_params.yaml)，再应用 [Jetson 配置](../src/rm_bringup/config/jetson/)。
 
 ```bash
-# 使用 pixi 的话用这行编译
-pixi run build
-# 编译
-# 本仓库包含的功能包过多，建议限制同时编译的线程数
-# 推荐 8G 2线程 ，16G 4线程, 32G不用限制
-colcon build --symlink-install --parallel-workers 4 
-
-# 运行
+cd /ros_ws
+ENABLE_TENSORRT=ON bash scripts/jetson/build.sh
 source install/setup.bash
 ros2 launch rm_bringup bringup_SingleProcess.launch.py
 ```
@@ -262,15 +207,6 @@ limitations under the License.
 - [ ] 测试 [jlu_vision_26](https://github.com/Fskaaaaaaaa/jlu_vision_26) 提出的 uv 系作为 EKF 观测量坐标系
 - [ ] feat:加入网页前端调试，降低部署门槛
 - [ ] refactor:重构整套代码，移除 ros 核心依赖，ros 只作为外部调试接口使用
-
-## slirute/qidian
-
-- `2.5`:加入Intel GPU驱动和 `rsync`
-- `2.4`:改用`ros-humble-desktop`以使用rviz，加入`plotjuggler`和`tf-transformations`包
-- `2.3`：移除`G2O` 和 `Sophus` 库
-- `2.2`：完善 ARM 支持与启动脚本自动化
-- `2.1`：引入多架构支持（AMD64/ARM64）与多阶段构建
-- `2.0`:仅针对`FYT2024_vision`制作的镜像
 
 ## 开发实用技巧
 

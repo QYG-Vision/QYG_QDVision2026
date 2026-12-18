@@ -20,6 +20,7 @@
 // System
 #include <errno.h>  /*错误号定义*/
 #include <fcntl.h>  /*文件控制定义*/
+#include <poll.h>
 #include <stdio.h>  /*标准输入输出定义*/
 #include <stdlib.h> /*标准函数库定义*/
 #include <string.h>
@@ -150,12 +151,13 @@ bool UartTransporter::open() {
   }
   fd_ = ::open(device_path_.c_str(), O_RDWR | O_NOCTTY | O_NDELAY);
   if (-1 == fd_) {
-    error_message_ = "can't open uart device: " + device_path_;
+    error_message_ = "Cannot open " + device_path_ + " (" + strerror(errno) + ")";
     return false;
   }
   // 恢复串口为阻塞状态
   if (fcntl(fd_, F_SETFL, 0) < 0) {
     error_message_ = "fcntl failed";
+    close();
     return false;
   }
   // 测试是否为终端设备
@@ -166,6 +168,7 @@ bool UartTransporter::open() {
   // }
   // 设置串口数据帧格式
   if (!setParam(speed_, flow_ctrl_, databits_, stopbits_, parity_)) {
+    close();
     return false;
   }
   is_open_ = true;
@@ -173,7 +176,7 @@ bool UartTransporter::open() {
 }
 
 void UartTransporter::close() {
-  if (!is_open_) {
+  if (fd_ < 0) {
     return;
   }
   ::close(fd_);
@@ -184,9 +187,23 @@ void UartTransporter::close() {
 bool UartTransporter::isOpen() { return is_open_; }
 
 int UartTransporter::read(void *buffer, size_t len) {
-  int ret = ::read(fd_, buffer, len);
-  // tcflush(fd_, TCIFLUSH);
-  return ret;
+  // 限制静默设备的等待时间，拔线与暂时没有数据必须分开处理。
+  if (!is_open_) {
+    return -1;
+  }
+  pollfd device{fd_, POLLIN, 0};
+  const int ready = ::poll(&device, 1, 100);
+  if (ready == 0 || (ready < 0 && errno == EINTR)) {
+    return 0;
+  }
+  if (ready < 0 || (device.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+    return -1;
+  }
+  const int count = ::read(fd_, buffer, len);
+  if (count < 0 && errno == EINTR) {
+    return 0;
+  }
+  return count > 0 ? count : -1;
 }
 
 int UartTransporter::write(const void *buffer, size_t len) {

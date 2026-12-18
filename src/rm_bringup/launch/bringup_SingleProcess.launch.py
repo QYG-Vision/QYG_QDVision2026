@@ -1,9 +1,12 @@
+import errno
 import os
+import socket
+import stat
 import sys
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch.substitutions import Command
-from launch.actions import SetEnvironmentVariable
+from launch.actions import OpaqueFunction
 from launch import LaunchDescription
 from launch_ros.actions import ComposableNodeContainer, Node
 from launch_ros.descriptions import ComposableNode
@@ -11,6 +14,34 @@ from launch_ros.parameter_descriptions import ParameterValue
 from launch.actions import TimerAction
 
 sys.path.append(os.path.join(get_package_share_directory('rm_bringup'), 'launch'))
+
+def claim_instance(context, *, address='\0qdvision.rm_bringup.single_process'):
+    """在启动组件前占用 Linux 抽象套接字，由内核在进程退出时回收。"""
+    guard = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        guard.bind(address)
+    except OSError as exc:
+        guard.close()
+        if exc.errno == errno.EADDRINUSE:
+            raise RuntimeError('已有主程序在运行，请先退出原来的 launch。') from exc
+        raise
+    # 保持到 launch 上下文销毁，避免第二次启动向同名容器加载组件。
+    context.extend_globals({'qdvision_instance_guard': guard})
+
+
+def monitor_params(settings):
+    """缺失或无效的监测设备不得回退到通用控制端口。"""
+    port = settings.get('serial_monitor_port')
+    if not isinstance(port, str) or os.path.dirname(port) != '/dev/serial/by-id':
+        raise ValueError('Jetson 监测串口必须是 /dev/serial/by-id 下的固定设备')
+    try:
+        if not stat.S_ISCHR(os.stat(port).st_mode):
+            raise ValueError(f'监测端口不是字符设备 {port}')
+    except OSError as exc:
+        raise RuntimeError(f'无法访问监测端口 {port}，请检查 USB 设备和容器映射') from exc
+    # 同时覆盖通用端口，防止不认识 monitor_port 的旧驱动误用 CH340。
+    return {'monitor_port': port, 'port_name': ParameterValue('', value_type=str)}
+
 
 def generate_launch_description():
 
@@ -130,6 +161,8 @@ def generate_launch_description():
             ))
         else:
             serial_driver_params = [get_params('serial_driver')]
+            if profile == 'jetson':
+                serial_driver_params.append(monitor_params(launch_params))
             composable_nodes.append(ComposableNode(
                 package='rm_serial_driver',
                 plugin='qd::serial_driver::SerialDriverNode',
@@ -229,13 +262,8 @@ def generate_launch_description():
         ros_arguments=['--ros-args', '--log-level', 'info'],
     )
 
-    # 环境变量
-    set_domain_id = SetEnvironmentVariable('ROS_DOMAIN_ID', '0')
-
-    actions = [
-        set_domain_id,
-        container
-    ]
+    # 保留调用方的 ROS_DOMAIN_ID，未设置时 ROS 默认使用 0。
+    actions = [OpaqueFunction(function=claim_instance), container]
     if launch_params.get('foxglove_bridge', False):
         actions.append(Node(
             package='foxglove_bridge',

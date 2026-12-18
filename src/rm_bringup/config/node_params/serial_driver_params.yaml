@@ -4,6 +4,7 @@
     child_frame_id: gimbal_link
     timestamp_offset: 0.000
     port_name: "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"  # CH340 固定设备路径，避免重插后 ttyUSB 编号变化
+    wire_format: "qd24-a5-5a"  # 本分支的配置版本，不能代替固件验证
     baud_rate: 921600  # 24 字节定长协议默认波特率；错误波特率会导致长时间 broken frame 噪声
     protocol: "infantry"  # ProtocolInfantry: infantry, DefaultProtocol: hero air, ProtocolSentry: sentry
     enable_data_print: false # 改为true将会打印从串口读出来的16进制数据
