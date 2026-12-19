@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -73,16 +74,25 @@ void ProtocolSentry::send(const rm_interfaces::msg::GimbalCmd &data) {
   const SendPacket encoded = encode(reference, armor_id_to_uint8(data.id));
   FixedPacket<sizeof(SendPacket)> packet;
   packet.copyFrom(reinterpret_cast<const uint8_t *>(&encoded));
-  packet_tool_->sendPacket(packet);
-
-  // 仅打印实际下发的完整规划参考前置时间，header.stamp 是 p/v/a 的共同参考时刻。
-  if (encoded.target_state == 0) {
+  // 短写、重连和无效参考都不能作为成功提交的自瞄样本。无订阅时仍正常发送。
+  if (!packet_tool_->sendPacket(packet) || encoded.target_state == 0 || !clock_) {
     return;
   }
+  const auto sent_steady = std::chrono::steady_clock::now();
+  const auto sent = clock_->now();
   FYT_DEBUG(
     "serial_driver",
     "Reference lead(send to sample): {:.2f} ms",
-    (rclcpp::Time(data.header.stamp) - rclcpp::Clock(RCL_ROS_TIME).now()).seconds() * 1e3);
+    (rclcpp::Time(data.header.stamp) - sent).seconds() * 1e3);
+  if (latency_pub_->get_subscription_count() == 0) {
+    latency_monitor_.reset();
+    return;
+  }
+  const auto sent_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+    sent_steady.time_since_epoch()).count();
+  if (const auto debug = latency_monitor_.record(data, sent, sent_ns)) {
+    latency_pub_->publish(*debug);
+  }
 }
 
 ProtocolSentry::SendPacket ProtocolSentry::encode(
@@ -188,6 +198,9 @@ bool ProtocolSentry::receive(rm_interfaces::msg::SerialReceiveData &data) {
 
 std::vector<rclcpp::SubscriptionBase::SharedPtr> ProtocolSentry::getSubscriptions(
   rclcpp::Node::SharedPtr node) {
+  clock_ = node->get_clock();
+  latency_pub_ = node->create_publisher<rm_interfaces::msg::LatencyDebug>(
+    "armor_solver/latency_debug", rclcpp::SensorDataQoS());
   auto sub1 = node->create_subscription<rm_interfaces::msg::GimbalCmd>(
     "armor_solver/cmd_gimbal",
     rclcpp::SensorDataQoS(),

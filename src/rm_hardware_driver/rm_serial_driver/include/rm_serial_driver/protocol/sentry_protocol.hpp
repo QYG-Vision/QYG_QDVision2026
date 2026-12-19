@@ -24,6 +24,7 @@
 
 // project
 #include "rm_serial_driver/fixed_packet_tool.hpp"
+#include "rm_serial_driver/latency_monitor.hpp"
 #include "rm_serial_driver/protocol.hpp"
 
 namespace qd::serial_driver::protocol {
@@ -143,6 +144,9 @@ public:
 private:
   FixedPacketTool<sizeof(ReceivePacket)>::SharedPtr packet_tool_;
   std::atomic<uint8_t> feedback_mode_{0};
+  rclcpp::Clock::SharedPtr clock_;
+  rclcpp::Publisher<rm_interfaces::msg::LatencyDebug>::SharedPtr latency_pub_;
+  LatencyMonitor latency_monitor_;
 };
 }  // namespace qd::serial_driver::protocol
 

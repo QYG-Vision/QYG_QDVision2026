@@ -20,6 +20,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/RuneTarget.msg"
   "msg/Point2d.msg"
   "msg/GimbalCmd.msg"
+  "msg/LatencyDebug.msg"
   "msg/HeatDebug.msg"
   "msg/BallisticDebug.msg"
   "msg/MpcAxisDebug.msg"

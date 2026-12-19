@@ -18,6 +18,7 @@
 
 #include "armor_solver/armor_solver_node.hpp"
 
+#include <chrono>
 #include <limits>
 #include <stdexcept>
 
@@ -237,18 +238,26 @@ void ArmorSolverNode::timerCallback() {
 
     if (armor_target_.tracking) {
         try {
-            rclcpp::Time solve_start_time = this->now();
+            // 图像年龄沿用解算的 ROS 时间，跨节点耗时使用同机单调时钟。
+            const auto solve_start_time = this->now();
+            const auto solve_start = std::chrono::steady_clock::now();
+            control_msg = solver_->solve(armor_target_, solve_start_time, tf2_buffer_);
+            const auto solve_end = std::chrono::steady_clock::now();
+            control_msg.image_stamp = armor_target_.header.stamp;
+            control_msg.solve_start_stamp = solve_start_time;
+            control_msg.solve_start_steady_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                solve_start.time_since_epoch()).count();
+            control_msg.solver_time_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                solve_end - solve_start).count();
             FYT_DEBUG(
                 "armor_solver",
                 "Latency(img to predict): {:.2f} ms",
                 (solve_start_time - armor_target_.header.stamp).seconds() * 1e3
             );
-            control_msg = solver_->solve(armor_target_, solve_start_time, tf2_buffer_);
-            // 延迟计算
             FYT_DEBUG(
                 "armor_solver",
                 "Latency(armor solve): {:.2f} ms",
-                (this->now() - solve_start_time).seconds() * 1e3
+                control_msg.solver_time_ns * 1e-6
             );
 
             if (!control_msg.reference_valid) {

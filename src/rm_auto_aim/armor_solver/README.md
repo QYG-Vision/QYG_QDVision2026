@@ -22,6 +22,32 @@
   更新前后的单板诊断记录；双板帧会按更新顺序发布两条
 * `armor_solver/cmd_gimbal` (`rm_interfaces/msg/GimbalCmd`) - 云台控制指令
 
+### 视觉延迟监测
+
+Foxglove 订阅 `/armor_solver/latency_debug`（`rm_interfaces/msg/LatencyDebug`，SensorDataQoS）。
+话题由哨兵串口节点发布。解算与串口节点需在同一台 PC 上运行。只统计完整写入成功的
+有效自瞄指令。无订阅时不计算窗口统计。虚拟串口、无目标、无效参考和写入失败时没有新样本。
+
+| 字段（ms） | 含义 | 调参用途 |
+| --- | --- | --- |
+| `image_age_ms` | 图像时间戳到本轮解算开始，ROS 时钟 | 解算逐帧计入，不再手填 |
+| `solve_to_send_ms` | 解算开始到 PC 成功提交 40 字节，用同机单调时钟计时 | 与 `configured_delay_ms` 同图查看 |
+| `image_to_send_ms` | 两段之和 | 排查总延迟，不能再叠加到预测时间 |
+| `solver_time_ms` | 完整 `solve()`，已包含在第二段 | 区分解算本身与之后的处理、调度和写入 |
+
+每次成功提交计一个样本，同一图像的多次解算分别计数。查看 `sample_count` 和最近一秒的
+`*_mean_ms`、`*_p95_ms`。总延迟 P95 按逐帧总值统计。消息时间戳表示 PC 提交时刻，
+不能证明 MCU 已收到指令。端到端测量不含后续传输和云台响应。
+
+配置保持手动。先在正常负载下观察多个稳定窗口，仅用 `solve_to_send_mean_ms / 1000`
+核对 `solver.predict2send_delay`（秒），P95 用于排查尖峰。该参数还改变目标预测和规划参考时刻，
+改动前应确认旧值是否包含其他补偿。监测不会自动写回。
+`solver.additional_prediction_time` 只额外外推目标。`serial_driver.timestamp_offset`
+修正反馈和 TF 的时间标签，仅在独立标定表明有固定偏差时调整。
+
+计时元数据追加在 ROS `GimbalCmd` 中，更新时需同步重编译消息包和所有使用该类型的节点。
+电控协议不变，旧版 `GimbalCmd` 录包不能直接假定兼容。
+
 ### 跟踪诊断
 
 日常绘图使用 [plot.xml](../../../plot.xml) 的 MPC 页。Foxglove 中将 tracking_debug 的 reference_yaw、planned_yaw、actual_yaw 放在同一图，Pitch 同理。两条 tracking 话题用相同的反馈采样时间，角度为 rad，角速度为 rad/s。mpc_debug 的 header 是规划生成时刻，plan_stamp 是参考时刻，不能把生成时刻直接当反馈采样时刻。

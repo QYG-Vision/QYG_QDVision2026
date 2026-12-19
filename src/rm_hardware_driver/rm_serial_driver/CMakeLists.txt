@@ -61,6 +61,9 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_protocol_encoding test/test_protocol_encoding.cpp)
   target_link_libraries(test_protocol_encoding ${PROJECT_NAME})
+
+  ament_add_gtest(test_latency_monitor test/test_latency_monitor.cpp)
+  target_link_libraries(test_latency_monitor ${PROJECT_NAME})
 endif()
 
 #############

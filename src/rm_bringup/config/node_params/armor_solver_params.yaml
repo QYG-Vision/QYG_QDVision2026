@@ -37,7 +37,13 @@
 
     solver:
       use_ballistic_compensation: true
+      # 固定预估（秒）：开始解算 → PC 串口成功提交完整指令。0.08 是历史值，待实测核对。
+      # 用 /armor_solver/latency_debug 的 solve_to_send_mean_ms / 1000 作人工标定参考。
+      # 同时影响目标预测与指令参考时间戳，监测不回写。图像年龄已逐帧计算，勿重复相加。
+      # 不含 PC 提交后的通信、云台响应和弹丸飞行时间。
       predict2send_delay: 0.08
+      # 额外目标外推量（秒），仅影响目标预测，不改变指令参考时间戳。
+      # 默认 0，无独立标定依据时保持关闭，不填图像年龄或总延迟。
       additional_prediction_time: 0.00
 
       compensator_type: "ceres"

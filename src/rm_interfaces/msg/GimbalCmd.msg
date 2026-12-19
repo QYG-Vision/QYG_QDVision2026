@@ -1,5 +1,5 @@
 # 所有角度使用 rad，角速度使用 rad/s，角加速度使用 rad/s²。
-std_msgs/Header header                 # 指令生成时间戳及瞄准角所采用的参考坐标系
+std_msgs/Header header                 # 有效 MPC 指令的规划参考时刻及坐标系，不能用作解算开始时间
 string id                              # 当前目标编号：1～5、outpost、sentry、base 或 negative
 float64 yaw                            # 发送给云台的最终 yaw 目标角，包含超调/预测补偿
 float64 pitch                          # 发送给云台的最终 pitch 目标角，包含超调/弹道补偿，向下为正
@@ -23,3 +23,9 @@ float32 yaw_acc_rad_s2                 # 最终 yaw 轨迹在规划时刻的角�
 float32 pitch_acc_rad_s2               # 最终 pitch 轨迹在规划时刻的角加速度，单位 rad/s²，向下为正
 
 string reference_status                # MPC 参考状态：valid 或无效原因；仅用于 ROS 调试，不占串口字节
+
+# 以下计时仅随本机 ROS 消息传递，不写入电控协议。未计时的指令保持零值。
+builtin_interfaces/Time image_stamp        # 目标对应的图像时间（ROS 时钟）
+builtin_interfaces/Time solve_start_stamp  # 本次解算起点（ROS 时钟），与图像和规划时刻比较
+int64 solve_start_steady_ns                # 同一台 PC 的单调时钟读数，供串口节点计算耗时
+int64 solver_time_ns                       # solver->solve() 完整耗时，属于解算到发送的一部分

@@ -68,7 +68,13 @@ TEST(SentryCommandEncoding, matchesIndependent40ByteGoldenCommand) {
         0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x0d
     };
     EXPECT_EQ(sizeof(ProtocolSentry::SendPacket), 40U);
-    EXPECT_EQ(raw_bytes(ProtocolSentry::encode(reference(), 3)), expected);
+    auto command = reference();
+    // 同机 ROS 计时元数据不得影响线路上的 40 字节。
+    command.image_stamp.sec = 1;
+    command.solve_start_stamp.sec = 2;
+    command.solve_start_steady_ns = 3'000'000'000;
+    command.solver_time_ns = 123'456;
+    EXPECT_EQ(raw_bytes(ProtocolSentry::encode(command, 3)), expected);
 }
 
 TEST(SentryCommandEncoding, rejectsMissingPlanningAndNonpositiveOrUnderflowingDistance) {
