@@ -80,6 +80,8 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
     FYT_REGISTER_LOGGER("armor_solver", "qd2026-log", INFO);
     FYT_INFO("armor_solver", "Starting ArmorSolverNode!");
 
+    init_heat_monitor();
+
     // Tracker 初始化参数
     double max_match_distance = this->declare_parameter("tracker.max_match_distance", 0.2);
     double max_match_yaw_diff = this->declare_parameter("tracker.max_match_yaw_diff", 1.0);
@@ -204,6 +206,7 @@ void ArmorSolverNode::timerCallback() {
     if (!enable_) {
         std::lock_guard<std::mutex> lock(solver_state_mutex_);
         tracking_monitor_.reset();
+        heat_manager_.reset_commands();
         return;
     }
 
@@ -226,6 +229,7 @@ void ArmorSolverNode::timerCallback() {
     // If target never detected
     if (armor_target_.header.frame_id.empty()) {
         tracking_monitor_.reset();
+        observe_command(control_msg);
         gimbal_pub_->publish(std::make_unique<rm_interfaces::msg::GimbalCmd>(std::move(control_msg))
         );
         return;
@@ -318,6 +322,7 @@ void ArmorSolverNode::timerCallback() {
 
     publishMarkers(armor_target_, control_msg);
 
+    observe_command(control_msg);
     gimbal_pub_->publish(std::make_unique<rm_interfaces::msg::GimbalCmd>(std::move(control_msg)));
 }
 
@@ -1058,12 +1063,21 @@ void ArmorSolverNode::setModeCallback(
 void ArmorSolverNode::serialCallback(
     const rm_interfaces::msg::SerialReceiveData::ConstSharedPtr serial_data
 ) {
+    const auto received = std::chrono::steady_clock::now();
     const double bullet_speed = serial_data->bullet_speed;
     std::lock_guard<std::mutex> lock(solver_state_mutex_);
     if (solver_ == nullptr) {
         solver_ = std::make_unique<Solver>(weak_from_this());
     }
 
+    if (heat_enabled_) {
+        const auto& f = serial_data->judge_system_data;
+        heat_manager_.observe(
+            {f.barrel_heat, f.heat_limit, f.cooling_value, f.heat_age_ms,
+             f.heat_valid, f.referee_online},
+            received
+        );
+    }
     solver_->update_bullet_speed(bullet_speed);
     solver_->update_feedback(*serial_data);
     if (const auto result = tracking_monitor_.observe(*serial_data)) {
@@ -1074,6 +1088,90 @@ void ArmorSolverNode::serialCallback(
             tracking_rmse_pub_->publish(result->stats);
         }
     }
+}
+
+void ArmorSolverNode::init_heat_monitor() {
+    heat_enabled_ = declare_parameter("heat_manager.enable", true);
+    declare_parameter("heat_manager.debug", true);
+    const HeatConfig defaults;
+    const auto bounded = [this](const char* name, double value, double low, double high) {
+        rcl_interfaces::msg::ParameterDescriptor descriptor;
+        descriptor.floating_point_range.resize(1);
+        auto& range = descriptor.floating_point_range.front();
+        range.from_value = low;
+        range.to_value = high;
+        declare_parameter(name, value, descriptor);
+    };
+    bounded("heat_manager.feedback_timeout_ms", defaults.feedback_timeout_ms, 1.0, 65534.0);
+    bounded("heat_manager.warning_ratio", defaults.warning_ratio, 0.0, 1.0);
+    bounded("heat_manager.model_error_threshold", defaults.model_error_threshold, 0.01, 65535.0);
+    bounded("heat_manager.statistics_window_s", defaults.statistics_window_s, 0.01, 60.0);
+    heat_pub_ = create_publisher<rm_interfaces::msg::HeatDebug>(
+        "armor_solver/heat_debug", rclcpp::SensorDataQoS()
+    );
+    heat_timer_ = create_wall_timer(
+        std::chrono::milliseconds(50), std::bind(&ArmorSolverNode::publish_heat_debug, this)
+    );
+}
+
+void ArmorSolverNode::observe_command(const rm_interfaces::msg::GimbalCmd& cmd) {
+    if (heat_enabled_) {
+        // 旁路阶段上下游共用同一条指令，不把无效参考中的默认速度当作实际请求。
+        const bool active = cmd.reference_valid && cmd.fire_advice;
+        heat_manager_.record(
+            active, cmd.feed_rate_hz, active, cmd.feed_rate_hz, std::chrono::steady_clock::now()
+        );
+    }
+}
+
+void ArmorSolverNode::publish_heat_debug() {
+    const auto params = get_parameters(
+        {"heat_manager.enable", "heat_manager.debug", "heat_manager.feedback_timeout_ms",
+         "heat_manager.warning_ratio", "heat_manager.model_error_threshold",
+         "heat_manager.statistics_window_s"}
+    );
+    const HeatConfig config{
+        params[2].as_double(), params[3].as_double(), params[4].as_double(), params[5].as_double()
+    };
+    HeatState s;
+    {
+        std::lock_guard<std::mutex> lock(solver_state_mutex_);
+        heat_enabled_ = params[0].as_bool();
+        if (!heat_enabled_) {
+            heat_manager_ = HeatManager{};
+            return;
+        }
+        s = heat_manager_.snapshot(std::chrono::steady_clock::now(), config);
+    }
+    if (!params[1].as_bool() || heat_pub_->get_subscription_count() == 0) {
+        return;
+    }
+    rm_interfaces::msg::HeatDebug msg;
+    msg.header.stamp = now();
+    msg.status = static_cast<uint8_t>(s.status);
+    msg.reason = s.reason;
+    msg.feedback_valid = s.valid;
+    msg.referee_online = s.online;
+    msg.current_heat = s.heat;
+    msg.heat_limit = s.limit;
+    msg.cooling_value = s.cooling;
+    msg.heat_ratio = s.ratio;
+    msg.remaining_heat = s.remaining;
+    msg.feedback_age_ms = s.age_ms;
+    msg.feedback_interval_ms = s.interval_ms;
+    msg.estimated_heat = s.estimated;
+    msg.model_error = s.error;
+    msg.model_warning = s.model_warning;
+    msg.overheat = s.status == HeatStatus::OVERHEAT;
+    msg.command_present = s.command_present;
+    msg.protection_required = !s.valid || s.remaining <= 0;
+    msg.constraint_violation = s.violation;
+    msg.input_speed = s.input;
+    msg.output_speed = s.output;
+    msg.speed_variation = s.difference;
+    msg.speed_second_difference = s.second_difference;
+    msg.total_variation = s.total_variation;
+    heat_pub_->publish(msg);
 }
 
 } // namespace qd::auto_aim

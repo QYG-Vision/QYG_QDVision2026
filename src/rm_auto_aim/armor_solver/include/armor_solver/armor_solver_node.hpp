@@ -48,7 +48,9 @@
 #include "armor_solver/armor_tracker.hpp"
 // #include "armor_solver/solveYawPnP.hpp"
 #include "armor_solver/armor_yaw_solver.hpp"
+#include "armor_solver/heat_manager.hpp"
 #include "armor_solver/tracking_monitor.hpp"
+#include "rm_interfaces/msg/heat_debug.hpp"
 #include "rm_interfaces/msg/armors.hpp"
 #include "rm_interfaces/msg/ballistic_debug.hpp"
 #include "rm_interfaces/msg/ekf_update_debug.hpp"
@@ -147,6 +149,17 @@ private:
     rclcpp::Publisher<rm_interfaces::msg::Armors>::SharedPtr armors_pub_;
     rclcpp::Publisher<rm_interfaces::msg::Target>::SharedPtr target_pub_;
     rclcpp::Publisher<rm_interfaces::msg::GimbalCmd>::SharedPtr gimbal_pub_;
+    /** @brief 声明热量旁路参数与调试话题。 */
+    void init_heat_monitor();
+    /** @brief 定时刷新参数和状态，即使串口停止也能报告超时。 */
+    void publish_heat_debug();
+    /** @brief 记录本次实际发布的控制指令，不回写控制量。 */
+    void observe_command(const rm_interfaces::msg::GimbalCmd& cmd);
+
+    HeatManager heat_manager_;
+    bool heat_enabled_ = false;
+    rclcpp::TimerBase::SharedPtr heat_timer_;
+    rclcpp::Publisher<rm_interfaces::msg::HeatDebug>::SharedPtr heat_pub_;
     TrackingMonitor tracking_monitor_;
     rclcpp::Publisher<rm_interfaces::msg::MpcSummary>::SharedPtr mpc_debug_pub_;
     rclcpp::Publisher<rm_interfaces::msg::MpcDebug>::SharedPtr mpc_detail_pub_;

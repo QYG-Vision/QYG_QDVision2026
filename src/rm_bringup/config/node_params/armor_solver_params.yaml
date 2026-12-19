@@ -1,5 +1,14 @@
 /**:
   ros__parameters:
+    # 热量旁路监测，支持 ros2 param set，约每 50 ms 读取一次，不改写控制指令。
+    heat_manager:
+      enable: true
+      debug: true
+      feedback_timeout_ms: 300.0   # 已知数据年龄达到此值即过期
+      warning_ratio: 0.85          # 占用率达到此值告警，260 × 0.85 = 221
+      model_error_threshold: 10.0  # 冷却基线残差绝对值阈值，含新增热量
+      statistics_window_s: 1.0     # 速度总变差统计时长，秒
+
     # 赛前按实测装填量（发）填写。750 仅为占位值，未实测前不可用于余量统计。
     resource_monitor:
       initial_loaded_count: 750
