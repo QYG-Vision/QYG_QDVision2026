@@ -74,7 +74,7 @@ public:
   static_assert(std::is_standard_layout_v<SendPacket>);
   static_assert(std::is_trivially_copyable_v<SendPacket>);
 
-  /** @brief 电控发给视觉的 49 字节哨兵反馈帧。 */
+  /** @brief 电控发给视觉的 45 字节哨兵反馈帧。 */
   struct ReceivePacket {
     uint8_t header = 0xfe;                  // 偏移 0：帧头
     uint8_t mode = 0;                       // 偏移 1：视觉模式
@@ -91,13 +91,11 @@ public:
     Uint16Be heat_limit;                     // 偏移 37～38：17 mm 枪口热量上限
     Uint16Be cooling_value;                  // 偏移 39～40：17 mm 枪口每秒冷却值
     uint8_t referee_flags = 0;               // 偏移 41：裁判数据有效性位图
-    Uint16Be shots_fired;                    // 偏移 42～43：本局累计实际发弹数
-    Uint16Be remaining_time;                 // 偏移 44～45：本局剩余时间，s
-    Uint16Be heat_age_ms{{0xff, 0xff}};      // 偏移 46～47：热量数据年龄，ms，0xFFFF 未知
-    uint8_t tail_byte = 0x0d;                // 偏移 48：帧尾
+    Uint16Be heat_age_ms{{0xff, 0xff}};      // 偏移 42～43：热量数据年龄，ms，0xFFFF 未知
+    uint8_t tail_byte = 0x0d;                // 偏移 44：帧尾
   };
 
-  static_assert(sizeof(ReceivePacket) == 49);
+  static_assert(sizeof(ReceivePacket) == 45);
   static_assert(offsetof(ReceivePacket, roll) == 2);
   static_assert(offsetof(ReceivePacket, yaw_large) == 10);
   static_assert(offsetof(ReceivePacket, mcu_timestamp) == 22);
@@ -106,10 +104,8 @@ public:
   static_assert(offsetof(ReceivePacket, heat_limit) == 37);
   static_assert(offsetof(ReceivePacket, cooling_value) == 39);
   static_assert(offsetof(ReceivePacket, referee_flags) == 41);
-  static_assert(offsetof(ReceivePacket, shots_fired) == 42);
-  static_assert(offsetof(ReceivePacket, remaining_time) == 44);
-  static_assert(offsetof(ReceivePacket, heat_age_ms) == 46);
-  static_assert(offsetof(ReceivePacket, tail_byte) == 48);
+  static_assert(offsetof(ReceivePacket, heat_age_ms) == 42);
+  static_assert(offsetof(ReceivePacket, tail_byte) == 44);
   static_assert(std::is_standard_layout_v<ReceivePacket>);
   static_assert(std::is_trivially_copyable_v<ReceivePacket>);
 
@@ -130,7 +126,7 @@ public:
   static SendPacket encode(const rm_interfaces::msg::GimbalCmd &data, uint8_t id);
 
   /**
-   * @brief 校验并解码字段明确的 49 字节哨兵反馈帧。
+   * @brief 校验并解码字段明确的 45 字节哨兵反馈帧。
    * @param packet 电控反馈的完整线路帧。
    * @param data 解码成功时更新的 ROS 反馈消息。
    * @return 帧头尾、模式和全部浮点字段有效时为 true。

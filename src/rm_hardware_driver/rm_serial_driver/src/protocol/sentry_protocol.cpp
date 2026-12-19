@@ -118,7 +118,7 @@ ProtocolSentry::SendPacket ProtocolSentry::encode(
 
 bool ProtocolSentry::decode(
   const ReceivePacket &packet, rm_interfaces::msg::SerialReceiveData &data) {
-  constexpr uint8_t reserved_referee_flags_mask = 0xe0;
+  constexpr uint8_t reserved_referee_flags_mask = 0xf8;
   if (packet.header != 0xfe || packet.tail_byte != 0x0d || packet.mode > 5 ||
       (packet.referee_flags & reserved_referee_flags_mask) != 0) {
     return false;
@@ -166,14 +166,8 @@ bool ProtocolSentry::decode(
     decoded.judge_system_data.heat_limit = 0;
     decoded.judge_system_data.cooling_value = 0;
   }
-  auto& judge = decoded.judge_system_data;
   // 热量过期后仍保留接收年龄，供链路诊断。
-  judge.heat_age_ms = get_uint16_be(packet.heat_age_ms);
-  judge.shots_fired_valid = (packet.referee_flags & 0x08U) != 0;
-  judge.shots_fired = judge.shots_fired_valid ? get_uint16_be(packet.shots_fired) : 0;
-  const auto seconds = get_uint16_be(packet.remaining_time);
-  judge.remaining_time_valid = (packet.referee_flags & 0x10U) != 0 && seconds <= 300U;
-  judge.remaining_time = judge.remaining_time_valid ? static_cast<int16_t>(seconds) : 0;
+  decoded.judge_system_data.heat_age_ms = get_uint16_be(packet.heat_age_ms);
   data = decoded;
   return true;
 }

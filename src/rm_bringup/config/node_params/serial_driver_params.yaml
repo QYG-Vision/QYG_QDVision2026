@@ -5,7 +5,7 @@
     timestamp_offset: 0.012
     max_timestamp_age: 0.200
     port_name: "/dev/ttyVISION0"  # 电控第二路 CDC 接口的固定视觉串口别名
-    # 哨兵大端协议：视觉发送 40 字节、电控反馈 49 字节，0xFE 帧头
+    # 哨兵大端协议：视觉发送 40 字节、电控反馈 45 字节，0xFE 帧头
     baud_rate: 921600
     enable_data_print: false # 改为true将会打印从串口读出来的16进制数据
 
