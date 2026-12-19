@@ -9,4 +9,13 @@ virtual_serial: false
 replay: false
 enable_dynamic_camera_tf: false
 enable_pitch_calibration: false
-foxglove_bridge: false
+# 本机只读预览。仅放行同一私有 /24 网段的指定客户端，viewer 留空关闭局域网。
+foxglove_bridge: true
+preview_lan_address: "192.168.3.133"
+preview_lan_viewer: "192.168.3.99"
+# 仅旋转 Foxglove 的 JPEG 副本。若驱动已开启 ReverseXY，此处改为 false。
+preview_rotate_180: true
+# 只限制预览编码频率，不影响原图采集。
+preview_max_fps: 60
+# 两个入口共用的预览 JPEG 质量，越低越省带宽。
+preview_jpeg_quality: 70

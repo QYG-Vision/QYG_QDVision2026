@@ -3,11 +3,14 @@ import os
 import socket
 import stat
 import sys
+from pathlib import Path
+
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch.substitutions import Command
-from launch.actions import OpaqueFunction
+from launch.actions import IncludeLaunchDescription, OpaqueFunction
 from launch import LaunchDescription
+from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import ComposableNodeContainer, Node
 from launch_ros.descriptions import ComposableNode
 from launch_ros.parameter_descriptions import ParameterValue
@@ -249,6 +252,23 @@ def generate_launch_description():
             extra_arguments=[{'use_intra_process_comms': True}]
         ))
 
+    # 在已有进程内生成显示副本，避免让桥接跨进程订阅全分辨率原图。
+    jetson_preview = profile == 'jetson' and launch_params.get('foxglove_bridge', False)
+    if jetson_preview:
+        composable_nodes.append(ComposableNode(
+            package='hik_camera',
+            plugin='hik_camera::CameraPreview',
+            name='camera_preview',
+            namespace=node_namespace,
+            parameters=[{
+                'rotate_180': launch_params.get('preview_rotate_180', False),
+                'max_fps': launch_params.get('preview_max_fps', 45),
+                'jpeg_quality': launch_params.get('preview_jpeg_quality', 70),
+            }],
+            remappings=[('camera_preview/compressed', '/camera_preview/compressed')],
+            extra_arguments=[{'use_intra_process_comms': True}],
+        ))
+
     # --- 创建唯一的容器 ---
     # component_container_mt 支持多线程，适合图像和解算并行处理
     container = ComposableNodeContainer(
@@ -264,7 +284,13 @@ def generate_launch_description():
 
     # 保留调用方的 ROS_DOMAIN_ID，未设置时 ROS 默认使用 0。
     actions = [OpaqueFunction(function=claim_instance), container]
-    if launch_params.get('foxglove_bridge', False):
+    if jetson_preview:
+        preview_launch = Path(__file__).resolve().with_name('camera_preview.launch.py')
+        actions.append(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(str(preview_launch)),
+            launch_arguments={'with_camera': 'false', 'port': '8765'}.items(),
+        ))
+    elif launch_params.get('foxglove_bridge', False):
         actions.append(Node(
             package='foxglove_bridge',
             executable='foxglove_bridge',

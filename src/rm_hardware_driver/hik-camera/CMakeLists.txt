@@ -40,6 +40,10 @@ rclcpp_components_register_node(${PROJECT_NAME}
  EXECUTABLE video_player_node
 )
 
+ament_auto_add_library(camera_preview_component SHARED src/camera_preview.cpp)
+target_link_libraries(camera_preview_component ${OpenCV_LIBS})
+rclcpp_components_register_nodes(camera_preview_component "hik_camera::CameraPreview")
+
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   list(APPEND AMENT_LINT_AUTO_EXCLUDE

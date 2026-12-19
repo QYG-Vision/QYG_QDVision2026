@@ -1,0 +1,20 @@
+{
+  "configById": {
+    "ImageViewPanel!qygpreview": {
+      "cameraTopic": "/camera_preview/compressed",
+      "enabledMarkerTopics": [],
+      "foxglovePanelTitle": "Jetson 相机预览",
+      "mode": "fit",
+      "pan": { "x": 0, "y": 0 },
+      "rotation": 0,
+      "synchronize": false,
+      "transformMarkers": false,
+      "zoom": 1
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "linkedGlobalVariables": [],
+  "playbackConfig": { "speed": 1, "messageOrder": "receiveTime" },
+  "layout": "ImageViewPanel!qygpreview"
+}

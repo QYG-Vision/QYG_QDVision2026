@@ -1,0 +1,11 @@
+# 独立相机采集和预览专用。当前 6 mm 相机倒装，X、Y 同时反转即整幅旋转 180°。
+# 传感器端旋转一次，原图和 JPEG 方向相同，不需要在 Foxglove 中重复旋转。
+# 请求 160 Hz，曝光与主程序一致。本机 MV-CS020-10UC 在 1624 × 1240 下实测约 90 Hz。
+# JPEG 质量 70，设置位于同目录 launch_params.yaml 的 preview_jpeg_quality。
+camera_6mm.ReverseXY: true
+camera_8mm.ReverseXY: true
+camera_6mm.enable_frame_rate: true
+camera_6mm.acquisition_frame_rate: 160.0
+# 曝光单位微秒，增益单位 dB。
+camera_6mm.exposure_time: 5000.0
+camera_6mm.gain: 23.9

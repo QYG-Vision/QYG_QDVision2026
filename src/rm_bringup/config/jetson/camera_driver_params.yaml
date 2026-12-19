@@ -4,6 +4,6 @@
     camera_6mm.adc_bit_depth: "device_default"
     camera_8mm.adc_bit_depth: "device_default"
     camera_6mm.enable_frame_rate: true
-    camera_6mm.acquisition_frame_rate: 30.0
+    camera_6mm.acquisition_frame_rate: 160.0
     camera_8mm.enable_frame_rate: true
     camera_8mm.acquisition_frame_rate: 30.0
