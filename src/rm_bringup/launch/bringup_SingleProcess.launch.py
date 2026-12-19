@@ -32,18 +32,23 @@ def claim_instance(context, *, address='\0qdvision.rm_bringup.single_process'):
     context.extend_globals({'qdvision_instance_guard': guard})
 
 
-def monitor_params(settings):
-    """缺失或无效的监测设备不得回退到通用控制端口。"""
-    port = settings.get('serial_monitor_port')
+def jetson_serial_params(settings):
+    """校验 Jetson 固定串口设备，按 serial_monitor_only 返回双向或仅监测参数。"""
+    monitor_only = settings.get('serial_monitor_only', True)
+    if not isinstance(monitor_only, bool):
+        raise ValueError('serial_monitor_only 必须是布尔值')
+    port = settings.get('serial_port') or settings.get('serial_monitor_port')
     if not isinstance(port, str) or os.path.dirname(port) != '/dev/serial/by-id':
-        raise ValueError('Jetson 监测串口必须是 /dev/serial/by-id 下的固定设备')
+        raise ValueError('Jetson 串口必须是 /dev/serial/by-id 下的固定设备')
     try:
         if not stat.S_ISCHR(os.stat(port).st_mode):
-            raise ValueError(f'监测端口不是字符设备 {port}')
+            raise ValueError(f'串口不是字符设备 {port}')
     except OSError as exc:
-        raise RuntimeError(f'无法访问监测端口 {port}，请检查 USB 设备和容器映射') from exc
-    # 同时覆盖通用端口，防止不认识 monitor_port 的旧驱动误用 CH340。
-    return {'monitor_port': port, 'port_name': ParameterValue('', value_type=str)}
+        raise RuntimeError(f'无法访问串口 {port}，请检查 USB 设备和容器映射') from exc
+    if monitor_only:
+        # 监测模式下清空通用端口，防止不认识 monitor_port 的旧驱动误用 CH340。
+        return {'monitor_port': port, 'port_name': ParameterValue('', value_type=str)}
+    return {'monitor_port': ParameterValue('', value_type=str), 'port_name': port}
 
 
 def generate_launch_description():
@@ -165,7 +170,7 @@ def generate_launch_description():
         else:
             serial_driver_params = [get_params('serial_driver')]
             if profile == 'jetson':
-                serial_driver_params.append(monitor_params(launch_params))
+                serial_driver_params.append(jetson_serial_params(launch_params))
             composable_nodes.append(ComposableNode(
                 package='rm_serial_driver',
                 plugin='qd::serial_driver::SerialDriverNode',

@@ -48,6 +48,43 @@ protected:
     std::shared_ptr<qd::serial_driver::UartTransporter> transporter_;
 };
 
+TEST_F(UartTransporterTest, exchanges_binary_data_in_both_directions) {
+    ASSERT_TRUE(transporter_->open()) << transporter_->errorMessage();
+
+    // 仅在伪终端上交换两组不同的测试字节，避免把本地回显误判为应答。
+    std::array<uint8_t, 24> request{};
+    for (size_t i = 0; i < request.size(); ++i) {
+        request[i] = static_cast<uint8_t>(i);
+    }
+    ASSERT_EQ(transporter_->write(request.data(), request.size()), static_cast<int>(request.size()));
+
+    std::array<uint8_t, 24> buffer{};
+    size_t offset = 0;
+    while (offset < buffer.size()) {
+        pollfd readable{master_fd_, POLLIN, 0};
+        ASSERT_EQ(::poll(&readable, 1, 1000), 1);
+        ASSERT_NE(readable.revents & POLLIN, 0);
+        const auto n = ::read(master_fd_, buffer.data() + offset, buffer.size() - offset);
+        ASSERT_GT(n, 0);
+        offset += n;
+    }
+    ASSERT_EQ(buffer, request);
+
+    auto response = request;
+    for (auto& byte: response) {
+        byte ^= 0xff;
+    }
+    ASSERT_EQ(::write(master_fd_, response.data(), response.size()),
+              static_cast<ssize_t>(response.size()));
+    offset = 0;
+    while (offset < buffer.size()) {
+        const auto n = transporter_->read(buffer.data() + offset, buffer.size() - offset);
+        ASSERT_GT(n, 0);
+        offset += n;
+    }
+    EXPECT_EQ(buffer, response);
+}
+
 TEST_F(UartTransporterTest, idlePortCanExitAndHangupStopsIo) {
     qd::serial_driver::FixedPacketTool<24> tool(transporter_);
     qd::serial_driver::FixedPacket<24> frame;

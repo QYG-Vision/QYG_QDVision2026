@@ -36,24 +36,34 @@ class LaunchGuards(unittest.TestCase):
 
     def test_missing_port_never_falls_back(self):
         with self.assertRaises(ValueError):
-            MODULE['monitor_params']({})
+            MODULE['jetson_serial_params']({})
         with self.assertRaises(ValueError):
-            MODULE['monitor_params']({'serial_monitor_port': '/dev/ttyACM0'})
+            MODULE['jetson_serial_params']({'serial_port': '/dev/ttyACM0', 'serial_monitor_only': False})
+        with self.assertRaises(ValueError):
+            MODULE['jetson_serial_params']({'serial_port': PORT, 'serial_monitor_only': 'false'})
         with patch('os.stat', side_effect=FileNotFoundError):
             with self.assertRaises(RuntimeError):
-                MODULE['monitor_params']({'serial_monitor_port': PORT})
+                MODULE['jetson_serial_params']({'serial_port': PORT, 'serial_monitor_only': False})
         with patch('os.stat', return_value=SimpleNamespace(st_mode=stat.S_IFREG)):
             with self.assertRaises(ValueError):
-                MODULE['monitor_params']({'serial_monitor_port': PORT})
+                MODULE['jetson_serial_params']({'serial_port': PORT, 'serial_monitor_only': False})
 
-    def test_jetson_has_no_command_port(self):
+    def test_jetson_bidirectional_and_monitor_modes(self):
         settings = yaml.safe_load((ROOT / 'config/jetson/launch_params.yaml').read_text())
         with patch('os.stat', return_value=SimpleNamespace(st_mode=stat.S_IFCHR)):
-            params = MODULE['monitor_params'](settings)
+            params = MODULE['jetson_serial_params'](settings)
+            monitor_only_params = MODULE['jetson_serial_params'](
+                {**settings, 'serial_monitor_only': True}
+            )
         (actual,) = evaluate_parameters(LaunchContext(), normalize_parameters([params]))
-        self.assertEqual(actual['port_name'], '')
-        self.assertEqual(actual['monitor_port'], settings['serial_monitor_port'])
-        self.assertEqual(os.path.dirname(actual['monitor_port']), '/dev/serial/by-id')
+        self.assertFalse(settings['serial_monitor_only'])
+        self.assertEqual(actual['port_name'], settings['serial_port'])
+        self.assertEqual(actual['monitor_port'], '')
+        self.assertEqual(os.path.dirname(actual['port_name']), '/dev/serial/by-id')
+
+        (mon,) = evaluate_parameters(LaunchContext(), normalize_parameters([monitor_only_params]))
+        self.assertEqual(mon['port_name'], '')
+        self.assertEqual(mon['monitor_port'], settings['serial_port'])
 
 
 if __name__ == '__main__':

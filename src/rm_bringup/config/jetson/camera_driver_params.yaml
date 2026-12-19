@@ -1,5 +1,8 @@
 /**:
   ros__parameters:
+    # 相机倒装，由传感器端硬件执行 180° 翻转，保证识别、解算与预览画面一致为正。
+    camera_6mm.ReverseXY: true
+    camera_8mm.ReverseXY: true
     # 单相机实测基线。ADC 使用设备当前值，避免写入不支持的枚举。
     camera_6mm.adc_bit_depth: "device_default"
     camera_8mm.adc_bit_depth: "device_default"

@@ -69,6 +69,29 @@ def start_preview(context, config_dir, preview_params, settings):
         ))
 
     port = int(LaunchConfiguration('port').perform(context))
+    topic_whitelist = [
+        '^/camera_preview/compressed$',
+        '^/camera_info$',
+        '^/camera_driver/heartbeat$',
+    ]
+    if not standalone:
+        # 主程序模式下放行自瞄识别、解算、串口反馈、TF 及压缩结果图，仍过滤未压缩原图以保护带宽。
+        topic_whitelist.extend([
+            '^/armor_solver/result_img/compressed$',
+            '^/armor_solver/cmd_gimbal$',
+            '^/armor_solver/target$',
+            '^/armor_solver/ballistic_debug$',
+            '^/armor_solver/measurement$',
+            '^/armor_solver/marker$',
+            '^/armor_solver/armors$',
+            '^/armor_detector/armors$',
+            '^/armor_detector/marker$',
+            '^/serial/receive$',
+            '^/tf$',
+            '^/tf_static$',
+            '^/robot_description$',
+            '^/.*/heartbeat$',
+        ])
     bridge = Node(
         package='foxglove_bridge',
         executable='foxglove_bridge',
@@ -76,13 +99,12 @@ def start_preview(context, config_dir, preview_params, settings):
         parameters=[{
             'address': '127.0.0.1',
             'port': port,
-            'topic_whitelist': ['^/camera_preview/compressed$', '^/camera_info$',
-                                '^/camera_driver/heartbeat$'],
+            'topic_whitelist': topic_whitelist,
             'capabilities': ['connectionGraph'],
             'sysinfo': False,
-            'max_qos_depth': 1,
-            'message_backlog_size': 1,
-            'send_buffer_limit': 262144,
+            'max_qos_depth': 1 if standalone else 10,
+            'message_backlog_size': 1 if standalone else 10,
+            'send_buffer_limit': 262144 if standalone else 10000000,
         }],
         output='screen',
     )

@@ -1,5 +1,7 @@
-# 仅监测这台 Jetson 的指定设备。未验证固件，禁止将监测数据接入控制链路。
-serial_monitor_port: "/dev/serial/by-id/usb-Echo_Echo_385533403134-if00"
+# 本机 Jetson 固定串口设备路径（禁止回退到通用 CH340）。
+serial_port: "/dev/serial/by-id/usb-Echo_Echo_385533403134-if00"
+# false: 双向通信模式（收发反馈与控制命令）；true: 仅监测模式（不订阅控制、不发布 TF/反馈）。
+serial_monitor_only: false
 rune: false
 record: false
 auto_record: false
@@ -13,8 +15,8 @@ enable_pitch_calibration: false
 foxglove_bridge: true
 preview_lan_address: "192.168.3.133"
 preview_lan_viewer: "192.168.3.99"
-# 仅旋转 Foxglove 的 JPEG 副本。若驱动已开启 ReverseXY，此处改为 false。
-preview_rotate_180: true
+# 仅旋转 Foxglove 的 JPEG 副本。驱动已开启 ReverseXY，此处保持 false 避免二次翻转。
+preview_rotate_180: false
 # 只限制预览编码频率，不影响原图采集。
 preview_max_fps: 60
 # 两个入口共用的预览 JPEG 质量，越低越省带宽。
