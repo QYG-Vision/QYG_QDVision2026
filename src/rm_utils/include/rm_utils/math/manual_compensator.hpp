@@ -23,28 +23,31 @@
 namespace qd {
   constexpr size_t NORMAL_STR_NUM = 6;
 
-  class LineRegion{
-    public:
-      LineRegion(const double l, const double u): 
-      lowwer_(l), upper_(u) {}
+  class LineRegion {
+  public:
+      /** @brief 构造左闭右开区间 [lower, upper)。 */
+      LineRegion(double lower, double upper): lower_(lower), upper_(upper) {}
 
-      bool checkPoint(const double p) const {
-        if (p > lowwer_ && p < upper_ ) { 
-          return true; 
-        }
-        return false;
+      /**
+       * @brief 判断距离或高度是否落在当前补偿区间内。
+       * @param p 待查询的距离或高度，单位为 m。
+       * @return 包含下限、排除上限，区间内返回 true。
+       */
+      bool checkPoint(double p) const {
+          return lower_ <= p && p < upper_;
       }
 
-      bool checkIntersection(const LineRegion& l) const {
-        if (checkPoint(l.lowwer_) || 
-            checkPoint(l.upper_)) {
-          return true;
-        }
-        return false;
+      /**
+       * @brief 判断两个左闭右开区间是否重叠。
+       * @param other 同一维度的另一个补偿区间。
+       * @return 两区间有交集时返回 true，仅端点相接时返回 false。
+       */
+      bool checkIntersection(const LineRegion& other) const {
+          return std::max(lower_, other.lower_) < std::min(upper_, other.upper_);
       }
 
-    private:
-      double lowwer_;
+  private:
+      double lower_;
       double upper_;
   };
 

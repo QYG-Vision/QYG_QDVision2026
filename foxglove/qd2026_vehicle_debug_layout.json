@@ -63,6 +63,20 @@
             },
             "splitPercentage": 50
           }
+        },
+        {
+          "title": "帧率与延迟",
+          "layout": {
+            "direction": "column",
+            "first": "Plot!qdfps01",
+            "second": {
+              "direction": "column",
+              "first": "Plot!qdage01",
+              "second": "Plot!qdsend01",
+              "splitPercentage": 50
+            },
+            "splitPercentage": 34
+          }
         }
       ]
     },
@@ -230,6 +244,52 @@
       "diffEnabled": false,
       "showFullMessageForDiff": false,
       "foxglovePanelTitle": "灯条检测调试"
+    },
+    "Plot!qdfps01": {
+      "paths": [
+        { "value": "/camera_driver/heartbeat.data", "label": "相机发布", "color": "#169F89", "enabled": true, "timestampMethod": "receiveTime" },
+        { "value": "/armor_detector/heartbeat.data", "label": "检测与 PnP", "color": "#9775E5", "enabled": true, "timestampMethod": "receiveTime" },
+        { "value": "/armor_solver/heartbeat.data", "label": "目标跟踪", "color": "#DB9453", "enabled": true, "timestampMethod": "receiveTime" }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "left",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "sidebarDimension": 180,
+      "foxglovePanelTitle": "各阶段帧率（心跳估算，FPS）"
+    },
+    "Plot!qdage01": {
+      "paths": [
+        { "value": "/armor_solver/latency_debug.image_age_mean_ms", "label": "均值", "color": "#3788DD", "enabled": true, "timestampMethod": "receiveTime" },
+        { "value": "/armor_solver/latency_debug.image_age_p95_ms", "label": "P95", "color": "#E88136", "enabled": true, "timestampMethod": "receiveTime" }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "left",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "sidebarDimension": 180,
+      "foxglovePanelTitle": "图像年龄 · 图像时间戳到解算开始（最近 1 秒，ms）"
+    },
+    "Plot!qdsend01": {
+      "paths": [
+        { "value": "/armor_solver/latency_debug.image_to_send_mean_ms", "label": "均值", "color": "#3788DD", "enabled": true, "timestampMethod": "receiveTime" },
+        { "value": "/armor_solver/latency_debug.image_to_send_p95_ms", "label": "P95", "color": "#E88136", "enabled": true, "timestampMethod": "receiveTime" }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "left",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "sidebarDimension": 180,
+      "foxglovePanelTitle": "总延迟 · 图像时间戳到 PC 串口提交成功（最近 1 秒，ms）"
     }
   },
   "globalVariables": {},
