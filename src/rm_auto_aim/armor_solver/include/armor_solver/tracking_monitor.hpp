@@ -15,7 +15,7 @@
 
 namespace qd::auto_aim {
 
-/** @brief 仅用于诊断，按反馈采样时间对齐历史规划，不回写控制指令。 */
+/** @brief 按反馈采样时间对齐历史规划，供误差调速和跟踪诊断使用。 */
 class TrackingMonitor {
 public:
     using Time = std::chrono::steady_clock::time_point;
@@ -40,6 +40,14 @@ public:
      * @note 与反馈处理共用节点的状态锁。
      */
     bool record(const rm_interfaces::msg::GimbalCmd& command, int32_t armor_index = -1);
+
+    /**
+     * @brief 获取最新规划所在的连续选板区间起点。
+     * @return ROS 时间，单位 ns，无规划时为 0。
+     */
+    int64_t armor_start_ns() const {
+        return armor_start_ns_;
+    }
 
     /**
      * @brief 保存待对齐的反馈，允许反馈短暂领先最新规划，最多提前 20 ms。
@@ -92,6 +100,7 @@ private:
     std::deque<Pending> pending_;
     std::deque<Errors> errors_;
     bool new_segment_ = true;
+    int64_t armor_start_ns_ = 0;
     std::array<double, 8> sums_ {};
     int64_t last_stamp_ = 0;
     uint32_t last_mcu_ = 0;

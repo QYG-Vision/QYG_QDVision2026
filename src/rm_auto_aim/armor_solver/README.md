@@ -2,7 +2,7 @@
 
 ## 装甲板 V2 TinyMPC
 
-规划器使用与同济实现一致的双积分模型、10 ms 步长和 100 点参考窗口，yaw、pitch 分轴运行 TinyMPC，并输出窗口中点的绝对角度、角速度和角加速度。实际姿态反馈用于误差诊断，规划器用参考轨迹首点初始化。当前开火建议沿用规划误差和切板窗口判断。
+规划器使用与同济实现一致的双积分模型、10 ms 步长和 100 点参考窗口，yaw、pitch 分轴运行 TinyMPC，并输出窗口中点的绝对角度、角速度和角加速度。规划器用参考轨迹首点初始化。MPC 按规划误差和切板保护给出开火建议，误差系统按对齐后的实测姿态请求拨弹速度，热量模块再限速或撤销建议。
 
 参数位于 [armor_solver_params.yaml](../../rm_bringup/config/node_params/armor_solver_params.yaml)。修改 MPC 配置后重启节点。
 
@@ -17,6 +17,7 @@
 * `armor_solver/tracking_debug` (`rm_interfaces/msg/TrackingDebug`) - 对齐到反馈时刻的角度、位置误差和角速度误差
 * `armor_solver/tracking_rmse` (`rm_interfaces/msg/TrackingRmse`) - 最近一秒的分轴 RMSE、样本数和覆盖时长
 * `armor_solver/accuracy_debug` (`rm_interfaces/msg/AccuracyDebug`) - 当前两轴瞄准误差、随距离变化的角度容差和窗口合格率
+* `armor_solver/heat_debug` (`rm_interfaces/msg/HeatDebug`) - 热量状态、误差调速请求、热量限速和实际建议值
 * `armor_solver/target` (`rm_interfaces/msg/Target`) - 整车估计的状态
 * `armor_solver/measurement` (`rm_interfaces/msg/Measurement`) - EKF的输入观测量
 * `armor_solver/ekf_update_debug` (`rm_interfaces/msg/EkfUpdateDebug`) - 每次整车 EKF
@@ -58,13 +59,14 @@ Foxglove 订阅 `/armor_solver/latency_debug`（`rm_interfaces/msg/LatencyDebug`
 * 规划间隔超过 20 ms、规划时间倒退、规划失效、目标或坐标系变化、退出自瞄或跟踪和合格率诊断都无需数据时清空历史。反馈领先最新规划不超过 20 ms 时可等待后续规划，最多保留 64 条。无匹配、无效姿态、时间戳回退到 PC 接收时刻、重复或乱序反馈不生成误差样本。
 * 同一辆车切板时不在两块板之间插值。反馈采样时刻越过切板点后重新统计，提前生成的未来切板规划不会中断当前板的统计。
 * 每个有效反馈等权，窗口为 (t - 1 s, t]。sample_count 和 span_ms 指示实际覆盖。只订阅 RMSE 也能独立统计。停更时旧值不能当作新样本。
-* 仅供诊断，不参与规划与控制。需要整段轨迹时另订阅 mpc_detail。
+* 拨弹调速只使用对齐的角度误差和距离，不依赖角速度或 RMSE 统计。需要整段轨迹时另订阅 mpc_detail。
 
 ### 全局瞄准误差与合格率
 
 在 Foxglove 中单独订阅 `/armor_solver/accuracy_debug`（SensorDataQoS）即可。
-节点约每 50 ms 检查 `accuracy_manager` 参数和订阅情况。仅在 `enable`、`debug` 都为真且有订阅时统计。
-该话题只评价云台指向的跟随精度，实际落点还受目标预测、标定和弹道等影响。开火建议与拨弹速度保持原逻辑。
+节点约每 50 ms 检查 `accuracy_manager` 参数。开启 `enable` 和 `control_feed_rate` 后持续统计，
+无需订阅。调试话题仅在 `debug` 开启且有订阅时发布。合格率只评价云台指向的跟随精度，
+实际落点还受目标预测、标定和弹道等影响。
 
 1. 先核对延迟和角度方向，独立标定 `solver.angle_offset` 六列补偿表。保持补偿量固定后再调全局容差。
 2. 查看同一反馈时刻的 `yaw_total_error`、`pitch_total_error`（参考减实测，rad）和 `distance_m`。
@@ -80,7 +82,50 @@ Foxglove 订阅 `/armor_solver/latency_debug`（`rm_interfaces/msg/LatencyDebug`
    或 `feedback_timeout`，此时 `sample_valid=false`、`pass_ratio=NaN`。有效的 0 表示窗口内全部未通过。
 
 在线调整时使用 `ros2 param set /armor_solver accuracy_manager.horizontal_tolerance_mm 40.0`
-这样的浮点参数命令。调参只改变统计，不改写角度补偿或控制指令。
+这样的浮点参数命令。调速开启时，改变容差和统计窗口会影响后续速度。
+
+### 拨弹速度与热量控制
+
+本仓库的 `armor_solver_params.yaml` 已开启 `accuracy_manager.control_feed_rate`。
+旧配置缺少此参数时默认关闭。可执行
+`ros2 param set /armor_solver accuracy_manager.control_feed_rate false` 将请求固定为 1 发/s，
+保留按需误差统计。将参数设为 `true` 恢复调速。
+
+* 有效参考下，同一块板的窗口就绪后，`feed_rate_hz = round(1 + 19 × pass_ratio)`。
+  例如 50% 对应 11 发/s，80% 对应 16 发/s，100% 对应 20 发/s。
+* 关闭误差系统或调速、窗口预热、规划切板后反馈尚未跟上、反馈超时时用 1 发/s。
+  每条指令都检查反馈年龄。无效参考输出 0。速度和 `fire_advice` 独立，1 发/s 不表示禁止开火。
+
+仓库配置同时开启 `heat_manager.enable` 和 `heat_manager.control_feed_rate`。每条指令按下表检查。
+热量模块只能降速或撤销开火建议。关闭 `control_feed_rate` 保留监测，关闭 `enable` 则整个热量模块停用。
+两种情况下都沿用上游请求和开火建议。旧配置缺少热量控制开关时默认仅监测。
+
+| 状态 | 热量侧处理 |
+| --- | --- |
+| 0 UNINITIALIZED | 尚无电控反馈，暂停开火 |
+| 1 NORMAL | 按误差请求调速，受剩余整发数限制 |
+| 2 WARNING | 在余量限速基础上再限制到每秒冷却值除以 10 向下取整，达到热量上限停火 |
+| 3 OVERHEAT | 已超过上限，停火 |
+| 4 STALE | 在线热量数据过期或电控反馈断流，暂停开火 |
+| 5 INVALID | 在线但热量无效、年龄未知或上限为零，暂停开火 |
+| 6 OFFLINE | 电控明确上报裁判离线，沿用误差请求和原开火建议 |
+
+电控反馈断流达到 `feedback_timeout_ms` 后转为 4，即使最后一帧上报离线。在线且年龄已过期时，
+即使电控清除了热量有效位也按 4 处理。新反馈到达后按最新状态重新判断。
+
+按现有模型每发增加 10 点热量。先从剩余热量扣除 `reserve_heat`（默认额外留 10 点），再除以 10
+向下取整得到整发数。将整发数除以完整超时窗口的秒数并向下取整，最多 20 发/s，不预支未来冷却。
+预警区再按冷却速率限速。任一上限不足 1 发/s 时撤销开火建议。默认窗口 300 ms、预警比例 0.85。
+例如上限 260、每秒冷却 30，误差请求 16 发/s 时，热量 220 允许 10 发/s，221 允许 3 发/s，241 停火。
+协议没有逐发事件，预留量需要结合实际供弹延迟验证。
+
+联调时对照三个话题，均为指令或统计值，实际拨弹速度需由电控确认。
+
+* `/armor_solver/accuracy_debug` 查看 `window_ready`、`pass_ratio` 和两轴误差。
+* `/armor_solver/heat_debug` 查看 `status`、`reason`、`requested_speed_hz`、`speed_limit_hz`。
+  `input_speed` 和 `output_speed` 分别按上游和最终开火建议计数，未允许开火时对应值为 0。
+* `/armor_solver/cmd_gimbal` 查看最终 `fire_advice` 和 `feed_rate_hz`。热量禁止开火时，
+  有效参考保留协议最低速度 1，必须以 `fire_advice=false` 停火。
 
 ### 订阅话题
 

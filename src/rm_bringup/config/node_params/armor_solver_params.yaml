@@ -59,22 +59,26 @@
         fire_thresh: 0.003             # 开火采样点的两轴规划误差范数阈值，rad
         armor_switch_guard_time: 0.05  # 开火采样点前、后各自的切板保护时长，s
 
-    # 7. 全局误差旁路监测：对齐参考角与实测角，统计两轴同时合格的样本占比。
-    # 按距离将全局单边容差换算为角度。初始值待实测，约每 50 ms 读取参数，不改写控制指令。
+    # 7. 全局瞄准误差：对齐参考角与实测角，统计两轴同时合格的样本占比。
+    # 约每 50 ms 读取参数。满窗后按 round(1 + 19 × 合格率) 调速，不改变开火建议。
     accuracy_manager:
-      enable: true
-      debug: true
+      enable: true                   # 误差系统总开关
+      control_feed_rate: true        # 关闭、未满窗、反馈超时或等待新板反馈时有效参考用 1 发/s
+      debug: true                    # 仅控制误差话题发布，调速无需订阅
       horizontal_tolerance_mm: 40.0  # yaw 水平单边容差，mm
       vertical_tolerance_mm: 20.0    # pitch 垂直单边容差，mm
       statistics_window_ms: 100.0    # 瞄准合格率统计窗口，ms
       feedback_timeout_ms: 50.0      # 云台反馈超时时长，ms
 
-    # 8. 热量旁路监测：支持 ros2 param set，约每 50 ms 读取参数，不改写控制指令。
+    # 8. 热量控制：每条指令检查，约每 50 ms 刷新参数。只能降低速度或撤销开火建议。
+    # 0/3/4/5 停火，1 检查余量，2 额外按冷却值限速，达到上限停火，6 按误差调速。
     heat_manager:
-      enable: true
-      debug: true
-      feedback_timeout_ms: 300.0   # 裁判热量数据年龄达到此值即过期，ms
-      warning_ratio: 0.85          # 占用率达到此值告警，260 × 0.85 = 221
+      enable: true                 # 热量模块总开关，关闭时直接沿用误差调速和原开火建议
+      control_feed_rate: true      # 关闭时只监测，不修改指令
+      debug: true                  # 仅控制热量调试话题
+      feedback_timeout_ms: 300.0   # 超时阈值，同时用作剩余整发数的限速计算窗口，ms
+      reserve_heat: 10.0           # 在下一发之外额外预留的热量，初值 1 发，待实测
+      warning_ratio: 0.85          # 达到此比例后额外限制到 floor(每秒冷却值 / 10) 发/s
       model_error_threshold: 10.0  # 冷却基线残差绝对值阈值，含新增热量
       statistics_window_s: 1.0     # 拨弹速度总变差统计窗口，s
 

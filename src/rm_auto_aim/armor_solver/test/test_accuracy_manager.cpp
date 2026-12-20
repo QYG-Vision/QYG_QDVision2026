@@ -96,6 +96,7 @@ namespace {
                 EXPECT_EQ(result->sample_count, 20U);
                 EXPECT_EQ(result->pass_count, 16U);
                 EXPECT_DOUBLE_EQ(result->pass_ratio, 0.8);
+                EXPECT_EQ(manager.feed_rate_hz(100'000'000), 16U);
                 EXPECT_NEAR(result->span_ms, 95.0, 1e-9);
             }
         }
@@ -155,10 +156,42 @@ namespace {
         EXPECT_FALSE(restarted->sample_pass);
     }
 
+    TEST_F(AccuracyTest, maps_only_ready_current_windows_to_integer_rates) {
+        constexpr int64_t START_NS = 100'000'000;
+        EXPECT_EQ(manager.feed_rate_hz(START_NS), 1U);
+        for (int ms = 100; ms < 200; ms += 5) {
+            ASSERT_TRUE(observe(ms));
+            EXPECT_EQ(manager.feed_rate_hz(START_NS), 1U);
+        }
+        ASSERT_TRUE(observe(200));
+        EXPECT_EQ(manager.feed_rate_hz(START_NS), 20U);
+        EXPECT_EQ(manager.feed_rate_hz(0), 1U);
+        EXPECT_EQ(manager.feed_rate_hz(204'000'000), 1U);
+
+        sample.pitch_total_error = 0.01;
+        for (int ms = 205; ms <= 300; ms += 5) {
+            ASSERT_TRUE(observe(ms));
+            if (ms == 250) {
+                EXPECT_EQ(manager.feed_rate_hz(START_NS), 11U);
+            }
+        }
+        EXPECT_EQ(manager.feed_rate_hz(START_NS), 1U);
+    }
+
+    TEST_F(AccuracyTest, drops_rate_when_sample_age_expires_before_receive_timeout) {
+        for (int ms = 100; ms <= 200; ms += 10) {
+            ASSERT_TRUE(observe(ms));
+        }
+        EXPECT_EQ(manager.feed_rate_hz(100'000'000), 20U);
+        EXPECT_FALSE(manager.expire(AccuracyManager::Time {} + 210ms, 249'999'999));
+        EXPECT_TRUE(manager.expire(AccuracyManager::Time {} + 211ms, 250'000'000));
+        EXPECT_EQ(manager.feed_rate_hz(100'000'000), 1U);
+    }
+
     TEST_F(AccuracyTest, expires_at_timeout_without_new_feedback) {
         ASSERT_TRUE(observe(100));
-        EXPECT_FALSE(manager.expire(AccuracyManager::Time {} + 149ms));
-        EXPECT_TRUE(manager.expire(AccuracyManager::Time {} + 150ms));
+        EXPECT_FALSE(manager.expire(AccuracyManager::Time {} + 149ms, 100'000'000));
+        EXPECT_TRUE(manager.expire(AccuracyManager::Time {} + 150ms, 100'000'000));
         const auto fresh = observe(155);
         ASSERT_TRUE(fresh);
         EXPECT_EQ(fresh->sample_count, 1U);

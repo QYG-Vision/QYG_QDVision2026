@@ -18,6 +18,7 @@ void TrackingMonitor::reset() {
     errors_.clear();
     sums_.fill(0.0);
     new_segment_ = true;
+    armor_start_ns_ = 0;
     last_stamp_ = 0;
     last_mcu_ = 0;
 }
@@ -39,6 +40,10 @@ bool TrackingMonitor::record(const rm_interfaces::msg::GimbalCmd& command, int32
     target_id_ = command.id;
     frame_id_ = command.header.frame_id;
     const bool continuous = !plans_.empty();
+    // 规划可能领先实测。即使短暂切板后又切回，也不能沿用上一次的合格率。
+    if (!continuous || plans_.back().armor_index != armor_index) {
+        armor_start_ns_ = stamp;
+    }
     plans_.push_back(
         { stamp,
           command.yaw,

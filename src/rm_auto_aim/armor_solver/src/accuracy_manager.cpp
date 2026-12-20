@@ -28,15 +28,29 @@ void AccuracyManager::reset() {
     pass_count_ = 0;
 }
 
-bool AccuracyManager::expire(Time now) {
+bool AccuracyManager::expire(Time now, int64_t ros_now_ns) {
     if (has_sample()
-        && now - last_received_
-            >= std::chrono::duration<double, std::milli>(config_.feedback_timeout_ms))
+        && (ros_now_ns - samples_.back().stamp_ns >= config_.feedback_timeout_ms * 1e6
+            || now - last_received_
+                >= std::chrono::duration<double, std::milli>(config_.feedback_timeout_ms)))
     {
         reset();
         return true;
     }
     return false;
+}
+
+bool AccuracyManager::window_ready() const {
+    // 左端开区间，裁剪后 span_ms 通常略短于窗口，预热要看本段首个样本。
+    return samples_.size() >= 2
+        && samples_.back().stamp_ns - start_ns_ >= config_.statistics_window_ms * 1e6;
+}
+
+uint8_t AccuracyManager::feed_rate_hz(int64_t armor_start_ns) const {
+    if (!window_ready() || armor_start_ns <= 0 || samples_.back().stamp_ns < armor_start_ns) {
+        return 1;
+    }
+    return static_cast<uint8_t>(1 + std::lround(19.0 * pass_count_ / samples_.size()));
 }
 
 std::optional<rm_interfaces::msg::AccuracyDebug> AccuracyManager::observe(
@@ -57,11 +71,10 @@ std::optional<rm_interfaces::msg::AccuracyDebug> AccuracyManager::observe(
     }
 
     // 采样时间跳变和本机接收中断都不得拼接两个统计窗口。
-    expire(received);
+    expire(received, stamp_ns);
     if (has_sample()
         && (sample.target_id != target_id_ || sample.header.frame_id != frame_id_
-            || armor_index != armor_index_
-            || stamp_ns - samples_.back().stamp_ns >= config_.feedback_timeout_ms * 1e6))
+            || armor_index != armor_index_))
     {
         reset();
     }
@@ -99,8 +112,7 @@ std::optional<rm_interfaces::msg::AccuracyDebug> AccuracyManager::observe(
     msg.sample_count = static_cast<uint32_t>(samples_.size());
     msg.pass_count = pass_count_;
     msg.pass_ratio = static_cast<double>(pass_count_) / msg.sample_count;
-    // 窗口左端开区间，裁剪后 span_ms 通常略短于窗口，预热要看本段首个样本。
-    msg.window_ready = stamp_ns - start_ns_ >= window_ns && samples_.size() >= 2;
+    msg.window_ready = window_ready();
     msg.status = msg.window_ready ? "ready" : "warming_up";
     return msg;
 }

@@ -6,15 +6,42 @@
 namespace qd::auto_aim {
 namespace {
     using Milliseconds = std::chrono::duration<double, std::milli>;
+    constexpr double HEAT_PER_SHOT = 10.0;
+    constexpr uint8_t MAX_RATE_HZ = 20;
 
     /** @brief 检查能否还原样本时间。@return 反馈是否可参与跨帧比较。 */
     bool usable(const HeatFeedback& f) {
         return f.online && f.valid && f.limit > 0 && f.age_ms != UINT16_MAX;
     }
+
+    /**
+     * @brief 按整发余量和预警区冷却速率计算热量上限允许的拨弹速度。
+     * @param s 已校验在线且新鲜的裁判反馈快照。
+     * @param config 包含额外预留热量和反馈超时长度的配置。
+     * @return 最大整数发/s，0 表示应撤销开火建议。
+     */
+    uint8_t rate_limit(const HeatState& s, const HeatConfig& config) {
+        if (s.remaining <= 0.0 || !std::isfinite(config.reserve_heat) || config.reserve_heat < 0.0
+            || !std::isfinite(config.feedback_timeout_ms) || config.feedback_timeout_ms <= 0.0
+            || !std::isfinite(config.warning_ratio))
+        {
+            return 0;
+        }
+        // 不提前计入未来冷却。假设直到超时都没有新反馈，按整个超时窗口分配余量。
+        const double shots = std::floor((s.remaining - config.reserve_heat) / HEAT_PER_SHOT);
+        if (shots < 1.0) {
+            return 0;
+        }
+        double cap = std::floor(shots * 1000.0 / config.feedback_timeout_ms);
+        if (s.ratio >= config.warning_ratio) {
+            cap = std::min(cap, std::floor(s.cooling / HEAT_PER_SHOT));
+        }
+        return static_cast<uint8_t>(std::min<double>(MAX_RATE_HZ, cap));
+    }
 } // namespace
 
 double HeatManager::advance(double heat, unsigned shots, unsigned ticks, double cooling) {
-    return std::max(0.0, heat + 10.0 * shots - ticks * cooling / 10.0);
+    return std::max(0.0, heat + HEAT_PER_SHOT * shots - ticks * cooling / 10.0);
 }
 
 void HeatManager::observe(HeatFeedback f, Time received) {
@@ -42,9 +69,28 @@ void HeatManager::observe(HeatFeedback f, Time received) {
     last_ = f;
 }
 
+HeatCommand HeatManager::apply(
+    bool allowed,
+    uint8_t requested,
+    Time now,
+    const HeatConfig& config
+) {
+    const uint8_t cap =
+        config.control_feed_rate ? snapshot(now, config).speed_limit_hz : MAX_RATE_HZ;
+    HeatCommand result;
+    if (requested > 0) {
+        // 有效参考在串口上最小为 1 发/s，禁止时必须同时撤销开火建议。
+        result.fire_advice = allowed && cap > 0;
+        result.feed_rate_hz = cap > 0 ? std::min(requested, cap) : 1;
+    }
+    record(allowed, requested, result.fire_advice, result.feed_rate_hz, now);
+    return result;
+}
+
 void HeatManager::reset_commands() {
     changes_.clear();
     state_.command_present = state_.violation = false;
+    state_.requested_speed_hz = 0;
     state_.input = state_.output = HeatState::UNKNOWN;
     state_.difference = state_.second_difference = HeatState::UNKNOWN;
     state_.total_variation = 0;
@@ -62,9 +108,11 @@ void HeatManager::record(bool allowed, unsigned input, bool advised, unsigned ou
         }
     }
     state_.command_present = true;
+    state_.requested_speed_hz = static_cast<uint8_t>(std::min<unsigned>(input, MAX_RATE_HZ));
     state_.input = allowed ? input : 0;
     state_.output = effective;
-    state_.violation = advised && (!allowed || output > input || output == 0 || output > 20);
+    state_.violation =
+        advised && (!allowed || output > input || output == 0 || output > MAX_RATE_HZ);
 }
 
 HeatState HeatManager::snapshot(Time now, const HeatConfig& config) {
@@ -79,8 +127,16 @@ HeatState HeatManager::snapshot(Time now, const HeatConfig& config) {
     }
     const auto& f = *last_;
     s.online = f.online;
+    const double elapsed_ms = Milliseconds(now - received_).count();
     if (f.age_ms != UINT16_MAX) {
-        s.age_ms = f.age_ms + Milliseconds(now - received_).count();
+        s.age_ms = f.age_ms + elapsed_ms;
+    }
+    // 裁判离线也需要电控持续确认，不能用断流前的离线标志一直放行。
+    if (elapsed_ms >= config.feedback_timeout_ms) {
+        s.status = HeatStatus::STALE;
+        s.reason = "serial_timeout";
+        s.estimated = s.error = HeatState::UNKNOWN;
+        return s;
     }
     if (!usable(f) || s.age_ms >= config.feedback_timeout_ms) {
         s.status = HeatStatus::INVALID;
@@ -88,13 +144,16 @@ HeatState HeatManager::snapshot(Time now, const HeatConfig& config) {
         if (!f.online) {
             s.status = HeatStatus::OFFLINE;
             s.reason = "offline";
+            // 电控明确上报裁判离线时只看上游误差调速，不沿用上次在线的限速。
+            s.speed_limit_hz = MAX_RATE_HZ;
+        } else if (s.age_ms >= config.feedback_timeout_ms) {
+            // 电控超时会同时清除有效位，年龄已知时优先报告超时。
+            s.status = HeatStatus::STALE;
+            s.reason = "timeout";
         } else if (f.valid && f.limit == 0) {
             s.reason = "zero_limit";
         } else if (f.valid && f.age_ms == UINT16_MAX) {
             s.reason = "unknown_age";
-        } else if (usable(f)) {
-            s.status = HeatStatus::STALE;
-            s.reason = "timeout";
         }
         s.estimated = s.error = HeatState::UNKNOWN;
         return s;
@@ -105,6 +164,7 @@ HeatState HeatManager::snapshot(Time now, const HeatConfig& config) {
     s.cooling = f.cooling;
     s.ratio = s.heat / s.limit;
     s.remaining = s.limit - s.heat;
+    s.speed_limit_hz = rate_limit(s, config);
     if (s.interval_ms >= config.feedback_timeout_ms) {
         s.estimated = s.error = HeatState::UNKNOWN;
     }
@@ -114,7 +174,7 @@ HeatState HeatManager::snapshot(Time now, const HeatConfig& config) {
         s.reason = "over_limit";
     } else if (s.ratio >= config.warning_ratio) {
         s.status = HeatStatus::WARNING;
-        s.reason = "warning_ratio";
+        s.reason = s.remaining == 0.0 ? "at_limit" : "warning_ratio";
     } else {
         s.status = HeatStatus::NORMAL;
         s.reason = "normal";

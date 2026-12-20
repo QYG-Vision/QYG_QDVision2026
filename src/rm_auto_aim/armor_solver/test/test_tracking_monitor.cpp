@@ -162,8 +162,10 @@ namespace {
         };
         EXPECT_FALSE(plan(100, 0));
         EXPECT_TRUE(plan(104, 0));
+        EXPECT_EQ(monitor.armor_start_ns(), 100'000'000);
         EXPECT_TRUE(plan(108, 1));
         EXPECT_TRUE(plan(112, 1));
+        EXPECT_EQ(monitor.armor_start_ns(), 108'000'000);
         ASSERT_TRUE(observe(100));
         const auto before = observe(102);
         ASSERT_TRUE(before);
@@ -179,6 +181,7 @@ namespace {
         // 两次反馈之间切走再切回，也不能沿用之前的窗口。
         EXPECT_TRUE(plan(116, 2));
         EXPECT_TRUE(plan(120, 1));
+        EXPECT_EQ(monitor.armor_start_ns(), 120'000'000);
         const auto returned = observe(120);
         ASSERT_TRUE(returned);
         EXPECT_TRUE(returned->new_segment);

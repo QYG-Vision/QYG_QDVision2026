@@ -170,18 +170,25 @@ private:
     AccuracyManager accuracy_manager_;
     AccuracyConfig accuracy_config_;
     bool accuracy_active_ = false;
+    bool accuracy_debug_ = false;
+    bool control_feed_rate_ = false;
     const char* accuracy_status_ = "no_reference";
     rclcpp::TimerBase::SharedPtr accuracy_timer_;
     rclcpp::Publisher<rm_interfaces::msg::AccuracyDebug>::SharedPtr accuracy_pub_;
 
-    /** @brief 声明热量旁路参数与调试话题。 */
+    /** @brief 初始化热量限速参数与调试话题。 */
     void init_heat_monitor();
     /** @brief 定时刷新参数和状态，即使串口停止也能报告超时。 */
     void publish_heat_debug();
-    /** @brief 记录本次实际发布的控制指令，不回写控制量。 */
-    void observe_command(const rm_interfaces::msg::GimbalCmd& cmd);
+    /**
+     * @brief 按对齐误差请求拨弹速度，再应用热量限制。
+     * @param cmd 待发布指令，写入最终速度，热量不足时撤销开火建议。
+     * @note 持有解算状态锁并处理完本次就绪反馈后调用。
+     */
+    void update_feed_rate(rm_interfaces::msg::GimbalCmd& cmd);
 
     HeatManager heat_manager_;
+    HeatConfig heat_config_;
     bool heat_enabled_ = false;
     rclcpp::TimerBase::SharedPtr heat_timer_;
     rclcpp::Publisher<rm_interfaces::msg::HeatDebug>::SharedPtr heat_pub_;

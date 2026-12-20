@@ -14,7 +14,7 @@ namespace {
         HeatConfig config;
         HeatFeedback f { 130, 260, 30, 0, true, true };
 
-        /** @brief 传入本次反馈。@return 同一时刻的旁路状态。 */
+        /** @brief 传入本次反馈。@return 同一时刻的热量状态。 */
         HeatState observe(HeatManager::Time now = START) {
             monitor.observe(f, now);
             return monitor.snapshot(now, config);
@@ -56,6 +56,127 @@ namespace {
     TEST_F(HeatTest, Offline) {
         f.online = false;
         EXPECT_EQ(observe().status, HeatStatus::OFFLINE);
+    }
+
+    TEST_F(HeatTest, offline_keeps_the_requested_rate_and_upstream_permission) {
+        config.control_feed_rate = true;
+        f.online = false;
+        f.valid = false;
+        f.age_ms = UINT16_MAX;
+        const auto offline = observe();
+        EXPECT_EQ(offline.status, HeatStatus::OFFLINE);
+        EXPECT_FALSE(offline.valid);
+        EXPECT_EQ(offline.speed_limit_hz, 20U);
+        const auto result = monitor.apply(true, 16, START, config);
+        EXPECT_TRUE(result.fire_advice);
+        EXPECT_EQ(result.feed_rate_hz, 16U);
+        const auto denied = monitor.apply(false, 16, START, config);
+        EXPECT_FALSE(denied.fire_advice);
+        EXPECT_EQ(denied.feed_rate_hz, 16U);
+        const auto no_reference = monitor.apply(false, 0, START, config);
+        EXPECT_FALSE(no_reference.fire_advice);
+        EXPECT_EQ(no_reference.feed_rate_hz, 0U);
+    }
+
+    TEST_F(HeatTest, distinguishes_expired_feedback_from_invalid_and_offline) {
+        f.valid = false;
+        f.age_ms = 299;
+        EXPECT_EQ(observe().status, HeatStatus::INVALID);
+        EXPECT_EQ(monitor.snapshot(START + 1ms, config).status, HeatStatus::STALE);
+        f.online = false;
+        f.age_ms = 300;
+        EXPECT_EQ(observe(START + 1ms).status, HeatStatus::OFFLINE);
+    }
+
+    TEST_F(HeatTest, monitoring_only_preserves_upstream_command) {
+        config.control_feed_rate = false;
+        f.heat = 270;
+        observe();
+        const auto result = monitor.apply(true, 15, START, config);
+        EXPECT_TRUE(result.fire_advice);
+        EXPECT_EQ(result.feed_rate_hz, 15U);
+        EXPECT_FALSE(monitor.snapshot(START, config).violation);
+    }
+
+    TEST_F(HeatTest, blocks_missing_invalid_and_stale_feedback_then_recovers) {
+        config.control_feed_rate = true;
+        EXPECT_FALSE(monitor.apply(true, 16, START, config).fire_advice);
+        f.valid = false;
+        observe();
+        EXPECT_FALSE(monitor.apply(true, 16, START, config).fire_advice);
+        f.valid = true;
+        f.age_ms = 90;
+        observe();
+        EXPECT_TRUE(monitor.apply(true, 16, START + 209ms, config).fire_advice);
+        const auto stopped = monitor.apply(true, 16, START + 210ms, config);
+        EXPECT_FALSE(stopped.fire_advice);
+        EXPECT_EQ(stopped.feed_rate_hz, 1U);
+        f.age_ms = 0;
+        observe(START + 211ms);
+        const auto fresh = monitor.apply(true, 16, START + 211ms, config);
+        EXPECT_TRUE(fresh.fire_advice);
+        EXPECT_EQ(fresh.feed_rate_hz, 16U);
+    }
+
+    TEST_F(HeatTest, only_fresh_offline_reports_bypass_heat_control) {
+        config.control_feed_rate = true;
+        f.heat = f.limit;
+        observe();
+        EXPECT_FALSE(monitor.apply(true, 12, START, config).fire_advice);
+        f.online = false;
+        f.age_ms = UINT16_MAX;
+        observe(START + 1ms);
+        EXPECT_TRUE(monitor.apply(true, 12, START + 300ms, config).fire_advice);
+        EXPECT_EQ(monitor.snapshot(START + 301ms, config).status, HeatStatus::STALE);
+        EXPECT_FALSE(monitor.apply(true, 12, START + 301ms, config).fire_advice);
+        f.online = true;
+        EXPECT_EQ(observe(START + 302ms).status, HeatStatus::INVALID);
+        EXPECT_FALSE(monitor.apply(true, 12, START + 302ms, config).fire_advice);
+    }
+
+    TEST_F(HeatTest, normal_checks_whole_shots_and_warning_caps_by_cooling) {
+        config.control_feed_rate = true;
+        f.heat = 220;
+        const auto normal = observe();
+        EXPECT_EQ(normal.status, HeatStatus::NORMAL);
+        EXPECT_EQ(normal.speed_limit_hz, 10U);
+        EXPECT_EQ(monitor.apply(true, 16, START, config).feed_rate_hz, 10U);
+        f.heat = 221;
+        const auto warning = observe(START + 100ms);
+        EXPECT_EQ(warning.status, HeatStatus::WARNING);
+        EXPECT_EQ(warning.speed_limit_hz, 3U);
+        const auto reduced = monitor.apply(true, 16, START + 100ms, config);
+        EXPECT_TRUE(reduced.fire_advice);
+        EXPECT_EQ(reduced.feed_rate_hz, 3U);
+        const auto stats = monitor.snapshot(START + 100ms, config);
+        EXPECT_EQ(stats.input, 16);
+        EXPECT_EQ(stats.output, 3);
+        EXPECT_FALSE(stats.violation);
+        EXPECT_EQ(monitor.apply(true, 2, START + 101ms, config).feed_rate_hz, 2U);
+        EXPECT_FALSE(monitor.apply(false, 16, START + 102ms, config).fire_advice);
+        const auto denied = monitor.snapshot(START + 102ms, config);
+        EXPECT_EQ(denied.requested_speed_hz, 16U);
+        EXPECT_EQ(denied.input, 0);
+        EXPECT_EQ(denied.output, 0);
+    }
+
+    TEST_F(HeatTest, stops_at_reserve_limit_and_overheat) {
+        config.control_feed_rate = true;
+        f.heat = 240;
+        observe();
+        EXPECT_TRUE(monitor.apply(true, 20, START, config).fire_advice);
+        for (const auto heat: { 241, 260, 261 }) {
+            f.heat = heat;
+            EXPECT_EQ(observe().speed_limit_hz, 0U);
+            const auto result = monitor.apply(true, 20, START, config);
+            EXPECT_FALSE(result.fire_advice);
+            EXPECT_EQ(result.feed_rate_hz, 1U);
+            EXPECT_EQ(monitor.snapshot(START, config).output, 0);
+        }
+        f.heat = 221;
+        f.cooling = 0;
+        observe();
+        EXPECT_FALSE(monitor.apply(true, 20, START, config).fire_advice);
     }
 
     TEST_F(HeatTest, InvalidFeedback) {

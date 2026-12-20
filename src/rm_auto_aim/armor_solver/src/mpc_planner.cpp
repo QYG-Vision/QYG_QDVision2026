@@ -192,7 +192,7 @@ bool Solver::plan_mpc(const rm_interfaces::msg::Target& target,
         switch_begin, switch_end, [](int lhs, int rhs) { return lhs != rhs; }
     ) != switch_end;
     command.fire_advice = planning_error < fire_thresh_ && !switching_armor;
-    // 实际反馈仅用于误差诊断，不作为规划或开火门槛。
+    // 此处的未对时角差只供诊断，节点另用对齐后的角差调速。
     if (feedback_) {
         command.yaw_diff = std::remainder(command.yaw - feedback_->yaw, 2.0 * M_PI);
         command.pitch_diff = command.pitch - feedback_->pitch;
