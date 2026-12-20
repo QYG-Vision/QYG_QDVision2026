@@ -4,9 +4,9 @@
     child_frame_id: gimbal_link
     # 姿态时间校正（秒）：反馈与云台 TF 时间 = MCU 同步时间 + 此值，正值向未来移动。
     # 影响图像时刻的 TF 查询、PnP 世界坐标和跟踪误差对齐，不修改图像时间或增加等待。
-    # +0.012 是历史值，须独立核对相机与 IMU 的时间基准；已对齐且无残差时用 0。
+    # 本次标定按图像时间减 0.016 秒查询姿态，等价于将姿态时间戳加 0.016 秒。
     # 不由 /armor_solver/latency_debug 推算，不重复扣减姿态年龄。
-    timestamp_offset: 0.012
+    timestamp_offset: 0.016
     max_timestamp_age: 0.200
     port_name: "/dev/ttyVISION0"  # 电控第二路 CDC 接口的固定视觉串口别名
     # 哨兵大端协议：视觉发送 40 字节、电控反馈 45 字节，0xFE 帧头
