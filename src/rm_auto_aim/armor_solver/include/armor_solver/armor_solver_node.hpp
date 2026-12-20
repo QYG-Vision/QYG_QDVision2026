@@ -44,6 +44,7 @@
 #include <thread>
 #include <vector>
 // project
+#include "armor_solver/accuracy_manager.hpp"
 #include "armor_solver/armor_solver.hpp"
 #include "armor_solver/armor_tracker.hpp"
 // #include "armor_solver/solveYawPnP.hpp"
@@ -149,6 +150,30 @@ private:
     rclcpp::Publisher<rm_interfaces::msg::Armors>::SharedPtr armors_pub_;
     rclcpp::Publisher<rm_interfaces::msg::Target>::SharedPtr target_pub_;
     rclcpp::Publisher<rm_interfaces::msg::GimbalCmd>::SharedPtr gimbal_pub_;
+    /**
+     * @brief 为在线可调的监测参数声明闭区间约束。
+     * @param name ROS 参数名。
+     * @param value 默认值，单位与上下界一致。
+     * @param low 最小允许值。
+     * @param high 最大允许值。
+     */
+    void declare_bounded(const char* name, double value, double low, double high);
+    /** @brief 声明全局瞄准误差参数、按需调试话题和断流检查定时器。 */
+    void init_accuracy_monitor();
+    /** @brief 刷新在线参数，等待匹配或反馈过期时发布无效状态。 */
+    void refresh_accuracy_monitor();
+    /** @brief 在状态锁内清除对齐历史、待处理反馈和合格率窗口。 */
+    void reset_tracking_monitor();
+    /** @brief 在状态锁内处理已就绪的反馈，分别发布跟踪和瞄准误差诊断。 */
+    void publish_aligned_feedback();
+
+    AccuracyManager accuracy_manager_;
+    AccuracyConfig accuracy_config_;
+    bool accuracy_active_ = false;
+    const char* accuracy_status_ = "no_reference";
+    rclcpp::TimerBase::SharedPtr accuracy_timer_;
+    rclcpp::Publisher<rm_interfaces::msg::AccuracyDebug>::SharedPtr accuracy_pub_;
+
     /** @brief 声明热量旁路参数与调试话题。 */
     void init_heat_monitor();
     /** @brief 定时刷新参数和状态，即使串口停止也能报告超时。 */

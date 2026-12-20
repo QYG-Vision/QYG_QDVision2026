@@ -133,5 +133,82 @@ namespace {
         monitor.reset();
         EXPECT_FALSE(observe(50));
     }
+
+    TEST_F(MonitorTest, aligns_distance_without_requiring_velocity_or_tracking_subscribers) {
+        cmd.distance = 4.0;
+        cmd.exp_yaw = M_PI - 0.01;
+        record(100);
+        cmd.distance = 6.0;
+        cmd.exp_yaw = -M_PI + 0.01;
+        record(104);
+        feedback.yaw = -M_PI;
+        feedback.yaw_actual_vel_rad_s = std::numeric_limits<float>::quiet_NaN();
+        feedback.header.stamp = rclcpp::Time(102'000'000);
+        monitor.enqueue(feedback, {});
+        const auto result = monitor.next(false);
+        ASSERT_TRUE(result);
+        EXPECT_DOUBLE_EQ(result->distance_m, 5.0);
+        EXPECT_NEAR(result->sample.yaw_total_error, 0.0, 1e-6);
+        EXPECT_FALSE(result->tracking_valid);
+        const auto missing_rate = observe(103);
+        ASSERT_TRUE(missing_rate);
+        EXPECT_FALSE(missing_rate->tracking_valid);
+    }
+
+    TEST_F(MonitorTest, splits_statistics_at_feedback_time_and_skips_cross_plate_interpolation) {
+        const auto plan = [this](int ms, int index) {
+            cmd.header.stamp = rclcpp::Time(ms * 1'000'000LL);
+            return monitor.record(cmd, index);
+        };
+        EXPECT_FALSE(plan(100, 0));
+        EXPECT_TRUE(plan(104, 0));
+        EXPECT_TRUE(plan(108, 1));
+        EXPECT_TRUE(plan(112, 1));
+        ASSERT_TRUE(observe(100));
+        const auto before = observe(102);
+        ASSERT_TRUE(before);
+        EXPECT_FALSE(before->new_segment);
+        EXPECT_EQ(before->armor_index, 0);
+        EXPECT_EQ(before->stats.sample_count, 2U);
+        EXPECT_FALSE(observe(106));
+        const auto after = observe(108);
+        ASSERT_TRUE(after);
+        EXPECT_TRUE(after->new_segment);
+        EXPECT_EQ(after->armor_index, 1);
+        EXPECT_EQ(after->stats.sample_count, 1U);
+        // 两次反馈之间切走再切回，也不能沿用之前的窗口。
+        EXPECT_TRUE(plan(116, 2));
+        EXPECT_TRUE(plan(120, 1));
+        const auto returned = observe(120);
+        ASSERT_TRUE(returned);
+        EXPECT_TRUE(returned->new_segment);
+        EXPECT_EQ(returned->stats.sample_count, 1U);
+    }
+
+    TEST_F(MonitorTest, waits_for_next_plan_without_extrapolating_or_reusing_stale_feedback) {
+        using namespace std::chrono_literals;
+        const auto received = TrackingMonitor::Time {} + 100ms;
+        cmd.distance = 3.0;
+        record(100);
+        feedback.header.stamp = rclcpp::Time(102'000'000);
+        monitor.enqueue(feedback, received);
+        monitor.enqueue(feedback, received + 1ms);
+        EXPECT_FALSE(monitor.next(true));
+        cmd.distance = 5.0;
+        record(104);
+        const auto result = monitor.next(true);
+        ASSERT_TRUE(result);
+        EXPECT_DOUBLE_EQ(result->distance_m, 4.0);
+        EXPECT_EQ(result->received, received);
+        EXPECT_FALSE(monitor.next(true));
+
+        feedback.header.stamp = rclcpp::Time(106'000'000);
+        monitor.enqueue(feedback, received + 4ms);
+        cmd.reference_valid = false;
+        record(108);
+        cmd.reference_valid = true;
+        record(112);
+        EXPECT_FALSE(monitor.next(true));
+    }
 } // namespace
 } // namespace qd::auto_aim

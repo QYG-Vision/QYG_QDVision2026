@@ -81,6 +81,7 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
     FYT_REGISTER_LOGGER("armor_solver", "qd2026-log", INFO);
     FYT_INFO("armor_solver", "Starting ArmorSolverNode!");
 
+    init_accuracy_monitor();
     init_heat_monitor();
 
     // Tracker 初始化参数
@@ -206,7 +207,7 @@ void ArmorSolverNode::timerCallback() {
     enable_ = state_machine_.shouldDetect();
     if (!enable_) {
         std::lock_guard<std::mutex> lock(solver_state_mutex_);
-        tracking_monitor_.reset();
+        reset_tracking_monitor();
         heat_manager_.reset_commands();
         return;
     }
@@ -229,7 +230,7 @@ void ArmorSolverNode::timerCallback() {
 
     // If target never detected
     if (armor_target_.header.frame_id.empty()) {
-        tracking_monitor_.reset();
+        reset_tracking_monitor();
         observe_command(control_msg);
         gimbal_pub_->publish(std::make_unique<rm_interfaces::msg::GimbalCmd>(std::move(control_msg))
         );
@@ -284,11 +285,17 @@ void ArmorSolverNode::timerCallback() {
         }
     }
 
-    if (tracking_debug_pub_->get_subscription_count() > 0
-        || tracking_rmse_pub_->get_subscription_count() > 0) {
-        tracking_monitor_.record(control_msg);
+    if (control_msg.reference_valid
+        && (accuracy_active_ || tracking_debug_pub_->get_subscription_count() > 0
+            || tracking_rmse_pub_->get_subscription_count() > 0))
+    {
+        const auto index = solver_->get_mpc_debug().selected_armor_index;
+        if (!tracking_monitor_.record(control_msg, index)) {
+            accuracy_manager_.reset();
+            accuracy_status_ = "waiting_feedback";
+        }
     } else {
-        tracking_monitor_.reset();
+        reset_tracking_monitor();
     }
 
     if (mpc_debug_pub_->get_subscription_count() > 0) {
@@ -333,6 +340,7 @@ void ArmorSolverNode::timerCallback() {
 
     observe_command(control_msg);
     gimbal_pub_->publish(std::make_unique<rm_interfaces::msg::GimbalCmd>(std::move(control_msg)));
+    publish_aligned_feedback();
 }
 
 /**
@@ -1089,32 +1097,159 @@ void ArmorSolverNode::serialCallback(
     }
     solver_->update_bullet_speed(bullet_speed);
     solver_->update_feedback(*serial_data);
-    if (const auto result = tracking_monitor_.observe(*serial_data)) {
-        if (tracking_debug_pub_->get_subscription_count() > 0) {
+    tracking_monitor_.enqueue(*serial_data, received);
+    publish_aligned_feedback();
+}
+
+void ArmorSolverNode::reset_tracking_monitor() {
+    tracking_monitor_.reset();
+    accuracy_manager_.reset();
+    accuracy_status_ = "no_reference";
+}
+
+void ArmorSolverNode::publish_aligned_feedback() {
+    if (!tracking_monitor_.has_ready_feedback()) {
+        return;
+    }
+    const bool debug = tracking_debug_pub_->get_subscription_count() > 0;
+    const bool rmse = tracking_rmse_pub_->get_subscription_count() > 0;
+    while (const auto result = tracking_monitor_.next(debug || rmse)) {
+        if (debug && result->tracking_valid) {
             tracking_debug_pub_->publish(result->sample);
         }
-        if (tracking_rmse_pub_->get_subscription_count() > 0) {
+        if (rmse && result->tracking_valid) {
             tracking_rmse_pub_->publish(result->stats);
         }
+        if (!accuracy_active_) {
+            continue;
+        }
+        if (result->new_segment) {
+            accuracy_manager_.reset();
+        }
+        accuracy_status_ = "waiting_feedback";
+        const auto sample_ns = rclcpp::Time(result->sample.header.stamp).nanoseconds();
+        const auto age_ns = now().nanoseconds() - sample_ns;
+        if (age_ns >= accuracy_config_.feedback_timeout_ms * 1e6
+            || std::chrono::steady_clock::now() - result->received
+                >= std::chrono::duration<double, std::milli>(accuracy_config_.feedback_timeout_ms))
+        {
+            continue;
+        }
+        if (const auto msg = accuracy_manager_.observe(
+                result->sample,
+                result->distance_m,
+                result->armor_index,
+                result->received
+            ))
+        {
+            accuracy_pub_->publish(*msg);
+        }
     }
+}
+
+void ArmorSolverNode::declare_bounded(const char* name, double value, double low, double high) {
+    rcl_interfaces::msg::ParameterDescriptor descriptor;
+    descriptor.floating_point_range.resize(1);
+    auto& range = descriptor.floating_point_range.front();
+    range.from_value = low;
+    range.to_value = high;
+    declare_parameter(name, value, descriptor);
+}
+
+void ArmorSolverNode::init_accuracy_monitor() {
+    declare_parameter("accuracy_manager.enable", true);
+    declare_parameter("accuracy_manager.debug", true);
+    const auto& defaults = accuracy_config_;
+    declare_bounded(
+        "accuracy_manager.horizontal_tolerance_mm",
+        defaults.horizontal_tolerance_mm,
+        0.01,
+        10000.0
+    );
+    declare_bounded(
+        "accuracy_manager.vertical_tolerance_mm",
+        defaults.vertical_tolerance_mm,
+        0.01,
+        10000.0
+    );
+    declare_bounded(
+        "accuracy_manager.statistics_window_ms",
+        defaults.statistics_window_ms,
+        1.0,
+        60000.0
+    );
+    declare_bounded(
+        "accuracy_manager.feedback_timeout_ms",
+        defaults.feedback_timeout_ms,
+        1.0,
+        60000.0
+    );
+    accuracy_pub_ = create_publisher<rm_interfaces::msg::AccuracyDebug>(
+        "armor_solver/accuracy_debug",
+        rclcpp::SensorDataQoS()
+    );
+    accuracy_timer_ = create_wall_timer(
+        std::chrono::milliseconds(50),
+        std::bind(&ArmorSolverNode::refresh_accuracy_monitor, this)
+    );
+}
+
+void ArmorSolverNode::refresh_accuracy_monitor() {
+    const auto params = get_parameters(
+        { "accuracy_manager.enable",
+          "accuracy_manager.debug",
+          "accuracy_manager.horizontal_tolerance_mm",
+          "accuracy_manager.vertical_tolerance_mm",
+          "accuracy_manager.statistics_window_ms",
+          "accuracy_manager.feedback_timeout_ms" }
+    );
+    const AccuracyConfig config { params[2].as_double(),
+                                  params[3].as_double(),
+                                  params[4].as_double(),
+                                  params[5].as_double() };
+    std::lock_guard<std::mutex> lock(solver_state_mutex_);
+    accuracy_active_ = params[0].as_bool() && params[1].as_bool()
+        && accuracy_pub_->get_subscription_count() > 0 && accuracy_manager_.configure(config);
+    if (!accuracy_active_) {
+        accuracy_manager_.reset();
+        return;
+    }
+    accuracy_config_ = config;
+    if (accuracy_manager_.expire(std::chrono::steady_clock::now())) {
+        accuracy_status_ = "feedback_timeout";
+    }
+    if (accuracy_manager_.has_sample()) {
+        return;
+    }
+    // 没有有效样本时也要覆盖可视化工具中的上次读数，不能把无数据画成 0%。
+    rm_interfaces::msg::AccuracyDebug msg;
+    msg.header.stamp = now();
+    msg.header.frame_id = target_frame_;
+    msg.status = accuracy_status_;
+    msg.statistics_window_ms = config.statistics_window_ms;
+    const double missing = std::numeric_limits<double>::quiet_NaN();
+    msg.distance_m = missing;
+    msg.yaw_total_error = missing;
+    msg.pitch_total_error = missing;
+    msg.yaw_threshold_rad = missing;
+    msg.pitch_threshold_rad = missing;
+    msg.pass_ratio = missing;
+    accuracy_pub_->publish(msg);
 }
 
 void ArmorSolverNode::init_heat_monitor() {
     heat_enabled_ = declare_parameter("heat_manager.enable", true);
     declare_parameter("heat_manager.debug", true);
     const HeatConfig defaults;
-    const auto bounded = [this](const char* name, double value, double low, double high) {
-        rcl_interfaces::msg::ParameterDescriptor descriptor;
-        descriptor.floating_point_range.resize(1);
-        auto& range = descriptor.floating_point_range.front();
-        range.from_value = low;
-        range.to_value = high;
-        declare_parameter(name, value, descriptor);
-    };
-    bounded("heat_manager.feedback_timeout_ms", defaults.feedback_timeout_ms, 1.0, 65534.0);
-    bounded("heat_manager.warning_ratio", defaults.warning_ratio, 0.0, 1.0);
-    bounded("heat_manager.model_error_threshold", defaults.model_error_threshold, 0.01, 65535.0);
-    bounded("heat_manager.statistics_window_s", defaults.statistics_window_s, 0.01, 60.0);
+    declare_bounded("heat_manager.feedback_timeout_ms", defaults.feedback_timeout_ms, 1.0, 65534.0);
+    declare_bounded("heat_manager.warning_ratio", defaults.warning_ratio, 0.0, 1.0);
+    declare_bounded(
+        "heat_manager.model_error_threshold",
+        defaults.model_error_threshold,
+        0.01,
+        65535.0
+    );
+    declare_bounded("heat_manager.statistics_window_s", defaults.statistics_window_s, 0.01, 60.0);
     heat_pub_ = create_publisher<rm_interfaces::msg::HeatDebug>(
         "armor_solver/heat_debug", rclcpp::SensorDataQoS()
     );

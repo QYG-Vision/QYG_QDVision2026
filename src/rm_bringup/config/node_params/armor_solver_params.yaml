@@ -1,42 +1,28 @@
 /**:
   ros__parameters:
-    # 热量旁路监测，支持 ros2 param set，约每 50 ms 读取一次，不改写控制指令。
-    heat_manager:
-      enable: true
-      debug: true
-      feedback_timeout_ms: 300.0   # 已知数据年龄达到此值即过期
-      warning_ratio: 0.85          # 占用率达到此值告警，260 × 0.85 = 221
-      model_error_threshold: 10.0  # 冷却基线残差绝对值阈值，含新增热量
-      statistics_window_s: 1.0     # 速度总变差统计时长，秒
+    # 1. 观测处理：将装甲板变换到目标坐标系，过滤远处观测，再优化装甲板朝向。
+    target_frame: odom            # 跟踪与解算的参考坐标系
+    gimble_frame: gimbal_link     # 云台坐标系
+    max_armor_distance: 10.0      # 装甲板到目标坐标系原点的最大空间距离，m
+    enable_solveYawPnp: true      # 启用装甲板 yaw 优化
 
-    # 赛前按实测装填量（发）填写。750 仅为占位值，未实测前不可用于余量统计。
-    resource_monitor:
-      initial_loaded_count: 750
-      initial_loaded_count_verified: false
-
-    # compressed_image_transport 的正确参数名
-    armor_solver.result_img.compressed.jpeg_quality: 50
-
-    target_frame: odom
-    gimble_frame: gimbal_link
-    max_armor_distance: 10.0
-    enable_solveYawPnp: true
-
+    # 2. 整车 EKF：每帧先预测，再按匹配结果逐板更新。
     ekf:
       lmtd_top_model:
-        q_pos_v: 100.0
-        q_orientation_yaw_v: 400.0
-        single_armor_r_scale: 100.0
+        q_pos_v: 100.0               # 三轴平移加速度噪声方差，(m/s²)²
+        q_orientation_yaw_v: 400.0   # 自转角加速度噪声方差，(rad/s²)²
+        single_armor_r_scale: 100.0  # 匹配前同 ID 仅一块板时，观测协方差 R 的倍率，≥ 1
 
+    # 3. 观测匹配与跟踪状态：按预测板位筛选观测，再更新跟踪状态。
     tracker:
-      max_match_distance: 0.5
-      max_match_yaw_diff: 0.7
-      tracking_thres: 2
-      lost_time_thres: 0.3
-      filter_reset_dt_thres: 1.0
+      max_match_distance: 0.5      # 观测板与预测板的最大空间距离，m
+      max_match_yaw_diff: 0.7      # 观测板与预测板的最大朝向差，rad
+      tracking_thres: 2            # 连续匹配帧数超过此值后进入稳定跟踪
+      lost_time_thres: 0.3         # 暂时丢失的容许时长，s，按帧间隔换算为帧数
+      filter_reset_dt_thres: 1.0   # 图像帧间隔超过此值时重新初始化跟踪器，s
 
     solver:
-      use_ballistic_compensation: true
+      # 4. 目标外推：先核对延迟，再调弹道和手动补偿。
       # 固定预估（秒）：开始解算 → PC 串口成功提交完整指令。0.08 是历史值，待实测核对。
       # 用 /armor_solver/latency_debug 的 solve_to_send_mean_ms / 1000 作人工标定参考。
       # 同时影响目标预测与指令参考时间戳，监测不回写。图像年龄已逐帧计算，勿重复相加。
@@ -46,27 +32,54 @@
       # 默认 0，无独立标定依据时保持关闭，不填图像年龄或总延迟。
       additional_prediction_time: 0.00
 
-      compensator_type: "ceres"
-      resistance: 0.022928514188
-
-      mpc:
-        position_weight: 9000000.0
-        velocity_weight: 0.0
-        acceleration_weight: 1.0
-
-        fire_thresh: 0.003
-        armor_switch_guard_time: 0.05
-
-        yaw:
-          max_acceleration: 60.0
-
-        pitch:
-          max_acceleration: 100.0
-
-        # 高级求解参数
-        max_iterations: 10
+      # 5. 弹道解算与手动补偿：先根据弹速求解弹道，再修正参考角。
+      use_ballistic_compensation: true
+      compensator_type: "ceres"  # 弹道模型，可选 ideal、resistance、ceres
+      resistance: 0.022928514188  # 当前 ceres 模型的线性阻力系数，1/s
 
       # 水平距离 [下限, 上限) m、高度 [下限, 上限) m、Pitch 补偿 (°)、Yaw 补偿 (°)。
       angle_offset:
         - "0.01 3.0 -3.0 3.0 1.5 0.0"
         - "3.0 6.0 -3.0 3.0 2.3 0.6"
+
+      # 6. MPC 规划与现有开火建议。修改本组参数后重启节点。
+      mpc:
+        position_weight: 9000000.0  # 角度跟踪误差权重
+        velocity_weight: 0.0        # 角速度跟踪误差权重
+        acceleration_weight: 1.0    # 角加速度代价权重
+
+        yaw:
+          max_acceleration: 60.0    # yaw 角加速度上限，rad/s²
+        pitch:
+          max_acceleration: 100.0   # pitch 角加速度上限，rad/s²
+        max_iterations: 10          # 单轴求解最大迭代次数
+
+        fire_thresh: 0.003             # 开火采样点的两轴规划误差范数阈值，rad
+        armor_switch_guard_time: 0.05  # 开火采样点前、后各自的切板保护时长，s
+
+    # 7. 全局误差旁路监测：对齐参考角与实测角，统计两轴同时合格的样本占比。
+    # 按距离将全局单边容差换算为角度。初始值待实测，约每 50 ms 读取参数，不改写控制指令。
+    accuracy_manager:
+      enable: true
+      debug: true
+      horizontal_tolerance_mm: 40.0  # yaw 水平单边容差，mm
+      vertical_tolerance_mm: 20.0    # pitch 垂直单边容差，mm
+      statistics_window_ms: 100.0    # 瞄准合格率统计窗口，ms
+      feedback_timeout_ms: 50.0      # 云台反馈超时时长，ms
+
+    # 8. 热量旁路监测：支持 ros2 param set，约每 50 ms 读取参数，不改写控制指令。
+    heat_manager:
+      enable: true
+      debug: true
+      feedback_timeout_ms: 300.0   # 裁判热量数据年龄达到此值即过期，ms
+      warning_ratio: 0.85          # 占用率达到此值告警，260 × 0.85 = 221
+      model_error_threshold: 10.0  # 冷却基线残差绝对值阈值，含新增热量
+      statistics_window_s: 1.0     # 拨弹速度总变差统计窗口，s
+
+    # 9. 资源记录：赛前按实测装填量（发）填写。750 仅为占位值，未实测前不可用于余量统计。
+    resource_monitor:
+      initial_loaded_count: 750
+      initial_loaded_count_verified: false
+
+    # 10. 调试图像输出：compressed_image_transport 的 JPEG 压缩质量。
+    armor_solver.result_img.compressed.jpeg_quality: 50

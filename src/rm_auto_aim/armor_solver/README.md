@@ -16,6 +16,7 @@
 * `armor_solver/mpc_detail` (`rm_interfaces/msg/MpcDebug`) - 原完整窗口及求解诊断，按需订阅
 * `armor_solver/tracking_debug` (`rm_interfaces/msg/TrackingDebug`) - 对齐到反馈时刻的角度、位置误差和角速度误差
 * `armor_solver/tracking_rmse` (`rm_interfaces/msg/TrackingRmse`) - 最近一秒的分轴 RMSE、样本数和覆盖时长
+* `armor_solver/accuracy_debug` (`rm_interfaces/msg/AccuracyDebug`) - 当前两轴瞄准误差、随距离变化的角度容差和窗口合格率
 * `armor_solver/target` (`rm_interfaces/msg/Target`) - 整车估计的状态
 * `armor_solver/measurement` (`rm_interfaces/msg/Measurement`) - EKF的输入观测量
 * `armor_solver/ekf_update_debug` (`rm_interfaces/msg/EkfUpdateDebug`) - 每次整车 EKF
@@ -54,9 +55,32 @@ Foxglove 订阅 `/armor_solver/latency_debug`（`rm_interfaces/msg/LatencyDebug`
 
 * plan_error 表示参考减规划，error 表示规划减实测，total_error 表示参考减实测。Yaw 用最短角差。
 * 仅使用同一目标和坐标系的连续有效规划。按指令 header 时间在相邻中点间线性插值，Yaw 沿最短弧插值，不外推。精确命中时 plan_gap_ms 为 0。诊断假定两端时间和角度约定一致，不校正硬件延迟。
-* 规划间隔超过 20 ms、规划时间倒退、规划失效、目标或坐标系变化、退出自瞄或两条 tracking 话题都无人订阅时清空历史。无匹配、无效姿态、串口时间回退到 PC 接收时刻、重复或乱序反馈不生成误差样本。
+* 规划间隔超过 20 ms、规划时间倒退、规划失效、目标或坐标系变化、退出自瞄或跟踪和合格率诊断都无需数据时清空历史。反馈领先最新规划不超过 20 ms 时可等待后续规划，最多保留 64 条。无匹配、无效姿态、时间戳回退到 PC 接收时刻、重复或乱序反馈不生成误差样本。
+* 同一辆车切板时不在两块板之间插值。反馈采样时刻越过切板点后重新统计，提前生成的未来切板规划不会中断当前板的统计。
 * 每个有效反馈等权，窗口为 (t - 1 s, t]。sample_count 和 span_ms 指示实际覆盖。只订阅 RMSE 也能独立统计。停更时旧值不能当作新样本。
 * 仅供诊断，不参与规划与控制。需要整段轨迹时另订阅 mpc_detail。
+
+### 全局瞄准误差与合格率
+
+在 Foxglove 中单独订阅 `/armor_solver/accuracy_debug`（SensorDataQoS）即可。
+节点约每 50 ms 检查 `accuracy_manager` 参数和订阅情况。仅在 `enable`、`debug` 都为真且有订阅时统计。
+该话题只评价云台指向的跟随精度，实际落点还受目标预测、标定和弹道等影响。开火建议与拨弹速度保持原逻辑。
+
+1. 先核对延迟和角度方向，独立标定 `solver.angle_offset` 六列补偿表。保持补偿量固定后再调全局容差。
+2. 查看同一反馈时刻的 `yaw_total_error`、`pitch_total_error`（参考减实测，rad）和 `distance_m`。
+   距离取相邻规划中点的预测装甲板三维距离，按对齐角度时使用的时间比例插值。
+3. `horizontal_tolerance_mm`、`vertical_tolerance_mm` 分别是所有距离共用的水平、垂直单边容差。
+   每轴角度上限为 `atan2(单边容差毫米值 × 0.001, distance_m)`。两轴误差绝对值均不超过各自上限时
+   `sample_pass=true`。速度不参与判断。示例配置 40 mm、20 mm 和各时间参数都需实测确认。
+4. `statistics_window_ms` 控制窗口 (t − W, t]。每条有效反馈等权，`pass_ratio = pass_count / sample_count`。
+   例如 20 条中 16 条合格时为 0.8。先看 `sample_valid` 和 `window_ready`，再比较合格率。
+   `warming_up` 时为暂算值。连续统计满一窗且窗内至少有两个样本才进入 `ready`。
+5. 换目标、切板、规划中断、停止监测或在线改变数值参数会清空窗口。`feedback_timeout_ms` 限制
+   反馈采样年龄及有效反馈间隔。没有有效样本时按约 20 Hz 报告 `no_reference`、`waiting_feedback`
+   或 `feedback_timeout`，此时 `sample_valid=false`、`pass_ratio=NaN`。有效的 0 表示窗口内全部未通过。
+
+在线调整时使用 `ros2 param set /armor_solver accuracy_manager.horizontal_tolerance_mm 40.0`
+这样的浮点参数命令。调参只改变统计，不改写角度补偿或控制指令。
 
 ### 订阅话题
 

@@ -28,6 +28,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/MpcSummary.msg"
   "msg/TrackingDebug.msg"
   "msg/TrackingRmse.msg"
+  "msg/AccuracyDebug.msg"
   "msg/ChassisCmd.msg"
   "msg/DebugLight.msg"
   "msg/DebugLights.msg"
