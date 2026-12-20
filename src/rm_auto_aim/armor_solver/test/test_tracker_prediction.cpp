@@ -63,6 +63,34 @@ namespace {
             return frame;
         }
 
+        /**
+         * @brief 构造奇数板高 6 cm、半径大 3 cm 的双板帧，交替交换输入顺序。
+         * @param tick 从 1 开始的 10 ms 帧序号。
+         * @return 带有可辨识结构的观测。
+         */
+        Tracker::Armors::SharedPtr asymmetric_pair(int tick) {
+            auto frame = moving_pair(tick);
+            frame->armors.back().pose.position.z += 0.06;
+            frame->armors.back().pose.position.y -= 0.03;
+            if (tick % 2 == 0) {
+                std::swap(frame->armors.front(), frame->armors.back());
+            }
+            return frame;
+        }
+
+        /** @brief 用六帧不同输入顺序的双板建立可信结构。 */
+        void learn_asymmetric_pair() {
+            tracker_->ekf->setPredictFunc(Predict { 0.01 });
+            tracker_->target_state(7) = 0.0;
+            tracker_->ekf->setState(tracker_->target_state);
+            for (int tick = 1; tick <= 6; ++tick) {
+                tracker_->update(asymmetric_pair(tick));
+            }
+            EXPECT_NEAR(tracker_->target_state(8), 0.26, 1e-8);
+            EXPECT_NEAR(tracker_->target_state(9), 0.03, 1e-8);
+            EXPECT_NEAR(tracker_->target_state(10), 0.06, 1e-8);
+        }
+
         /** @brief 用两帧正常联合更新建立历史，再注入车心漂移和残余自转速度。 */
         void prepare_drift() {
             tracker_->ekf->setPredictFunc(Predict { 0.01 });
@@ -227,6 +255,64 @@ namespace {
         tracker_->update(initial_frame_);
 
         EXPECT_TRUE(tracker_->target_state.isApprox(initial_target, 1e-10));
+        EXPECT_EQ(tracker_->tracker_state, TrackerState::TRACKING);
+    }
+
+    TEST_F(TrackerPredictionTest, refreshes_drift_inside_normal_association_gate) {
+        learn_asymmetric_pair();
+        tracker_->target_state(0) += 0.20;
+        tracker_->target_state(4) += 0.06;
+        tracker_->ekf->setState(tracker_->target_state);
+        tracker_->collect_ekf_update_debug = true;
+        tracker_->update(asymmetric_pair(7));
+        EXPECT_TRUE(tracker_->ekf_update_debug_records.empty());
+        EXPECT_EQ(tracker_->tracker_state, TrackerState::TRACKING);
+        tracker_->update(asymmetric_pair(8));
+        EXPECT_TRUE(tracker_->geometry_recovered);
+        EXPECT_NEAR(tracker_->target_state(0), 2.34, 1e-8);
+        EXPECT_NEAR(tracker_->target_state(4), 0.20, 1e-8);
+        EXPECT_NEAR(tracker_->target_state(10), 0.06, 1e-8);
+    }
+
+    TEST_F(TrackerPredictionTest, corrects_swapped_groups_without_waiting_for_lost) {
+        learn_asymmetric_pair();
+        tracker_->target_state(6) = M_PI / 2.0;
+        tracker_->ekf->setState(tracker_->target_state);
+        tracker_->update(asymmetric_pair(7));
+        tracker_->update(asymmetric_pair(8));
+        EXPECT_TRUE(tracker_->geometry_recovered);
+        EXPECT_NEAR(tracker_->target_state(6), 0.0, 1e-8);
+        EXPECT_EQ(tracker_->tracker_state, TrackerState::TRACKING);
+    }
+
+    TEST_F(TrackerPredictionTest, rejects_wrong_height_on_single_and_fallback) {
+        learn_asymmetric_pair();
+        tracker_->collect_ekf_update_debug = true;
+        auto frame = asymmetric_pair(7);
+        frame->armors.resize(1);
+        frame->armors.front().pose.position.z += 0.06;
+        tracker_->update(frame);
+        EXPECT_TRUE(tracker_->ekf_update_debug_records.empty());
+        frame->header.stamp.nanosec += 10000000;
+        const auto duplicate = frame->armors.front();
+        frame->armors.push_back(duplicate);
+        tracker_->update(frame);
+        EXPECT_TRUE(tracker_->ekf_update_debug_records.empty());
+        EXPECT_NEAR(tracker_->target_state(10), 0.06, 1e-8);
+    }
+
+    TEST_F(TrackerPredictionTest, retains_shape_but_rebuilds_motion_after_gap) {
+        learn_asymmetric_pair();
+        tracker_->target_state(0) += 1.5;
+        tracker_->target_state(10) = -0.06;
+        tracker_->ekf->setState(tracker_->target_state);
+        tracker_->update(asymmetric_pair(20));
+        EXPECT_FALSE(tracker_->geometry_recovered);
+        EXPECT_NEAR(tracker_->target_state(10), 0.06, 1e-8);
+        tracker_->update(asymmetric_pair(21));
+        tracker_->update(asymmetric_pair(22));
+        EXPECT_TRUE(tracker_->geometry_recovered);
+        EXPECT_NEAR(tracker_->target_state(1), 1.0, 1e-8);
         EXPECT_EQ(tracker_->tracker_state, TrackerState::TRACKING);
     }
 

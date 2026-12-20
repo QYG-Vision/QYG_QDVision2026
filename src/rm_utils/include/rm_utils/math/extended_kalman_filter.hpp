@@ -145,6 +145,21 @@ public:
   double getNIS() const noexcept { return nis_; }
 
   /**
+   * @brief 将一段状态固定为外部模型常量，移除对应方差和交叉项。
+   * @param values 按状态下标排列的固定值，从 Start 开始。
+   * @note 在预测后、计算观测增益前调用，避免过程噪声重新引入结构自由度。
+   */
+  template <int Start, int Count>
+  void fix_components(const Eigen::Matrix<double, Count, 1>& values) {
+    static_assert(Start >= 0 && Count > 0 && Start + Count <= N_X);
+    x_pri.segment(Start, Count) = values;
+    P_pri.middleRows(Start, Count).setZero();
+    P_pri.middleCols(Start, Count).setZero();
+    x_post = x_pri;
+    P_post = P_pri;
+  }
+
+  /**
    * @brief 用独立运动估计替换状态前缀，保留结构参数的先验协方差。
    * @param state 恢复后的完整状态，尾部结构参数应保持不变。
    * @param variance 被替换分量的方差，按状态顺序排列。

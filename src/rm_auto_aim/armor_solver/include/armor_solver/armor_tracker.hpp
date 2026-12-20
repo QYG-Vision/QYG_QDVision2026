@@ -129,9 +129,28 @@ private:
         double yaw;
     };
     std::deque<GeometrySample> geometry_history_;
+    struct ShapeMemory {
+        // 偶数板半径、奇数板半径、奇数板相对偶数板的高度差，单位 m。
+        Eigen::Vector3d dimensions = Eigen::Vector3d::Zero();
+        double mean_height = 0.0;
+        double last_time = 0.0;
+        int samples = 0;
+        int conflicts = 0;
+        bool locked = false;
+    };
+    ShapeMemory shape_;
+    bool hold_update_ = false;
 
     /**
-     * @brief 用连续双板几何观测估计运动，仅在两板均失配时恢复整车状态。
+     * @brief 用相邻板的位置差学习中心对称结构，仅接受连续一致的观测。
+     * @param dimensions 两组半径与有符号高度差，单位 m。
+     * @param height 两板在跟踪坐标系下的平均高度，单位 m。
+     * @param time 图像时间，单位 s。
+     */
+    void learn_shape(const Eigen::Vector3d& dimensions, double height, double time);
+
+    /**
+     * @brief 提交更新前独立检查双板几何，必要时暂停错误关联或恢复运动状态。
      * @param frame 当前跟踪坐标系图像帧，时间取自消息头。
      * @param pair_offset 正常联合匹配的第一块板位，-1 表示没有联合匹配。
      * @param rejected 两块同号板均未通过正常关联。
