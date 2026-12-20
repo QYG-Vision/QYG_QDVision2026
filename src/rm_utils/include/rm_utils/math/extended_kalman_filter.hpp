@@ -21,6 +21,7 @@
 #define RM_UTILS_KALMAN_FILTER_HPP_
 
 // std
+#include <cmath>
 #include <functional>
 // Eigen
 #include <Eigen/Dense>
@@ -142,6 +143,95 @@ public:
   }
 
   double getNIS() const noexcept { return nis_; }
+
+  /**
+   * @brief 用独立运动估计替换状态前缀，保留结构参数的先验协方差。
+   * @param state 恢复后的完整状态，尾部结构参数应保持不变。
+   * @param variance 被替换分量的方差，按状态顺序排列。
+   * @return 输入有效且恢复成功时返回 true。
+   * @note 清除旧运动交叉项；本帧无常规新息，NIS 置零。
+   */
+  template <int Count>
+  bool restore_motion(const MatrixX1& state, const Eigen::Matrix<double, Count, 1>& variance) {
+    static_assert(Count > 0 && Count <= N_X);
+    if (!state.allFinite() || !variance.allFinite() || variance.minCoeff() <= 0.0) {
+      return false;
+    }
+    MatrixXX covariance = P_pri;
+    covariance.topRows(Count).setZero();
+    covariance.leftCols(Count).setZero();
+    covariance.diagonal().head(Count) = variance;
+    if (!covariance.allFinite()) {
+      return false;
+    }
+    P_pri = P_post = covariance;
+    x_pri = x_post = state;
+    nis_ = 0.0;
+    return true;
+  }
+
+  struct JointEstimate {
+    MatrixX1 state;
+    MatrixXX covariance;
+    double nis;
+  };
+
+  /**
+   * @brief 在同一先验上计算两组观测的联合后验，不修改滤波器。
+   * @param first 第一组观测模型。
+   * @param a 第一组测量值。
+   * @param second 第二组观测模型。
+   * @param b 第二组测量值。
+   * @param result 成功时输出候选后验及联合 NIS。
+   * @return 新息协方差正定且结果有限时返回 true。
+   * @note 两组测量噪声按独立近似，保留共享状态产生的交叉协方差。
+   */
+  bool evaluate_pair(MeasureFunc first, const MatrixZ1& a, MeasureFunc second,
+                     const MatrixZ1& b, JointEstimate& result) const {
+    using Jet = ceres::Jet<double, N_X>;
+    Jet state[N_X];
+    for (int i = 0; i < N_X; ++i) {
+      state[i] = Jet(x_pri[i], i);
+    }
+    Eigen::MatrixXd jacobian(2 * N_Z, N_X);
+    Eigen::MatrixXd noise = Eigen::MatrixXd::Zero(2 * N_Z, 2 * N_Z);
+    Eigen::VectorXd residual(2 * N_Z);
+    auto append = [&](int row, MeasureFunc& model, const MatrixZ1& z) {
+      Jet predicted[N_Z];
+      model(state, predicted);
+      MatrixZ1 expected;
+      for (int i = 0; i < N_Z; ++i) {
+        expected[i] = predicted[i].a;
+        jacobian.row(row + i) = predicted[i].v.transpose();
+      }
+      residual.segment(row, N_Z) = update_innovation ? update_innovation(z, expected)
+                                                    : MatrixZ1(z - expected);
+      noise.block(row, row, N_Z, N_Z) = update_R(z);
+    };
+    append(0, first, a);
+    append(N_Z, second, b);
+    const Eigen::MatrixXd cross = P_pri * jacobian.transpose();
+    const Eigen::LLT<Eigen::MatrixXd> factor(jacobian * cross + noise);
+    if (factor.info() != Eigen::Success) {
+      return false;
+    }
+    const Eigen::MatrixXd gain = factor.solve(cross.transpose()).transpose();
+    const MatrixXX correction = MatrixXX::Identity() - gain * jacobian;
+    result.state = x_pri + gain * residual;
+    result.covariance = correction * P_pri * correction.transpose() + gain * noise * gain.transpose();
+    result.nis = residual.dot(factor.solve(residual));
+    return result.state.allFinite() && result.covariance.allFinite() && std::isfinite(result.nis);
+  }
+
+  /**
+   * @brief 提交选中的联合后验并同步下一次更新的先验。
+   * @param result 当前先验下 evaluate_pair 成功返回的结果。
+   */
+  void apply_pair(const JointEstimate& result) {
+    x_pri = x_post = result.state;
+    P_pri = P_post = result.covariance;
+    nis_ = result.nis;
+  }
 
   // Evaluate measurement association quality under the current priori state.
   double calculateMahalanobisDistance(const MatrixZ1 &z) noexcept {

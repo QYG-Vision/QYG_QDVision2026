@@ -35,6 +35,8 @@ Tracker::Tracker(double max_match_distance, double max_match_yaw_diff):
     state_machine_(qd::utils::VisionStateMachine::getInstance()) {}
 
 void Tracker::init(const Armors::SharedPtr& armors_msg) noexcept {
+    geometry_history_.clear();
+    geometry_recovered = false;
     if (armors_msg->armors.empty()) {
         return;
     }
@@ -73,6 +75,7 @@ void Tracker::update(
 ) noexcept {
     utils::AutoTimer timer("armor_solver", "Tracker::update");
     ekf_update_debug_records.clear();
+    geometry_recovered = false;
 
     // EKF predict
     Eigen::VectorXd ekf_prediction = ekf->predict();
@@ -91,6 +94,80 @@ void Tracker::update(
     }
     // 只统计当前跟踪 ID，匹配与更新共用本帧噪声倍率。
     observation_r_scale = frame_board_count == 1 ? single_armor_r_scale : 1.0;
+    struct Candidate {
+        size_t index;
+        int armor_index;
+        int offset;
+        Eigen::Vector4d z;
+        double score;
+        double yaw_diff;
+    };
+    std::vector<Candidate> candidates;
+    auto accept = [&](const Candidate& candidate, const RobotStateEKF::JointEstimate* joint) {
+        const auto& [message_armor_index, current_armor_index, best_offset, measurement_candidate,
+                     min_mahalanobis, min_yaw_diff] = candidate;
+        const auto& armor = armors_msg->armors[message_armor_index];
+        const auto& p = armor.pose.position;
+        const double yaw = measurement_candidate(3);
+        const double raw_pnp_yaw = message_armor_index < raw_pnp_yaws.size()
+            ? raw_pnp_yaws[message_armor_index]
+            : yaw;
+        const auto& prior = target_state;
+        this->measurement = measurement_candidate;
+
+        // 设置对应装甲板的观测模型
+        Measure h(best_offset, armors_num_int);
+        this->ekf->setMeasureFunc(h);
+
+        EkfUpdateDebugRecord debug_record;
+        if (collect_ekf_update_debug) {
+            debug_record.frame_board_count = frame_board_count;
+            debug_record.update_index = static_cast<int>(ekf_update_debug_records.size());
+            debug_record.armor_index = current_armor_index;
+            debug_record.best_offset = best_offset;
+            debug_record.prior_state = prior;
+            debug_record.measurement_armor_position = Eigen::Vector3d(p.x, p.y, p.z);
+            debug_record.measurement_yaw = yaw;
+            debug_record.raw_pnp_yaw = raw_pnp_yaw;
+            debug_record.optimized_yaw = yaw;
+            debug_record.mahalanobis = min_mahalanobis;
+
+            double predicted_measurement[Z_N];
+            h(prior.data(), predicted_measurement);
+            const double horizontal_distance =
+                predicted_measurement[2] * std::cos(predicted_measurement[1]);
+            debug_record.predicted_armor_position = Eigen::Vector3d(
+                horizontal_distance * std::cos(predicted_measurement[0]),
+                horizontal_distance * std::sin(predicted_measurement[0]),
+                predicted_measurement[2] * std::sin(predicted_measurement[1])
+            );
+            debug_record.predicted_armor_yaw = predicted_measurement[3];
+            const Eigen::Map<const Eigen::Vector4d> predicted_measurement_vector(
+                predicted_measurement
+            );
+            debug_record.innovation = measurement_candidate - predicted_measurement_vector;
+            debug_record.innovation(0) = reduced_angle(debug_record.innovation(0));
+            debug_record.innovation(3) = reduced_angle(debug_record.innovation(3));
+        }
+        if (!joint) {
+            target_state = this->ekf->update(measurement);
+        }
+        if (collect_ekf_update_debug) {
+            debug_record.nis = joint ? joint->nis : this->ekf->getNIS();
+            debug_record.posterior_state = joint ? Eigen::VectorXd(joint->state) : target_state;
+            ekf_update_debug_records.emplace_back(std::move(debug_record));
+        }
+
+        matched = true;
+
+        // 记录面积最大的装甲板用于可视化与决策
+        if (armor.area > best_area) {
+            best_area = armor.area;
+            best_armor = armor;
+            best_yaw_diff = min_yaw_diff;
+        }
+    };
+
     int armor_index = 0;
 
     for (size_t message_armor_index = 0; message_armor_index < armors_msg->armors.size();
@@ -102,10 +179,7 @@ void Tracker::update(
 
         const int current_armor_index = armor_index++;
 
-        double yaw = orientationToYaw(armor.pose.orientation);
-        const double raw_pnp_yaw = message_armor_index < raw_pnp_yaws.size()
-            ? raw_pnp_yaws[message_armor_index]
-            : yaw;
+        const double yaw = orientationToYaw(armor.pose.orientation);
 
         auto p = armor.pose.position;
         double center_yaw = std::atan2(p.y, p.x);
@@ -162,6 +236,10 @@ void Tracker::update(
                 continue;
             }
 
+            if (frame_board_count == 2) {
+                candidates.push_back({ message_armor_index, current_armor_index, i,
+                                       measurement_candidate, mahalanobis, yaw_diff });
+            }
             if (mahalanobis < min_mahalanobis) {
                 min_mahalanobis = mahalanobis;
                 min_yaw_diff = yaw_diff;
@@ -199,59 +277,68 @@ void Tracker::update(
             continue;
         }
 
-        this->measurement = measurement_candidate;
+        if (frame_board_count != 2) {
+            accept({ message_armor_index, current_armor_index, best_offset, measurement_candidate,
+                     min_mahalanobis, min_yaw_diff }, nullptr);
+        }
+    }
 
-        // 设置对应装甲板的观测模型
-        Measure h(best_offset, armors_num_int);
-        this->ekf->setMeasureFunc(h);
-
-        EkfUpdateDebugRecord debug_record;
-        if (collect_ekf_update_debug) {
-            debug_record.frame_board_count = frame_board_count;
-            debug_record.update_index = static_cast<int>(ekf_update_debug_records.size());
-            debug_record.armor_index = current_armor_index;
-            debug_record.best_offset = best_offset;
-            debug_record.prior_state = target_state;
-            debug_record.measurement_armor_position = Eigen::Vector3d(p.x, p.y, p.z);
-            debug_record.measurement_yaw = yaw;
-            debug_record.raw_pnp_yaw = raw_pnp_yaw;
-            debug_record.optimized_yaw = yaw;
-            debug_record.mahalanobis = min_mahalanobis;
-
-            double predicted_measurement[Z_N];
-            h(target_state.data(), predicted_measurement);
-            const double horizontal_distance =
-                predicted_measurement[2] * std::cos(predicted_measurement[1]);
-            debug_record.predicted_armor_position = Eigen::Vector3d(
-                horizontal_distance * std::cos(predicted_measurement[0]),
-                horizontal_distance * std::sin(predicted_measurement[0]),
-                predicted_measurement[2] * std::sin(predicted_measurement[1])
+    // 双板先联合关联，再一次性提交后验，避免第一块板改变第二块板的匹配条件。
+    int pair_offset = -1;
+    if (!candidates.empty()) {
+        const Candidate* first = nullptr;
+        const Candidate* second = nullptr;
+        RobotStateEKF::JointEstimate best;
+        double best_score = DBL_MAX;
+        for (const auto& a: candidates) {
+            for (const auto& b: candidates) {
+                const int gap = std::abs(a.offset - b.offset);
+                if (a.armor_index >= b.armor_index || (gap != 1 && gap != armors_num_int - 1)) {
+                    continue;
+                }
+                const double spacing = (b.offset - a.offset) * 2.0 * M_PI / armors_num_int;
+                if (std::abs(reduced_angle(b.z(3) - a.z(3) - spacing)) > max_match_yaw_diff_) {
+                    continue;
+                }
+                RobotStateEKF::JointEstimate estimate;
+                if (ekf->evaluate_pair(
+                        Measure(a.offset, armors_num_int), a.z,
+                        Measure(b.offset, armors_num_int), b.z, estimate
+                    ) && estimate.nis < best_score) {
+                    best_score = estimate.nis;
+                    best = estimate;
+                    first = &a;
+                    second = &b;
+                }
+            }
+        }
+        if (first && second) {
+            pair_offset = first->offset;
+            accept(*first, &best);
+            accept(*second, &best);
+            ekf->apply_pair(best);
+            target_state = best.state;
+        } else {
+            // 无合法组合时，仅使用匹配代价最低的一块板。
+            const auto single = std::min_element(
+                candidates.begin(), candidates.end(),
+                [](const Candidate& a, const Candidate& b) { return a.score < b.score; }
             );
-            debug_record.predicted_armor_yaw = predicted_measurement[3];
-            const Eigen::Map<const Eigen::Vector4d> predicted_measurement_vector(
-                predicted_measurement
-            );
-            debug_record.innovation = measurement_candidate - predicted_measurement_vector;
-            debug_record.innovation(0) = reduced_angle(debug_record.innovation(0));
-            debug_record.innovation(3) = reduced_angle(debug_record.innovation(3));
+            accept(*single, nullptr);
         }
+    }
 
-        target_state = this->ekf->update(measurement);
-
-        if (collect_ekf_update_debug) {
-            debug_record.nis = this->ekf->getNIS();
-            debug_record.posterior_state = target_state;
-            ekf_update_debug_records.emplace_back(std::move(debug_record));
+    if (frame_board_count == 2 && tracked_armors_num == NORMAL_4
+        && (tracker_state == TrackerState::TRACKING || tracker_state == TrackerState::TEMP_LOST)
+        && (pair_offset >= 0 || candidates.empty())) {
+        geometry_recovered = update_geometry(*armors_msg, pair_offset, candidates.empty());
+        if (geometry_recovered) {
+            matched = true;
+            best_armor = tracked_armor;
+            best_yaw_diff = choose_yaw_diff;
         }
-
-        matched = true;
-
-        // 记录面积最大的装甲板用于可视化与决策
-        if (armor.area > best_area) {
-            best_area = armor.area;
-            best_armor = armor;
-            best_yaw_diff = min_yaw_diff;
-        }
+    } else {
+        geometry_history_.clear();
     }
 
     const int accepted_update_count = static_cast<int>(ekf_update_debug_records.size());
@@ -299,6 +386,157 @@ void Tracker::update(
     } else {
         tracked_armors_num = ArmorsNum::NORMAL_4;
     }
+}
+
+bool Tracker::update_geometry(const Armors& frame, int pair_offset, bool rejected) {
+    // 试验门限：角度用 rad，距离用 m，时间用 s。
+    constexpr double MAX_ANGLE_ERROR = 0.25;
+    constexpr double MAX_CENTER_GAP = 0.10;
+    constexpr double MAX_INTERVAL = 0.06;
+    constexpr double MAX_SPEED = 8.0;
+    constexpr double MAX_SPIN = 20.0;
+    const double time = frame.header.stamp.sec + frame.header.stamp.nanosec * 1e-9;
+    auto invalidate = [&]() {
+        geometry_history_.clear();
+        return false;
+    };
+    if (!geometry_history_.empty()) {
+        const double dt = time - geometry_history_.back().time;
+        if (dt <= 0.0 || dt > MAX_INTERVAL) {
+            geometry_history_.clear();
+        }
+    }
+    if (rejected && geometry_history_.empty()) {
+        return false;
+    }
+
+    const Armor* plates[2] {};
+    int count = 0;
+    for (const auto& armor: frame.armors) {
+        if (armor.number == tracked_id) {
+            if (count == 2 || armor.type != tracked_armor.type) {
+                return invalidate();
+            }
+            plates[count++] = &armor;
+        }
+    }
+    if (count != 2 || !target_state.allFinite()) {
+        return invalidate();
+    }
+    const double a = orientationToYaw(plates[0]->pose.orientation);
+    const double b = orientationToYaw(plates[1]->pose.orientation);
+    const double angle = reduced_angle(b - a);
+    const int step = angle > 0.0 ? 1 : -1;
+    const double error = angle - step * M_PI / 2.0;
+    if (!std::isfinite(error) || std::abs(error) > MAX_ANGLE_ERROR) {
+        return invalidate();
+    }
+    const double r = target_state(8);
+    const double odd_r = r + target_state(9);
+    if (std::min(r, odd_r) < 0.1 || std::max(r, odd_r) > 0.4) {
+        return invalidate();
+    }
+    auto center = [&](int index, int slot, double yaw) -> Eigen::Vector3d {
+        const auto& p = plates[index]->pose.position;
+        const double radius = slot % 2 == 0 ? r : odd_r;
+        return { p.x + radius * std::cos(yaw), p.y + radius * std::sin(yaw),
+                 p.z - (slot % 2) * target_state(10) };
+    };
+
+    // 用历史半径和高度差反推两个车心，按几何一致性和观测相位连续性选择板位。
+    double best_cost = DBL_MAX;
+    GeometrySample sample { time, Eigen::Vector3d::Zero(), 0.0 };
+    for (int slot = 0; slot < 4; ++slot) {
+        if (!rejected && slot != pair_offset) {
+            continue;
+        }
+        const int other = (slot + step + 4) % 4;
+        const auto c1 = center(0, slot, a);
+        const auto c2 = center(1, other, b);
+        const double gap = (c1 - c2).norm();
+        if (!std::isfinite(gap) || gap > MAX_CENTER_GAP) {
+            continue;
+        }
+        double yaw = reduced_angle(a + 0.5 * error - slot * M_PI / 2.0);
+        double phase_change = 0.0;
+        if (!geometry_history_.empty()) {
+            const double previous = geometry_history_.back().yaw;
+            phase_change = reduced_angle(yaw - previous);
+            yaw = previous + phase_change;
+        }
+        const double cost = gap + 0.1 * std::abs(phase_change);
+        if (cost < best_cost) {
+            best_cost = cost;
+            sample.center = 0.5 * (c1 + c2);
+            sample.yaw = yaw;
+        }
+    }
+    if (best_cost == DBL_MAX) {
+        return invalidate();
+    }
+    if (!geometry_history_.empty()) {
+        const auto& last = geometry_history_.back();
+        const double dt = time - last.time;
+        if ((sample.center - last.center).norm() > MAX_SPEED * dt + 0.06
+            || std::abs(sample.yaw - last.yaw) > MAX_SPIN * dt + 0.12) {
+            if (rejected) {
+                return invalidate();
+            }
+            geometry_history_.clear();
+        }
+    }
+    geometry_history_.push_back(sample);
+    while (geometry_history_.size() > 16
+           || (geometry_history_.size() > 3 && time - geometry_history_.front().time > 0.04)) {
+        geometry_history_.pop_front();
+    }
+    if (!rejected || geometry_history_.size() < 3 || time - geometry_history_.front().time < 0.012) {
+        return false;
+    }
+
+    // 对解缠后的整车 yaw 和车心做短窗直线拟合，避免直接沿用失配的预测速度。
+    double mean_time = 0.0;
+    for (const auto& point: geometry_history_) {
+        mean_time += point.time - time;
+    }
+    mean_time /= static_cast<double>(geometry_history_.size());
+    Eigen::Vector3d slope = Eigen::Vector3d::Zero();
+    double denominator = 0.0;
+    for (const auto& point: geometry_history_) {
+        const double t = point.time - time - mean_time;
+        denominator += t * t;
+        slope += t * Eigen::Vector3d(
+            point.center.x() - sample.center.x(), point.center.y() - sample.center.y(),
+            point.yaw - sample.yaw
+        );
+    }
+    slope /= denominator;
+    if (!slope.allFinite() || slope.head<2>().norm() > MAX_SPEED || std::abs(slope.z()) > MAX_SPIN) {
+        return false;
+    }
+
+    RobotStateEKF::MatrixX1 restored = target_state;
+    restored.head<8>() << sample.center.x(), slope.x(), sample.center.y(), slope.y(),
+        sample.center.z(), 0.0, reduced_angle(sample.yaw), slope.z();
+    // 运动状态初始方差按位置、速度、朝向和角速度的各自单位平方给出。
+    Eigen::Matrix<double, 8, 1> variance;
+    variance << 0.01, 4.0, 0.01, 4.0, 0.01, 1.0, 0.04, 25.0;
+    if (!ekf->restore_motion(restored, variance)) {
+        return invalidate();
+    }
+    target_state = restored;
+    const int index = plates[1]->area > plates[0]->area ? 1 : 0;
+    tracked_armor = *plates[index];
+    const auto& p = tracked_armor.pose.position;
+    const double xy = std::hypot(p.x, p.y);
+    measurement << std::atan2(p.y, p.x), std::atan2(p.z, xy), std::hypot(xy, p.z),
+        (index == 0 ? a : b);
+    choose_yaw_diff = 0.5 * std::abs(error);
+    FYT_INFO(
+        "armor_solver", "Dual armor recovery {}: center=({:.3f}, {:.3f}), yaw rate={:.3f}",
+        tracked_id, restored(0), restored(2), restored(7)
+    );
+    return true;
 }
 
 void Tracker::initEKF(const Armor& a) noexcept {

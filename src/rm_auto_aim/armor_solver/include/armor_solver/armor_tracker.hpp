@@ -52,7 +52,7 @@ enum ArmorsNum { NORMAL_4 = 4, BALANCE_2 = 2, OUTPOST_3 = 3 };
 
 /**
  * @brief 记录一次整车 EKF 观测更新前后的诊断数据。
- * @note 双板帧会产生两条记录，后一条记录的先验状态包含前一次更新的结果。
+ * @note 双板联合更新共享先验和后验，几何恢复不产生常规更新记录。
  */
 struct EkfUpdateDebugRecord {
     int frame_board_count = 0;
@@ -87,7 +87,7 @@ public:
      * @brief 将运动状态推进到本帧时刻，并使用匹配的装甲板观测校正。
      * @param armors_msg 跟踪坐标系下的当前帧观测；列表为空时仅预测并更新丢失状态。
      * @param raw_pnp_yaws 与 armors_msg 顺序一致、进入 yaw 优化前的目标坐标系 yaw。
-     * @note 调用前须将两个 EKF 的预测时间间隔设为相邻图像的实际时间差。
+     * @note 调用前须将 EKF 的预测时间间隔设为相邻图像的实际时间差。
      */
     void update(
         const Armors::SharedPtr& armors_msg,
@@ -118,10 +118,27 @@ public:
     double observation_r_scale = 1.0;
 
     bool collect_ekf_update_debug = false;
+    bool geometry_recovered = false;
     // 当前帧每一次整车 EKF 更新的诊断记录；下一帧 update 开始时清空。
     std::vector<EkfUpdateDebugRecord> ekf_update_debug_records;
 
 private:
+    struct GeometrySample {
+        double time;
+        Eigen::Vector3d center;
+        double yaw;
+    };
+    std::deque<GeometrySample> geometry_history_;
+
+    /**
+     * @brief 用连续双板几何观测估计运动，仅在两板均失配时恢复整车状态。
+     * @param frame 当前跟踪坐标系图像帧，时间取自消息头。
+     * @param pair_offset 正常联合匹配的第一块板位，-1 表示没有联合匹配。
+     * @param rejected 两块同号板均未通过正常关联。
+     * @return 成功替换本帧 EKF 运动状态时返回 true。
+     */
+    bool update_geometry(const Armors& frame, int pair_offset, bool rejected);
+
     void initEKF(const Armor& a) noexcept;
 
     void computeArmorParams() noexcept;

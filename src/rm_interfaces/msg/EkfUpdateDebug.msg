@@ -1,11 +1,11 @@
 std_msgs/Header header                       # 当前图像帧的时间戳及装甲板观测所在的目标坐标系
 
-# 当前图像帧内检测到的同号装甲板数量，以及真正进入整车 EKF 的更新次数
+# 当前图像帧内检测到和实际参与更新的同号装甲板数量
 int32 frame_board_count                      # 本帧与跟踪目标同号的装甲板总数，含未通过匹配的观测
-int32 accepted_update_count                  # 本帧整车 EKF 实际接受的观测更新总次数
+int32 accepted_update_count                  # 本帧接受的观测板数，双板联合更新计为 2
 
 # 当前帧内本次更新的序号、同号装甲板序号和匹配到的整车板位
-int32 update_index                           # 本次更新在本帧已接受更新中的序号，从 0 开始
+int32 update_index                           # 本帧已接受观测的序号，从 0 开始
 int32 armor_index                            # 当前观测在本帧同号装甲板中的序号，从 0 开始
 int32 best_offset                            # 匹配到的整车板位下标，从 0 开始，按板间角依次递增
 
@@ -41,7 +41,7 @@ float64 innovation_armor_yaw                 # 装甲板自身 yaw 角的观测�
 
 # 本次观测在最终板位下的匹配距离，以及更新后的新息平方统计量
 float64 mahalanobis                          # 匹配板位的马氏距离平方，无量纲，在通过筛选的板位中取最小值
-float64 nis                                  # 本次 EKF 更新的归一化新息平方（NIS），无量纲
+float64 nis                                  # 双板共享八维联合 NIS、先验和后验，单板为四维 NIS
 
 # 本次更新后的整车状态
 float64 posterior_xc                         # 本次更新后整车旋转中心的 x 坐标，单位 m

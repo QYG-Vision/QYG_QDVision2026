@@ -42,6 +42,39 @@ namespace {
             tracker_->ekf->setState(tracker_->target_state);
         }
 
+        /**
+         * @brief 构造停止旋转并持续横向平移的相邻双板帧。
+         * @param tick 从 1 开始的 10 ms 帧序号。
+         * @return 带图像时间戳的双板观测。
+         */
+        Tracker::Armors::SharedPtr moving_pair(int tick) {
+            auto frame = std::make_shared<Tracker::Armors>();
+            frame->header.stamp.nanosec = tick * 10000000;
+            for (int slot = 0; slot < 2; ++slot) {
+                auto armor = initial_frame_->armors.front();
+                const double yaw = slot * M_PI / 2.0;
+                armor.pose.position.x = 2.26 + tick * 0.01 - 0.26 * std::cos(yaw);
+                armor.pose.position.y = -tick * 0.005 - 0.26 * std::sin(yaw);
+                tf2::Quaternion orientation;
+                orientation.setRPY(0.0, 0.0, yaw);
+                armor.pose.orientation = tf2::toMsg(orientation);
+                frame->armors.push_back(armor);
+            }
+            return frame;
+        }
+
+        /** @brief 用两帧正常联合更新建立历史，再注入车心漂移和残余自转速度。 */
+        void prepare_drift() {
+            tracker_->ekf->setPredictFunc(Predict { 0.01 });
+            tracker_->target_state(7) = 0.0;
+            tracker_->ekf->setState(tracker_->target_state);
+            tracker_->update(moving_pair(1));
+            tracker_->update(moving_pair(2));
+            tracker_->target_state(0) += 1.5;
+            tracker_->target_state(7) = 10.0;
+            tracker_->ekf->setState(tracker_->target_state);
+        }
+
         const double dt_ { 0.05 };
         std::unique_ptr<Tracker> tracker_;
         Tracker::Armors::SharedPtr initial_frame_;
@@ -197,7 +230,88 @@ namespace {
         EXPECT_EQ(tracker_->tracker_state, TrackerState::TRACKING);
     }
 
-    TEST_F(TrackerPredictionTest, records_each_accepted_ekf_update_in_order) {
+    TEST_F(TrackerPredictionTest, geometry_recovers_motion_after_both_slots_fail) {
+        prepare_drift();
+        const Eigen::Vector4d structure = tracker_->target_state.tail<4>();
+        tracker_->collect_ekf_update_debug = true;
+        auto frame = moving_pair(3);
+        std::swap(frame->armors.front(), frame->armors.back());
+        tracker_->update(frame);
+        ASSERT_TRUE(tracker_->geometry_recovered);
+        EXPECT_TRUE(tracker_->ekf_update_debug_records.empty());
+        EXPECT_EQ(tracker_->tracker_state, TrackerState::TRACKING);
+        EXPECT_NEAR(tracker_->target_state(0), 2.29, 1e-8);
+        EXPECT_NEAR(tracker_->target_state(1), 1.0, 1e-8);
+        EXPECT_NEAR(tracker_->target_state(2), -0.015, 1e-8);
+        EXPECT_NEAR(tracker_->target_state(3), -0.5, 1e-8);
+        EXPECT_NEAR(tracker_->target_state(7), 0.0, 1e-8);
+        EXPECT_TRUE(structure.isApprox(tracker_->target_state.tail<4>()));
+        tracker_->update(moving_pair(4));
+        EXPECT_FALSE(tracker_->geometry_recovered);
+        EXPECT_EQ(tracker_->ekf_update_debug_records.size(), 2U);
+        EXPECT_TRUE(tracker_->target_state.allFinite());
+    }
+
+    TEST_F(TrackerPredictionTest, inconsistent_centers_do_not_reset_motion) {
+        prepare_drift();
+        auto frame = moving_pair(3);
+        frame->armors.back().pose.position.y += 0.3;
+        tracker_->update(frame);
+        EXPECT_FALSE(tracker_->geometry_recovered);
+        EXPECT_EQ(tracker_->tracker_state, TrackerState::TEMP_LOST);
+    }
+
+    TEST_F(TrackerPredictionTest, repeated_stamp_invalidates_geometry_history) {
+        prepare_drift();
+        tracker_->update(moving_pair(2));
+        EXPECT_FALSE(tracker_->geometry_recovered);
+        EXPECT_EQ(tracker_->tracker_state, TrackerState::TEMP_LOST);
+    }
+
+    TEST_F(TrackerPredictionTest, duplicate_observations_use_only_one_slot) {
+        tracker_->collect_ekf_update_debug = true;
+        auto frame = std::make_shared<Tracker::Armors>(*initial_frame_);
+        frame->armors.push_back(initial_frame_->armors.front());
+        tracker_->update(frame);
+        ASSERT_EQ(tracker_->ekf_update_debug_records.size(), 1U);
+        EXPECT_EQ(tracker_->ekf_update_debug_records.front().accepted_update_count, 1);
+    }
+
+    TEST_F(TrackerPredictionTest, stopped_rotation_with_translation_is_order_independent) {
+        auto frame = std::make_shared<Tracker::Armors>();
+        for (int slot = 0; slot < 2; ++slot) {
+            auto armor = initial_frame_->armors.front();
+            const double yaw = tracker_->target_state(6) + slot * M_PI / 2.0;
+            const double radius = tracker_->target_state(8) + slot * tracker_->target_state(9);
+            armor.pose.position.x = tracker_->target_state(0) + dt_ - radius * std::cos(yaw);
+            armor.pose.position.y = tracker_->target_state(2) - 0.5 * dt_ - radius * std::sin(yaw);
+            tf2::Quaternion orientation;
+            orientation.setRPY(0.0, 0.0, yaw);
+            armor.pose.orientation = tf2::toMsg(orientation);
+            frame->armors.push_back(armor);
+        }
+        auto run = [&]() {
+            tracker_->collect_ekf_update_debug = true;
+            tracker_->target_state(7) = 8.0;
+            tracker_->ekf->setState(tracker_->target_state);
+            tracker_->update(frame);
+            return tracker_->target_state;
+        };
+        const auto forward = run();
+        ASSERT_EQ(tracker_->ekf_update_debug_records.size(), 2U);
+        const auto& a = tracker_->ekf_update_debug_records.front();
+        const auto& b = tracker_->ekf_update_debug_records.back();
+        EXPECT_TRUE(a.prior_state.isApprox(b.prior_state));
+        EXPECT_TRUE(a.posterior_state.isApprox(b.posterior_state));
+        EXPECT_DOUBLE_EQ(a.nis, b.nis);
+        EXPECT_GT(a.nis, 0.0);
+        EXPECT_LT(forward(7), 8.0);
+        SetUp();
+        std::swap(frame->armors.front(), frame->armors.back());
+        EXPECT_TRUE(forward.isApprox(run(), 1e-10));
+    }
+
+    TEST_F(TrackerPredictionTest, records_both_observations_of_joint_update) {
         tracker_->collect_ekf_update_debug = true;
         auto double_armor_frame = std::make_shared<Tracker::Armors>();
         const double predicted_x = tracker_->target_state(0) + tracker_->target_state(1) * dt_;
@@ -236,7 +350,8 @@ namespace {
         EXPECT_EQ(second.best_offset, 1);
         EXPECT_NEAR(second.raw_pnp_yaw, raw_pnp_yaws[1], 1e-10);
         EXPECT_NEAR(second.optimized_yaw, predicted_yaw + M_PI / 2.0, 1e-10);
-        EXPECT_TRUE(first.posterior_state.isApprox(second.prior_state, 1e-10));
+        EXPECT_TRUE(first.prior_state.isApprox(second.prior_state, 1e-10));
+        EXPECT_TRUE(first.posterior_state.isApprox(second.posterior_state, 1e-10));
         EXPECT_TRUE(first.innovation.isZero(1e-10));
         EXPECT_TRUE(second.innovation.isZero(1e-10));
     }
