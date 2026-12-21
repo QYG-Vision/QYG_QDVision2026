@@ -84,17 +84,25 @@ namespace {
         EXPECT_TRUE(std::isnan(msg.yaw_mm));
     }
 
-    TEST_F(AccuracyTest, distinguishes_zero_percent_from_expired_feedback) {
+    TEST_F(AccuracyTest, distinguishes_zero_percent_from_warming_up_and_expired_feedback) {
         rm_interfaces::msg::SolverDebug msg;
         sample.yaw.err = 0.1;
-        for (int ms = 100; ms <= 200; ms += 10) {
+        ASSERT_TRUE(observe(100));
+        fill_accuracy_debug(msg, manager.current(100'000'000));
+        EXPECT_TRUE(std::isnan(msg.accuracy));
+        EXPECT_EQ(manager.feed_rate_hz(100'000'000), 0U);
+
+        for (int ms = 110; ms <= 200; ms += 10) {
             ASSERT_TRUE(observe(ms));
         }
         fill_accuracy_debug(msg, manager.current(100'000'000));
         EXPECT_DOUBLE_EQ(msg.accuracy, 0.0);
+        EXPECT_EQ(manager.feed_rate_hz(100'000'000), 0U);
+
         ASSERT_TRUE(manager.expire(AccuracyManager::Time {} + 250ms, 250'000'000));
         fill_accuracy_debug(msg, manager.current(100'000'000));
         EXPECT_TRUE(std::isnan(msg.accuracy));
+        EXPECT_EQ(manager.feed_rate_hz(100'000'000), 0U);
         EXPECT_TRUE(std::isnan(msg.yaw_mm));
     }
 
@@ -197,24 +205,24 @@ namespace {
 
     TEST_F(AccuracyTest, maps_only_ready_current_windows_to_integer_rates) {
         constexpr int64_t START_NS = 100'000'000;
-        EXPECT_EQ(manager.feed_rate_hz(START_NS), 1U);
+        EXPECT_EQ(manager.feed_rate_hz(START_NS), 0U);
         for (int ms = 100; ms < 200; ms += 5) {
             ASSERT_TRUE(observe(ms));
-            EXPECT_EQ(manager.feed_rate_hz(START_NS), 1U);
+            EXPECT_EQ(manager.feed_rate_hz(START_NS), 0U);
         }
         ASSERT_TRUE(observe(200));
         EXPECT_EQ(manager.feed_rate_hz(START_NS), 20U);
-        EXPECT_EQ(manager.feed_rate_hz(0), 1U);
-        EXPECT_EQ(manager.feed_rate_hz(204'000'000), 1U);
+        EXPECT_EQ(manager.feed_rate_hz(0), 0U);
+        EXPECT_EQ(manager.feed_rate_hz(204'000'000), 0U);
 
         sample.pitch.err = 0.01;
         for (int ms = 205; ms <= 300; ms += 5) {
             ASSERT_TRUE(observe(ms));
             if (ms == 250) {
-                EXPECT_EQ(manager.feed_rate_hz(START_NS), 11U);
+                EXPECT_EQ(manager.feed_rate_hz(START_NS), 10U);
             }
         }
-        EXPECT_EQ(manager.feed_rate_hz(START_NS), 1U);
+        EXPECT_EQ(manager.feed_rate_hz(START_NS), 0U);
     }
 
     TEST_F(AccuracyTest, drops_rate_when_sample_age_expires_before_receive_timeout) {
@@ -224,7 +232,7 @@ namespace {
         EXPECT_EQ(manager.feed_rate_hz(100'000'000), 20U);
         EXPECT_FALSE(manager.expire(AccuracyManager::Time {} + 210ms, 249'999'999));
         EXPECT_TRUE(manager.expire(AccuracyManager::Time {} + 211ms, 250'000'000));
-        EXPECT_EQ(manager.feed_rate_hz(100'000'000), 1U);
+        EXPECT_EQ(manager.feed_rate_hz(100'000'000), 0U);
     }
 
     TEST_F(AccuracyTest, expires_at_timeout_without_new_feedback) {

@@ -86,7 +86,7 @@ public:
     /**
      * @brief 按当前反馈限制拨弹速度和开火许可，记录限制前后的有效指令。
      * @param allowed 有效参考下的上游开火建议。
-     * @param requested 误差系统请求的整数发/s，1～20，0 表示无有效参考。
+     * @param requested 误差系统请求的整数发/s，范围 0～20，允许有效参考请求零速。
      * @param now 本次解算的单调时刻。
      * @param config 当前热量参数，关闭控制时仅记录。
      * @param decision 非空时写入本条指令限速前的热量快照，仅用于调试。

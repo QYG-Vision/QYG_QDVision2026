@@ -51,6 +51,7 @@
 #include "armor_solver/armor_yaw_solver.hpp"
 #include "armor_solver/heat_manager.hpp"
 #include "armor_solver/tracking_monitor.hpp"
+#include "armor_solver/vision_delay_monitor.hpp"
 #include "rm_interfaces/msg/armors.hpp"
 #include "rm_interfaces/msg/ekf_debug.hpp"
 #include "rm_interfaces/msg/measurement.hpp"
@@ -77,10 +78,19 @@ private:
     };
 
     void armorFrameWorkerLoop();
+    /**
+     * @brief 将检测结果变换到目标系并更新跟踪缓存，同步记录该帧耗时。
+     * @param armors_msg 输入相机系检测结果，成功后包含目标系装甲板。
+     * @param frame 与结果对应的共享帧，读取相机内参和序号。
+     * @param reprojected_armors 输出重投影结果。
+     * @param processing 输入取帧时刻，输出各阶段耗时和缓存完成状态。
+     * @return 成功更新目标缓存时为 true，变换失败时保留上一帧及其计时。
+     */
     bool processArmors(
-        const rm_interfaces::msg::Armors::SharedPtr& armors_ptr,
-        const sensor_msgs::msg::CameraInfo& camera_info,
-        std::vector<rm_interfaces::msg::Armor>& reprojected_armors
+        const rm_interfaces::msg::Armors::SharedPtr& armors_msg,
+        const utils::ArmorFrame& frame,
+        std::vector<rm_interfaces::msg::Armor>& reprojected_armors,
+        FrameProcessing& processing
     );
     void serialCallback(const rm_interfaces::msg::SerialReceiveData::ConstSharedPtr serial_data);
     void publishArmors(rm_interfaces::msg::Armors&& armors_msg);
@@ -140,6 +150,12 @@ private:
     std::shared_ptr<tf2_ros::Buffer> tf2_buffer_;
     std::shared_ptr<tf2_ros::TransformListener> tf2_listener_;
     rm_interfaces::msg::Target armor_target_;
+    // 与 armor_target_ 受同一把锁保护，允许多条指令引用同一帧。
+    std::uint64_t target_frame_sequence_ = 0;
+    std::int64_t vision_start_ns_ = 0;
+    std::int64_t target_ready_ns_ = 0;
+    VisionDelayMonitor vision_delay_monitor_;
+    rclcpp::Publisher<rm_interfaces::msg::VisionDelay>::SharedPtr vision_delay_pub_;
 
     // Measurement publisher
     rclcpp::Publisher<rm_interfaces::msg::Measurement>::SharedPtr measure_pub_;

@@ -74,6 +74,9 @@ if(BUILD_TESTING)
   ament_add_gtest(test_tracking_monitor test/test_tracking_monitor.cpp)
   target_link_libraries(test_tracking_monitor ${PROJECT_NAME})
 
+  ament_add_gtest(test_vision_delay_monitor test/test_vision_delay_monitor.cpp)
+  target_link_libraries(test_vision_delay_monitor ${PROJECT_NAME})
+
   ament_add_gtest(test_accuracy_manager test/test_accuracy_manager.cpp)
   target_link_libraries(test_accuracy_manager ${PROJECT_NAME})
 

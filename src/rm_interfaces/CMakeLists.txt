@@ -21,6 +21,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/Point2d.msg"
   "msg/GimbalCmd.msg"
   "msg/LatencyDebug.msg"
+  "msg/VisionDelay.msg"
   "msg/SolverDebug.msg"
   "msg/TrackingAxis.msg"
   "msg/TrackingDebug.msg"

@@ -144,27 +144,87 @@
     </DockSplitter>
    </Container>
   </Tab>
-  <Tab tab_name="链路延时" containers="1">
+  <Tab tab_name="视觉延迟" containers="1">
    <Container>
     <DockSplitter count="2" sizes="0.5;0.5" orientation="|">
      <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
-      <DockArea name="图像年龄与总延时 (ms)">
+      <DockArea name="检测入口至目标就绪 (ms，近 1 秒)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
-        <curve color="#1f77b4" name="/armor_solver/delay/image"/>
-        <curve color="#2ca02c" name="/armor_solver/delay/total"/>
+        <curve color="#9467bd" name="/armor_solver/vision_delay/vision"/>
+        <curve color="#1f77b4" name="/armor_solver/vision_delay/vision_avg"/>
+        <curve color="#ff7f0e" name="/armor_solver/vision_delay/vision_p95"/>
        </plot>
       </DockArea>
-      <DockArea name="解算与提交耗时 (ms)">
+      <DockArea name="帧交接、锁等待与坐标变换 (ms)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
-        <curve color="#1f77b4" name="/armor_solver/delay/solve"/>
-        <curve color="#ff7f0e" name="/armor_solver/delay/send"/>
+        <curve color="#9467bd" name="/armor_solver/vision_delay/queue"/>
+        <curve color="#1f77b4" name="/armor_solver/vision_delay/lock_wait"/>
+        <curve color="#ff7f0e" name="/armor_solver/vision_delay/tf"/>
        </plot>
       </DockArea>
      </DockSplitter>
      <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
-      <DockArea name="总延时统计 (ms)">
+      <DockArea name="检测前图像年龄与检测耗时 (ms)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#9467bd" name="/armor_solver/vision_delay/input"/>
+        <curve color="#1f77b4" name="/armor_solver/vision_delay/detect"/>
+        <curve color="#ff7f0e" name="/armor_solver/vision_delay/pnp"/>
+       </plot>
+      </DockArea>
+      <DockArea name="跟踪处理明细 (ms)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#9467bd" name="/armor_solver/vision_delay/yaw_pnp"/>
+        <curve color="#1f77b4" name="/armor_solver/vision_delay/tracker"/>
+        <curve color="#ff7f0e" name="/armor_solver/vision_delay/other"/>
+       </plot>
+      </DockArea>
+     </DockSplitter>
+    </DockSplitter>
+   </Container>
+  </Tab>
+  <Tab tab_name="链路延时" containers="1">
+   <Container>
+    <DockSplitter count="2" sizes="0.5;0.5" orientation="|">
+     <DockSplitter count="3" sizes="0.333333;0.333334;0.333333" orientation="-">
+      <DockArea name="图像年龄、就绪等待与总延时 (ms)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/delay/image"/>
+        <curve color="#ff7f0e" name="/armor_solver/delay/wait"/>
+        <curve color="#2ca02c" name="/armor_solver/delay/total"/>
+       </plot>
+      </DockArea>
+      <DockArea name="解算与提交耗时 (ms，MPC 已计入解算)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/delay/solve"/>
+        <curve color="#2ca02c" name="/armor_solver/delay/mpc"/>
+        <curve color="#ff7f0e" name="/armor_solver/delay/send"/>
+       </plot>
+      </DockArea>
+      <DockArea name="解算完成到串口提交分段 (ms)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#9467bd" name="/armor_solver/delay/post"/>
+        <curve color="#1f77b4" name="/armor_solver/delay/dispatch"/>
+        <curve color="#ff7f0e" name="/armor_solver/delay/serial"/>
+       </plot>
+      </DockArea>
+     </DockSplitter>
+     <DockSplitter count="4" sizes="0.25;0.25;0.25;0.25" orientation="-">
+      <DockArea name="PC 检测入口至串口提交 (ms)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#9467bd" name="/armor_solver/delay/pc"/>
+        <curve color="#1f77b4" name="/armor_solver/delay/pc_avg"/>
+        <curve color="#ff7f0e" name="/armor_solver/delay/pc_p95"/>
+       </plot>
+      </DockArea>
+      <DockArea name="图像时间戳至串口提交 (ms)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
         <curve color="#2ca02c" name="/armor_solver/delay/total_avg"/>
@@ -177,6 +237,13 @@
         <curve color="#9467bd" name="/armor_solver/delay/config"/>
         <curve color="#ff7f0e" name="/armor_solver/delay/send_avg"/>
         <curve color="#d62728" name="/armor_solver/delay/send_p95"/>
+       </plot>
+      </DockArea>
+      <DockArea name="发送偏差与手动外推量 (ms)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/delay/residual"/>
+        <curve color="#ff7f0e" name="/armor_solver/delay/extra"/>
        </plot>
       </DockArea>
      </DockSplitter>
@@ -250,6 +317,7 @@
      <topic name="/armor_solver/track"/>
      <topic name="/armor_solver/ekf"/>
      <topic name="/armor_solver/delay"/>
+     <topic name="/armor_solver/vision_delay"/>
     </topics>
    </foxglove_client>
   </plugin>
@@ -261,6 +329,7 @@
      <topic name="/armor_solver/track"/>
      <topic name="/armor_solver/ekf"/>
      <topic name="/armor_solver/delay"/>
+     <topic name="/armor_solver/vision_delay"/>
     </topics>
    </websocket_client>
   </plugin>

@@ -20,12 +20,13 @@
 | `/armor_solver/debug` | `SolverDebug` | 指令决策 | 角度和毫米偏差、合格率、拨弹、热量、弹道 |
 | `/armor_solver/track` | `TrackingDebug` | 姿态反馈采样 | 同一时刻的参考、规划、实测和误差分解 |
 | `/armor_solver/ekf` | `EkfDebug` | 图像采样 | 每块已采用板的观测、预测、新息及整车后验 |
+| `/armor_solver/vision_delay` | `VisionDelay` | 原始图像时间戳 | 每个取出帧的视觉处理耗时，独立于串口 |
 | `/armor_solver/delay` | `LatencyDebug` | PC 成功提交串口 | 实测延迟与配置值 |
 
-四个调试话题均使用 SensorDataQoS，按订阅发布。调试角度用度、角速度用 °/s、耗时用 ms。
-`target`、`measurement`、`cmd_gimbal`、`serial/receive` 仍沿用原字段和弧度制。
+以上调试话题均使用 SensorDataQoS，按订阅发布。调试角度用度、角速度用 °/s、耗时用 ms。
+`target`、`measurement`、`cmd_gimbal`、`serial/receive` 的角度仍使用弧度制。
 更新后需要同步使用新消息定义和布局。旧包保留原话题、字段和单位，不能直接套用新布局。
-需要复盘时可参考[录包清单](../../../自瞄上车测试步骤.md)，默认自动录包未包含这四个话题。
+需要复盘时可参考[录包清单](../../../自瞄上车测试步骤.md)，默认自动录包未包含这些话题。
 
 ### 综合调试
 
@@ -73,35 +74,73 @@
 
 ### 延迟分析
 
-由物理串口节点发布，只统计完整写入成功的有效自瞄指令。解算和串口节点应运行在同一台 PC 上。
+#### 每帧的视觉处理
+
+在 Foxglove 或 PlotJuggler 打开「视觉延迟」，先看 `/armor_solver/vision_delay` 的
+`vision_avg` 和 `vision_p95`，出现尖峰时再看同一帧的各段耗时。求解节点按取出的共享帧发布，
+无需物理串口或稳定锁定，回放时测到的是本次运行的处理耗时。
+
+| 字段（时长均为 ms） | 计时范围 |
+| --- | --- |
+| `input` | 原图时间戳到公共检测入口的 ROS 时间差，含取图和格式转换等开销，图像戳无效或超前时为 NaN |
+| `detect`、`pnp` | 检测器调用（含内部前后处理）、检测端位姿提取 |
+| `queue`、`lock_wait` | 检测结果写入共享槽到被取出、等待求解状态锁 |
+| `tf`、`yaw_pnp`、`tracker` | 各板坐标变换累计时间（含等待）、朝向优化、跟踪器初始化或更新 |
+| `other` | 剩余开销，含检测端调试绘图、发布、图像拷贝和目标组装 |
+| `vision` | 进入公共检测流程到写入目标缓存的同机单调时钟耗时，等于上述分段之和，不含 `input` |
+| `vision_avg`、`vision_p95`、`count` | 按写入时刻统计近一秒完成帧的均值、P95 和帧数，含未锁定帧 |
+
+`frame` 是进程内共享帧序号。共享槽只保留最新帧，被覆盖的帧没有处理记录。
+`complete` 表示写入了目标缓存，`tracking` 表示该缓存当前可供跟踪。
+TF 失败时保留已执行的耗时，`complete=false`、`vision=NaN`，不更新目标或计入完成帧。
+输入年龄依赖相机时间戳定义，无法单独分离真实曝光和传输时间。跟踪计算耗时也不能代表滤波响应滞后。
+
+#### 每条指令的提交耗时
+
+`/armor_solver/delay` 由物理串口节点发布，只统计完整写入成功的有效自瞄指令。解算和串口节点应运行在同一台 PC 上。
 无订阅、使用虚拟串口、没有有效指令或写入失败时无新样本。
 
 | 字段（ms） | 含义 |
 | --- | --- |
 | `image` | 图像时间戳到解算开始，按 ROS 时钟计，预测时已计入 |
+| `wait` | 本帧写入缓存到这次解算开始，含后续锁占用、定时器调度和旧帧复用 |
 | `solve` | 完整一次 solve() 耗时，已包含在 send 内 |
+| `mpc` | 两轴 tiny_solve 耗时之和，已包含在 solve 内 |
+| `post`、`dispatch`、`serial` | 解算结束到发布前、发布前到串口发送函数入口、编码及写入到提交成功 |
 | `send` | 解算开始到 PC 串口提交成功，按同机单调时钟计 |
+| `pc`、`pc_avg`、`pc_p95` | 检测入口到 PC 串口提交成功的单调时钟实测值，以及近一秒按有效指令统计的均值和 P95 |
 | `total` | image + send，不包含后续传输和云台响应 |
 | `send_avg`、`send_p95` | 近一秒 send 的均值和第 95 百分位数 |
 | `total_avg`、`total_p95` | 近一秒逐条总延迟的均值和第 95 百分位数 |
 | `config` | 规划参考时刻减解算开始时刻，用于核对固定延迟配置 |
+| `residual` | send − config，正值表示本条提交比预估晚 |
+| `extra` | 本条指令使用的人工额外外推量，秒换算为毫秒，不计入实测延迟 |
+
+用 `frame` 关联两个话题，同一帧可以对应多条指令。`pc = vision + wait + send`，
+程序直接用提交和检测入口的单调时钟读数求差，不依赖原图时间戳来计算这段时长。两种时钟同速且没有跳变时，
+`image ≈ input + vision + wait`。分段齐全时 `send = solve + post + dispatch + serial`。
+缺失分段显示 NaN。请勿把 `vision`、`wait` 或 `mpc` 再加到 `total` 上。
 
 每次成功提交计一个样本，同一图像的多次解算分别计数。只用 `send_avg / 1000` 核对
 `solver.predict2send_delay`（秒），P95 用于排查尖峰。该参数还改变规划参考时刻，监测不会自动写回。
 `solver.additional_prediction_time` 只额外外推目标。
 `serial_driver.timestamp_offset` 修正反馈和 TF 的时间标签，仅在独立标定表明有固定偏差时调整。
 
+本次新增 `VisionDelay`，并扩展了 `GimbalCmd` 和 `LatencyDebug`。部署时先编译 `rm_interfaces`，
+再同步重编译 `rm_utils` 及所有使用这些接口的节点。新增计时字段仅用于本机 ROS 通信，不写入串口协议。
+
 ### 拨弹速度与热量控制
 
 本仓库的 `armor_solver_params.yaml` 已开启 `accuracy_manager.control_feed_rate`。
 旧配置缺少此参数时默认关闭。可执行
-`ros2 param set /armor_solver accuracy_manager.control_feed_rate false` 将请求固定为 1 发/s，
+`ros2 param set /armor_solver accuracy_manager.control_feed_rate false` 将请求固定为 0 发/s，
 保留按需误差统计。将参数设为 `true` 恢复调速。
 
-* 有效参考下，同一块板的窗口就绪后，`feed_req = round(1 + 19 × accuracy / 100)`。
-  例如 50% 对应 11 发/s，80% 对应 16 发/s，100% 对应 20 发/s。
-* 关闭误差系统或调速、窗口预热、规划切板后反馈尚未跟上、反馈超时时用 1 发/s。
-  每条指令都检查反馈年龄。无效参考输出 0。速度和 `fire_advice` 独立，1 发/s 不表示禁止开火。
+* 有效参考下，同一块板的窗口就绪后，`feed_req = round(20 × accuracy / 100)`。
+  合格率 0%、50%、80%、100% 分别对应 0、10、16、20 发/s。
+* 未收到当前板的对齐反馈、窗口未满或反馈超时，`feed_req` 为 0，`accuracy` 留空。
+  这样切板时不会沿用上一块板的速度。窗口就绪后若全部样本不合格，`accuracy` 显示 0%。
+* 关闭误差系统或调速、参考无效时，请求也为 0。速度和 `fire_advice` 独立。
 
 仓库配置同时开启 `heat_manager.enable` 和 `heat_manager.control_feed_rate`。每条指令按下表检查。
 热量模块只能降速或撤销开火建议。关闭 `control_feed_rate` 保留监测，关闭 `enable` 则整个热量模块停用。
@@ -133,7 +172,8 @@
 协议没有逐发事件，预留量需要结合实际供弹延迟验证。
 
 综合页的 `feed` 在禁止开火时为 0。协议字段 `/armor_solver/cmd_gimbal.feed_rate_hz`
-在参考有效且热量禁止开火时仍为 1，须同时看 `fire_advice`。两者都是指令或建议，实际速度需由电控确认。
+在热量限速为零且控制开启时也为 0。仅规划器不建议开火时，协议速度可以非零。
+判断开火建议需看 `fire_advice`，实际速度需由电控确认。
 `heat_manager.debug` 关闭或热量模块停用时，综合页的热量和允许速度留空，`heat_state` 为 −1。
 仅关闭热量控制时仍显示热量允许速度，作为旁路参考。
 

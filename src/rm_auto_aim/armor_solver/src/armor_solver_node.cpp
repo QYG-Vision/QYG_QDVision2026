@@ -135,6 +135,9 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
     track_pub_ = create_publisher<rm_interfaces::msg::TrackingDebug>(
         "armor_solver/track", rclcpp::SensorDataQoS()
     );
+    vision_delay_pub_ = create_publisher<rm_interfaces::msg::VisionDelay>(
+        "armor_solver/vision_delay", rclcpp::SensorDataQoS()
+    );
     result_img_pub_ = image_transport::create_publisher(this, "armor_solver/result_img");
     result_image_publish_thread_ = std::thread(&ArmorSolverNode::resultImagePublishLoop, this);
 
@@ -240,6 +243,9 @@ void ArmorSolverNode::timerCallback() {
             control_msg = solver_->solve(armor_target_, solve_start_time, tf2_buffer_);
             const auto solve_end = std::chrono::steady_clock::now();
             control_msg.image_stamp = armor_target_.header.stamp;
+            control_msg.vision_frame = target_frame_sequence_;
+            control_msg.vision_start_steady_ns = vision_start_ns_;
+            control_msg.target_ready_steady_ns = target_ready_ns_;
             control_msg.solve_start_stamp = solve_start_time;
             control_msg.solve_start_steady_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                 solve_start.time_since_epoch()).count();
@@ -282,7 +288,9 @@ void ArmorSolverNode::timerCallback() {
 
     update_feed_rate(control_msg);
     publishMarkers(armor_target_, control_msg);
-    gimbal_pub_->publish(std::make_unique<rm_interfaces::msg::GimbalCmd>(std::move(control_msg)));
+    auto command = std::make_unique<rm_interfaces::msg::GimbalCmd>(std::move(control_msg));
+    command->publish_steady_ns = utils::DetectionTiming::steady_now_ns();
+    gimbal_pub_->publish(std::move(command));
 }
 
 /**
@@ -423,6 +431,8 @@ void ArmorSolverNode::armorFrameWorkerLoop() {
         if (!state_machine_.waitAndPopLatestArmorFrame(armor_frame)) {
             continue;
         }
+        FrameProcessing processing;
+        processing.popped_ns = utils::DetectionTiming::steady_now_ns();
 
         // ekf 更新处理
         auto armors_msg = std::make_shared<rm_interfaces::msg::Armors>();
@@ -430,7 +440,14 @@ void ArmorSolverNode::armorFrameWorkerLoop() {
         armors_msg->armors = std::move(armor_frame.armors);
 
         std::vector<rm_interfaces::msg::Armor> reprojected_armors;
-        if (!processArmors(armors_msg, armor_frame.camera_info, reprojected_armors)) {
+        const bool updated = processArmors(armors_msg, armor_frame, reprojected_armors, processing);
+        // 统计和发布在状态锁外完成，失败帧也保留 TF 等待信息。
+        if (vision_delay_pub_->get_subscription_count() == 0) {
+            vision_delay_monitor_.reset();
+        } else if (const auto msg = vision_delay_monitor_.record(armor_frame, processing)) {
+            vision_delay_pub_->publish(*msg);
+        }
+        if (!updated) {
             continue;
         }
 
@@ -601,17 +618,16 @@ void ArmorSolverNode::publishResultImage(ResultImageTask result_image_task) {
     result_img_pub_.publish(result_msg);
 }
 
-/**
- * @brief 识别节点消息处理逻辑
- * 
- * @param armors_msg 
- */
 bool ArmorSolverNode::processArmors(
     const rm_interfaces::msg::Armors::SharedPtr& armors_msg,
-    const sensor_msgs::msg::CameraInfo& camera_info,
-    std::vector<rm_interfaces::msg::Armor>& reprojected_armors
+    const utils::ArmorFrame& frame,
+    std::vector<rm_interfaces::msg::Armor>& reprojected_armors,
+    FrameProcessing& processing
 ) {
+    using utils::DetectionTiming;
+    const auto lock_start_ns = DetectionTiming::steady_now_ns();
     std::lock_guard<std::mutex> lock(solver_state_mutex_);
+    processing.lock_wait_ns = DetectionTiming::steady_now_ns() - lock_start_ns;
 
     // Lazy initialize solver owing to weak_from_this() can't be called in constructor
     if (solver_ == nullptr) {
@@ -625,7 +641,7 @@ bool ArmorSolverNode::processArmors(
     }
 
     // 设置 solveYawPnP 的内参（仅在内参实际变化时执行 clone + set_camera_params）
-    updateSolveYawPnPCameraIfChanged(camera_info);
+    updateSolveYawPnPCameraIfChanged(frame.camera_info);
 
     const auto source_header = armors_msg->header;
 
@@ -634,9 +650,11 @@ bool ArmorSolverNode::processArmors(
         geometry_msgs::msg::PoseStamped ps;
         ps.header = source_header;
         ps.pose = armor.pose;
+        const auto tf_start_ns = DetectionTiming::steady_now_ns();
         try {
             // 加 0.01s 等待 tf ，服务通信过来时太快，tf 还没准备好，导致帧率砍半
             armor.pose = tf2_buffer_->transform(ps, target_frame_, tf2::durationFromSec(0.01)).pose;
+            processing.tf_ns += DetectionTiming::steady_now_ns() - tf_start_ns;
 
             //听其他队伍会把前哨识别成哨兵，这里加保险
             if (armor.pose.position.z > 0.5 && armor.number == "sentry") {
@@ -645,6 +663,8 @@ bool ArmorSolverNode::processArmors(
             }
 
         } catch (const tf2::TransformException& ex) {
+            processing.finished_ns = DetectionTiming::steady_now_ns();
+            processing.tf_ns += processing.finished_ns - tf_start_ns;
             FYT_ERROR("armor_solver", "Transform error: {}", ex.what());
             return false;
         }
@@ -679,16 +699,32 @@ bool ArmorSolverNode::processArmors(
     rclcpp::Time time = armors_msg->header.stamp;
     target_msg.header.stamp = time;
     target_msg.header.frame_id = target_frame_;
+    const auto cache_target = [&]() {
+        armor_target_ = target_msg;
+        target_frame_sequence_ = frame.sequence;
+        vision_start_ns_ = frame.timing.input_ns;
+        target_ready_ns_ = DetectionTiming::steady_now_ns();
+        processing.finished_ns = target_ready_ns_;
+        processing.complete = true;
+        processing.tracking = target_msg.tracking;
+    };
+    const auto init_tracker = [&]() {
+        const auto start_ns = DetectionTiming::steady_now_ns();
+        tracker_->init(armors_msg);
+        processing.tracker_ns = DetectionTiming::steady_now_ns() - start_ns;
+    };
 
     // Update tracker
     if (tracker_->tracker_state == TrackerState::LOST) {
         //对所有装甲板进行三分法求yaw
         if (solveYawPnP_) {
+            const auto start_ns = DetectionTiming::steady_now_ns();
             solveYawPnP_
                 ->solve(armors_msg, source_header, M_PI / 4., tracker_->tracked_id, tf2_buffer_);
+            processing.yaw_pnp_ns = DetectionTiming::steady_now_ns() - start_ns;
         }
 
-        tracker_->init(armors_msg);
+        init_tracker();
 
     } else {
         //更新predictEKF的dt
@@ -701,9 +737,9 @@ bool ArmorSolverNode::processArmors(
                 dt_,
                 filter_reset_dt_thres_
             );
-            tracker_->init(armors_msg);
+            init_tracker();
             target_msg.tracking = false;
-            armor_target_ = target_msg;
+            cache_target();
             target_pub_->publish(std::make_unique<rm_interfaces::msg::Target>(std::move(target_msg))
             );
             last_time_ = time;
@@ -722,6 +758,7 @@ bool ArmorSolverNode::processArmors(
             // 先验推进到当前图像时刻；跟踪器内部仍只执行一次完整 EKF 预测。
             const double image_time_yaw =
                 reduced_angle(tracker_->target_state(6) + tracker_->target_state(7) * dt_);
+            const auto start_ns = DetectionTiming::steady_now_ns();
             solveYawPnP_->solve(
                 armors_msg,
                 source_header,
@@ -729,11 +766,14 @@ bool ArmorSolverNode::processArmors(
                 tracker_->tracked_id,
                 tf2_buffer_
             );
+            processing.yaw_pnp_ns = DetectionTiming::steady_now_ns() - start_ns;
         }
 
         // 更新模型
         tracker_->collect_ekf_update_debug = ekf_update_debug_pub_->get_subscription_count() > 0;
+        const auto update_start_ns = DetectionTiming::steady_now_ns();
         tracker_->update(armors_msg, raw_pnp_yaws);
+        processing.tracker_ns = DetectionTiming::steady_now_ns() - update_start_ns;
         publishEkfUpdateDebug(armors_msg->header);
 
         // 更新跟踪状态
@@ -794,7 +834,7 @@ bool ArmorSolverNode::processArmors(
         // NIS chi-square consistency test
         target_msg.nis = tracker_->ekf->getNIS();
     }
-    armor_target_ = target_msg;
+    cache_target();
     target_pub_->publish(std::make_unique<rm_interfaces::msg::Target>(std::move(target_msg)));
 
     last_time_ = time;
@@ -1158,7 +1198,7 @@ void ArmorSolverNode::update_feed_rate(rm_interfaces::msg::GimbalCmd& cmd) {
     if (accuracy_active_ && accuracy_manager_.expire(command_time, now().nanoseconds())) {
         accuracy_status_ = "feedback_timeout";
     }
-    uint8_t requested = cmd.reference_valid ? 1 : 0;
+    uint8_t requested = 0;
     if (cmd.reference_valid && accuracy_active_ && control_feed_rate_) {
         requested = accuracy_manager_.feed_rate_hz(tracking_monitor_.armor_start_ns());
     }

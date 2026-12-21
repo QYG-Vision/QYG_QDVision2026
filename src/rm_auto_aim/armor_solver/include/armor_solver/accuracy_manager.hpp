@@ -75,7 +75,7 @@ public:
     /**
      * @brief 将当前装甲板的窗口合格率线性映射到协议速度范围。
      * @param armor_start_ns 当前规划连续选中这块板的起始 ROS 时间，单位 ns。
-     * @return 整数发/s，窗口未满或反馈尚未跟上切板时返回 1。
+     * @return 整数发/s，范围 0～20，窗口未满或反馈尚未跟上切板时返回 0。
      * @note 每次发指令前先调用 expire，规划中断时须重置统计。
      */
     uint8_t feed_rate_hz(int64_t armor_start_ns) const;

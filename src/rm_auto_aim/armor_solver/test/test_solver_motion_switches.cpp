@@ -91,6 +91,20 @@ TEST_F(SolverMotionSwitches, plansWithoutFeedback) {
     EXPECT_EQ(debug.yaw.positions.size(), debug.offsets.size());
     EXPECT_EQ(debug.yaw.velocities.size(), debug.offsets.size());
     EXPECT_EQ(debug.yaw.accelerations.size() + 1, debug.offsets.size());
+    EXPECT_DOUBLE_EQ(command.mpc_ms, debug.yaw.solve_time_ms + debug.pitch.solve_time_ms);
+}
+
+TEST_F(SolverMotionSwitches, separates_manual_prediction_from_reference_time) {
+    const auto before = solve();
+    ASSERT_TRUE(before.reference_valid);
+    ASSERT_TRUE(node_->set_parameter(
+        rclcpp::Parameter("solver.additional_prediction_time", 0.012)
+    ).successful);
+    const auto after = solve();
+    ASSERT_TRUE(after.reference_valid);
+    EXPECT_DOUBLE_EQ(before.extra_ms, 0.0);
+    EXPECT_DOUBLE_EQ(after.extra_ms, 12.0);
+    EXPECT_EQ(before.header.stamp, after.header.stamp);
 }
 
 TEST_F(SolverMotionSwitches, separates_manual_pitch_from_ballistic_and_command_sign) {

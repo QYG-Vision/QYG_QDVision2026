@@ -162,19 +162,53 @@
           }
         },
         {
+          "title": "视觉延迟",
+          "layout": {
+            "direction": "row",
+            "first": {
+              "direction": "column",
+              "first": "Plot!qdvision",
+              "second": "Plot!qddetecttime",
+              "splitPercentage": 50
+            },
+            "second": {
+              "direction": "column",
+              "first": "Plot!qdlocktime",
+              "second": "Plot!qdtracktime",
+              "splitPercentage": 50
+            },
+            "splitPercentage": 50
+          }
+        },
+        {
           "title": "延时",
           "layout": {
             "direction": "row",
             "first": {
               "direction": "column",
               "first": "Plot!qdstage",
-              "second": "Plot!qdsend01",
-              "splitPercentage": 50
+              "second": {
+                "direction": "column",
+                "first": "Plot!qdsend01",
+                "second": "Plot!qdtimebias",
+                "splitPercentage": 50
+              },
+              "splitPercentage": 33
             },
             "second": {
               "direction": "column",
-              "first": "Plot!qdtotal",
-              "second": "Plot!qdfps01",
+              "first": {
+                "direction": "column",
+                "first": "Plot!qdpcdelay",
+                "second": "Plot!qdtotal",
+                "splitPercentage": 50
+              },
+              "second": {
+                "direction": "column",
+                "first": "Plot!qdposttime",
+                "second": "Plot!qdfps01",
+                "splitPercentage": 50
+              },
               "splitPercentage": 50
             },
             "splitPercentage": 50
@@ -707,9 +741,106 @@
       "sidebarDimension": 142,
       "foxglovePanelTitle": "目标自转角速度（°/s）"
     },
+    "Plot!qdvision": {
+      "paths": [
+        { "value": "/armor_solver/vision_delay.vision", "label": "逐帧", "color": "#9670DB", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/vision_delay.vision_avg", "label": "均值", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/vision_delay.vision_p95", "label": "P95", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "left",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "sidebarDimension": 146,
+      "foxglovePanelTitle": "检测入口至目标就绪（ms，近 1 秒）"
+    },
+    "Plot!qddetecttime": {
+      "paths": [
+        { "value": "/armor_solver/vision_delay.input", "label": "检测前图像年龄", "color": "#9670DB", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/vision_delay.detect", "label": "检测器", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/vision_delay.pnp", "label": "PnP", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "left",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "sidebarDimension": 146,
+      "foxglovePanelTitle": "检测前图像年龄与检测耗时（ms）"
+    },
+    "Plot!qdlocktime": {
+      "paths": [
+        { "value": "/armor_solver/vision_delay.queue", "label": "共享帧等待", "color": "#9670DB", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/vision_delay.lock_wait", "label": "求解锁等待", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/vision_delay.tf", "label": "TF 变换", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "left",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "sidebarDimension": 146,
+      "foxglovePanelTitle": "帧交接、锁等待与坐标变换（ms）"
+    },
+    "Plot!qdtracktime": {
+      "paths": [
+        { "value": "/armor_solver/vision_delay.yaw_pnp", "label": "Yaw 优化", "color": "#9670DB", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/vision_delay.tracker", "label": "跟踪更新", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/vision_delay.other", "label": "其他处理", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "left",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "sidebarDimension": 146,
+      "foxglovePanelTitle": "跟踪处理明细（ms）"
+    },
+    "Plot!qdposttime": {
+      "paths": [
+        { "value": "/armor_solver/delay.mpc", "label": "MPC（含于解算）", "color": "#16A085", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/delay.post", "label": "解算完到发布", "color": "#9670DB", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/delay.dispatch", "label": "消息调度", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/delay.serial", "label": "打包与写入", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "left",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "sidebarDimension": 168,
+      "foxglovePanelTitle": "MPC 与解算后分段（ms）"
+    },
+    "Plot!qdtimebias": {
+      "paths": [
+        { "value": "/armor_solver/delay.residual", "label": "实测减配置", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/delay.extra", "label": "手动外推量", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "left",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "sidebarDimension": 146,
+      "foxglovePanelTitle": "发送偏差与手动外推量（ms）"
+    },
     "Plot!qdstage": {
       "paths": [
         { "value": "/armor_solver/delay.image", "label": "图像年龄", "color": "#9670DB", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/delay.wait", "label": "就绪至解算", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" },
         { "value": "/armor_solver/delay.solve", "label": "解算", "color": "#16A085", "enabled": true, "timestampMethod": "headerStamp" },
         { "value": "/armor_solver/delay.send", "label": "解算至提交", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" }
       ],
@@ -721,11 +852,27 @@
       "isSynced": true,
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
-      "foxglovePanelTitle": "逐帧耗时（ms，解算已计入提交）"
+      "foxglovePanelTitle": "逐指令耗时（ms，解算已计入提交）"
+    },
+    "Plot!qdpcdelay": {
+      "paths": [
+        { "value": "/armor_solver/delay.pc", "label": "逐指令", "color": "#9670DB", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/delay.pc_avg", "label": "均值", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/delay.pc_p95", "label": "P95", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "left",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "sidebarDimension": 142,
+      "foxglovePanelTitle": "PC 检测入口至串口提交（ms）"
     },
     "Plot!qdtotal": {
       "paths": [
-        { "value": "/armor_solver/delay.total", "label": "逐帧", "color": "#9670DB", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/delay.total", "label": "逐指令", "color": "#9670DB", "enabled": true, "timestampMethod": "headerStamp" },
         { "value": "/armor_solver/delay.total_avg", "label": "均值", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" },
         { "value": "/armor_solver/delay.total_p95", "label": "P95", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" }
       ],

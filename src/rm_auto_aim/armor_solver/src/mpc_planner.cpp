@@ -170,6 +170,8 @@ bool Solver::plan_mpc(const rm_interfaces::msg::Target& target,
         command.pitch_diff = command.pitch - feedback_->pitch;
     }
     command.header.stamp = now + rclcpp::Duration::from_seconds(predict2send_delay_);
+    command.mpc_ms = mpc_debug_.yaw.solve_time_ms + mpc_debug_.pitch.solve_time_ms;
+    command.extra_ms = additional_prediction_time * 1000.0;
     command.reference_valid = true;
     command.reference_status = "valid_mpc";
     return true;

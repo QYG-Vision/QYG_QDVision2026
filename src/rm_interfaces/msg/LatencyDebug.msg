@@ -11,3 +11,16 @@ float64 send_p95
 float64 total_avg
 float64 total_p95
 float64 config          # 规划参考时刻减解算开始时刻，供核对 predict2send_delay
+
+# 单条指令的细分。缺失的时间段为 NaN，不参与其他段的计算。
+uint64 frame            # 对应 VisionDelay.frame，同一帧可解算多次
+float64 pc              # 检测流程入口到 PC 提交成功，全程单调时钟
+float64 pc_avg          # 最近一秒有效 pc 的均值，按指令统计
+float64 pc_p95          # 最近一秒有效 pc 的第 95 百分位数
+float64 wait            # 目标缓存写入到本次解算开始，包含同帧复用时间
+float64 mpc             # 两轴 tiny_solve 合计，已包含在 solve 中
+float64 post            # 解算完成到发布指令前
+float64 dispatch        # 发布指令前到串口发送函数入口
+float64 serial          # 串口发送函数入口到 PC 提交成功，含编码和写入
+float64 extra           # 人工额外外推配置，不计入任何实测时长
+float64 residual        # send - config，正值表示本次提交晚于预估

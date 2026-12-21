@@ -1,3 +1,6 @@
+#include <cmath>
+#include <limits>
+
 #include <gtest/gtest.h>
 
 #include "rm_serial_driver/latency_monitor.hpp"
@@ -38,6 +41,14 @@ TEST(LatencyMonitor, measuresElapsedTimeIndependentlyOfReferenceAndRosClock) {
     EXPECT_DOUBLE_EQ(first->total, 15);
     EXPECT_DOUBLE_EQ(first->send_avg, 3);
     EXPECT_DOUBLE_EQ(first->total_avg, 15);
+    EXPECT_TRUE(std::isnan(first->wait));
+    EXPECT_TRUE(std::isnan(first->pc));
+    EXPECT_TRUE(std::isnan(first->pc_avg));
+    EXPECT_TRUE(std::isnan(first->pc_p95));
+    EXPECT_TRUE(std::isnan(first->mpc));
+    EXPECT_TRUE(std::isnan(first->post));
+    EXPECT_TRUE(std::isnan(first->dispatch));
+    EXPECT_TRUE(std::isnan(first->serial));
 
     cmd = command(1004, 16); // 同一图像的下一次解算，参考前移改为零
     cmd.header.stamp = cmd.solve_start_stamp;
@@ -48,6 +59,89 @@ TEST(LatencyMonitor, measuresElapsedTimeIndependentlyOfReferenceAndRosClock) {
     EXPECT_DOUBLE_EQ(next->image, 16);
     EXPECT_DOUBLE_EQ(next->total_avg, 17);
     EXPECT_DOUBLE_EQ(next->total_p95, 19);
+}
+
+TEST(LatencyMonitor, splitsCommandWithoutAddingNestedTimingsOrManualPrediction) {
+    LatencyMonitor monitor;
+    auto cmd = command(1000, 12);
+    cmd.vision_frame = 42;
+    cmd.vision_start_steady_ns = 990 * MS;
+    cmd.target_ready_steady_ns = 995 * MS;
+    cmd.publish_steady_ns = 1003 * MS;
+    cmd.mpc_ms = 0.75;
+    cmd.extra_ms = 20.0;
+    const auto sample = monitor.record(cmd, rclcpp::Time(6010 * MS), 1010 * MS, 1006 * MS);
+    ASSERT_TRUE(sample);
+    EXPECT_EQ(sample->frame, 42U);
+    EXPECT_DOUBLE_EQ(sample->pc, 20.0);
+    EXPECT_DOUBLE_EQ(sample->pc_avg, 20.0);
+    EXPECT_DOUBLE_EQ(sample->wait, 5.0);
+    EXPECT_DOUBLE_EQ(sample->mpc, 0.75);
+    EXPECT_DOUBLE_EQ(sample->post, 2.0);
+    EXPECT_DOUBLE_EQ(sample->dispatch, 3.0);
+    EXPECT_DOUBLE_EQ(sample->serial, 4.0);
+    EXPECT_DOUBLE_EQ(sample->extra, 20.0);
+    EXPECT_DOUBLE_EQ(sample->residual, -70.0);
+    EXPECT_DOUBLE_EQ(sample->send, sample->solve + sample->post + sample->dispatch + sample->serial);
+    EXPECT_DOUBLE_EQ(sample->send_avg, 10.0);
+    EXPECT_DOUBLE_EQ(sample->total, 22.0);
+}
+
+TEST(LatencyMonitor, measures_reused_frames_per_command_and_skips_bad_pc_timing) {
+    LatencyMonitor monitor;
+    auto cmd = command(1000, 30);
+    cmd.vision_frame = 7;
+    cmd.vision_start_steady_ns = 990 * MS;
+    cmd.target_ready_steady_ns = 999 * MS;
+    const auto first = monitor.record(cmd, rclcpp::Time(6003 * MS), 1003 * MS);
+    ASSERT_TRUE(first);
+    EXPECT_DOUBLE_EQ(first->pc, 13.0);
+    cmd.solve_start_steady_ns += 4 * MS;
+    cmd.solve_start_stamp = rclcpp::Time(6004 * MS);
+    const auto next = monitor.record(cmd, rclcpp::Time(6007 * MS), 1007 * MS);
+    ASSERT_TRUE(next);
+    EXPECT_EQ(next->frame, first->frame);
+    EXPECT_DOUBLE_EQ(next->wait, 5.0);
+    EXPECT_DOUBLE_EQ(next->pc, 17.0);
+    EXPECT_DOUBLE_EQ(next->pc_avg, 15.0);
+    EXPECT_DOUBLE_EQ(next->pc_p95, 17.0);
+    cmd.vision_start_steady_ns = 1000 * MS;
+    const auto invalid = monitor.record(cmd, rclcpp::Time(6008 * MS), 1008 * MS);
+    ASSERT_TRUE(invalid);
+    EXPECT_TRUE(std::isnan(invalid->pc));
+    EXPECT_DOUBLE_EQ(invalid->pc_avg, 15.0);
+    EXPECT_DOUBLE_EQ(invalid->send, 4.0);
+}
+
+TEST(LatencyMonitor, ignoresOnlyInvalidSegmentsAndPreservesWindow) {
+    LatencyMonitor monitor;
+    auto cmd = command(1000, 12);
+    cmd.target_ready_steady_ns = std::numeric_limits<int64_t>::min();
+    cmd.publish_steady_ns = std::numeric_limits<int64_t>::max();
+    cmd.mpc_ms = 1.1;
+    cmd.extra_ms = std::numeric_limits<double>::infinity();
+    const auto first = monitor.record(cmd, rclcpp::Time(6003 * MS), 1003 * MS, 1002 * MS);
+    ASSERT_TRUE(first);
+    EXPECT_TRUE(std::isnan(first->wait));
+    EXPECT_TRUE(std::isnan(first->post));
+    EXPECT_TRUE(std::isnan(first->dispatch));
+    EXPECT_DOUBLE_EQ(first->serial, 1.0);
+    EXPECT_TRUE(std::isnan(first->mpc));
+    EXPECT_TRUE(std::isnan(first->extra));
+
+    cmd = command(1004, 16);
+    cmd.target_ready_steady_ns = 1005 * MS;
+    cmd.publish_steady_ns = 1005 * MS;
+    const auto next = monitor.record(
+        cmd, rclcpp::Time(6009 * MS), 1009 * MS, std::numeric_limits<int64_t>::min()
+    );
+    ASSERT_TRUE(next);
+    EXPECT_TRUE(std::isnan(next->wait));
+    EXPECT_DOUBLE_EQ(next->post, 0.0);
+    EXPECT_TRUE(std::isnan(next->dispatch));
+    EXPECT_TRUE(std::isnan(next->serial));
+    EXPECT_DOUBLE_EQ(next->send_avg, 4.0);
+    EXPECT_DOUBLE_EQ(next->total_avg, 18.0);
 }
 
 TEST(LatencyMonitor, rejectsInvalidAndIncompleteMeasurements) {

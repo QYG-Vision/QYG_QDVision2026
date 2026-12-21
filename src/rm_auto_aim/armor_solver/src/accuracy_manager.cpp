@@ -55,9 +55,9 @@ const AccuracySample* AccuracyManager::current(int64_t armor_start_ns) const {
 
 uint8_t AccuracyManager::feed_rate_hz(int64_t armor_start_ns) const {
     if (!window_ready() || !current(armor_start_ns)) {
-        return 1;
+        return 0;
     }
-    return static_cast<uint8_t>(1 + std::lround(19.0 * pass_count_ / samples_.size()));
+    return static_cast<uint8_t>(std::lround(20.0 * pass_count_ / samples_.size()));
 }
 
 bool AccuracyManager::observe(const TrackingMonitor::Result& sample) {

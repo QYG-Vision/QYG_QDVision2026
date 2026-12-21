@@ -23,13 +23,14 @@
 
     solver:
       # 4. 目标外推：先核对延迟，再调弹道和手动补偿。
-      # 固定预估（秒）：开始解算 → PC 串口成功提交完整指令。0.08 是历史值，待实测核对。
+      # 固定预估（秒）：开始解算 → PC 串口成功提交完整指令。
+      # /armor_solver/vision_delay 按帧统计检测到目标缓存的耗时，已包含在图像年龄中。
       # 用 /armor_solver/delay 的 send_avg / 1000 作人工标定参考。
       # 同时影响目标预测与指令参考时间戳，监测不回写。图像年龄已逐帧计算，勿重复相加。
       # 不含 PC 提交后的通信、云台响应和弹丸飞行时间。
       predict2send_delay: 0.004
       # 额外目标外推量（秒），仅影响目标预测，不改变指令参考时间戳。
-      # 默认 0，无独立标定依据时保持关闭，不填图像年龄或总延迟。
+      # 经验值由人工填写，在 /armor_solver/delay.extra 中按毫秒显示，不计入实测耗时。
       additional_prediction_time: 0.00
 
       # 5. 弹道解算与手动补偿：先根据弹速求解弹道，再修正参考角。
@@ -60,10 +61,10 @@
         armor_switch_guard_time: 0.05  # 开火采样点前、后各自的切板保护时长，s
 
     # 7. 全局瞄准误差：对齐参考角与实测角，统计两轴同时合格的样本占比。
-    # 约每 50 ms 读取参数。满窗后按 round(1 + 19 × 合格率) 调速，不改变开火建议。
+    # 约每 50 ms 读取参数。满窗后按 round(20 × 合格率) 调速，不改变开火建议。
     accuracy_manager:
       enable: true                   # 误差系统总开关
-      control_feed_rate: true        # 关闭、未满窗、反馈超时或等待新板反馈时有效参考用 1 发/s
+      control_feed_rate: true        # 关闭、未满窗、反馈超时或等待新板反馈时请求 0 发/s
       debug: true                    # 控制综合调试中的误差与合格率显示，调速无需订阅
       horizontal_tolerance_mm: 150.0  # yaw 水平单边容差，mm
       vertical_tolerance_mm: 60.0    # pitch 垂直单边容差，mm
