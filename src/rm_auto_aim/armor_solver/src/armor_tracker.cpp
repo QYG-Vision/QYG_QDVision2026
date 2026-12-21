@@ -134,7 +134,6 @@ void Tracker::update(
         const auto& [message_armor_index, current_armor_index, best_offset, measurement_candidate,
                      min_mahalanobis, min_yaw_diff] = candidate;
         const auto& armor = armors_msg->armors[message_armor_index];
-        const auto& p = armor.pose.position;
         const double yaw = measurement_candidate(3);
         const double raw_pnp_yaw = message_armor_index < raw_pnp_yaws.size()
             ? raw_pnp_yaws[message_armor_index]
@@ -153,21 +152,12 @@ void Tracker::update(
             debug_record.armor_index = current_armor_index;
             debug_record.best_offset = best_offset;
             debug_record.prior_state = prior;
-            debug_record.measurement_armor_position = Eigen::Vector3d(p.x, p.y, p.z);
             debug_record.measurement_yaw = yaw;
             debug_record.raw_pnp_yaw = raw_pnp_yaw;
-            debug_record.optimized_yaw = yaw;
             debug_record.mahalanobis = min_mahalanobis;
 
             double predicted_measurement[Z_N];
             h(prior.data(), predicted_measurement);
-            const double horizontal_distance =
-                predicted_measurement[2] * std::cos(predicted_measurement[1]);
-            debug_record.predicted_armor_position = Eigen::Vector3d(
-                horizontal_distance * std::cos(predicted_measurement[0]),
-                horizontal_distance * std::sin(predicted_measurement[0]),
-                predicted_measurement[2] * std::sin(predicted_measurement[1])
-            );
             debug_record.predicted_armor_yaw = predicted_measurement[3];
             const Eigen::Map<const Eigen::Vector4d> predicted_measurement_vector(
                 predicted_measurement

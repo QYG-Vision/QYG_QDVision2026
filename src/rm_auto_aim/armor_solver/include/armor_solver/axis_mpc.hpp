@@ -1,6 +1,7 @@
 #ifndef ARMOR_SOLVER_AXIS_MPC_HPP_
 #define ARMOR_SOLVER_AXIS_MPC_HPP_
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -55,6 +56,15 @@ public:
         std::vector<double> positions;
         std::vector<double> velocities;
         std::vector<double> accelerations;
+
+        /**
+         * @brief 计算中点角加速度绝对值超出约束上限的量。
+         * @return 超限量（rad/s²），未超限时为 0。
+         * @note 仅在 attempted 为真且输出有限时有意义。
+         */
+        double acceleration_excess() const noexcept {
+            return std::max(0.0, std::abs(output.acceleration) - max_acceleration);
+        }
     };
 
     /**

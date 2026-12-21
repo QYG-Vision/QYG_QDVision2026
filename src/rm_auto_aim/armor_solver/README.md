@@ -8,81 +8,88 @@
 
 ## qd::ArmorSolverNode
 
-装甲板识别节点
+装甲板跟踪与解算节点
 
-### 发布话题 
+### 调试曲线
 
-* `armor_solver/mpc_debug` (`rm_interfaces/msg/MpcSummary`) - 当前规划中点与规划误差，不含数组
-* `armor_solver/mpc_detail` (`rm_interfaces/msg/MpcDebug`) - 原完整窗口及求解诊断，按需订阅
-* `armor_solver/tracking_debug` (`rm_interfaces/msg/TrackingDebug`) - 对齐到反馈时刻的角度、位置误差和角速度误差
-* `armor_solver/tracking_rmse` (`rm_interfaces/msg/TrackingRmse`) - 最近一秒的分轴 RMSE、样本数和覆盖时长
-* `armor_solver/accuracy_debug` (`rm_interfaces/msg/AccuracyDebug`) - 当前两轴瞄准误差、随距离变化的角度容差和窗口合格率
-* `armor_solver/heat_debug` (`rm_interfaces/msg/HeatDebug`) - 热量状态、误差调速请求、热量限速和实际建议值
-* `armor_solver/target` (`rm_interfaces/msg/Target`) - 整车估计的状态
-* `armor_solver/measurement` (`rm_interfaces/msg/Measurement`) - EKF的输入观测量
-* `armor_solver/ekf_update_debug` (`rm_interfaces/msg/EkfUpdateDebug`) - 每次整车 EKF
-  更新前后的单板诊断记录；双板帧会按更新顺序发布两条
-* `armor_solver/cmd_gimbal` (`rm_interfaces/msg/GimbalCmd`) - 云台控制指令
+在 Foxglove 中导入 [中文布局](../../../foxglove/qd2026_vehicle_debug_layout.json)，先打开「综合调试」。
+默认命名空间为空，配置了命名空间时需给布局中的话题加相同前缀。[PlotJuggler 预设](../../../plot.xml) 使用同一组字段。
 
-### 视觉延迟监测
+| 话题 | 消息类型 | 对应时刻 | 重点观察 |
+| --- | --- | --- | --- |
+| `/armor_solver/debug` | `SolverDebug` | 指令决策 | 角度和毫米偏差、合格率、拨弹、热量、弹道 |
+| `/armor_solver/track` | `TrackingDebug` | 姿态反馈采样 | 同一时刻的参考、规划、实测和误差分解 |
+| `/armor_solver/ekf` | `EkfDebug` | 图像采样 | 每块已采用板的观测、预测、新息及整车后验 |
+| `/armor_solver/delay` | `LatencyDebug` | PC 成功提交串口 | 实测延迟与配置值 |
 
-Foxglove 订阅 `/armor_solver/latency_debug`（`rm_interfaces/msg/LatencyDebug`，SensorDataQoS）。
-话题由哨兵串口节点发布。解算与串口节点需在同一台 PC 上运行。只统计完整写入成功的
-有效自瞄指令。无订阅时不计算窗口统计。虚拟串口、无目标、无效参考和写入失败时没有新样本。
+四个调试话题均使用 SensorDataQoS，按订阅发布。调试角度用度、角速度用 °/s、耗时用 ms。
+`target`、`measurement`、`cmd_gimbal`、`serial/receive` 仍沿用原字段和弧度制。
+更新后需要同步使用新消息定义和布局。旧包保留原话题、字段和单位，不能直接套用新布局。
+需要复盘时可参考[录包清单](../../../自瞄上车测试步骤.md)，默认自动录包未包含这四个话题。
 
-| 字段（ms） | 含义 | 调参用途 |
+### 综合调试
+
+一条 `debug` 记录一次决策，角度与合格率取当前连续选板区间内最近的有效对齐反馈。
+同一反馈可供多次决策使用。要按反馈样本统计误差，应使用 `track`。
+画面中没有有效浮点数据时用 NaN 留空，以区分无数据和真实的零值。
+
+| 问题 | 同屏对照的字段 | 读法 |
 | --- | --- | --- |
-| `image_age_ms` | 图像时间戳到本轮解算开始，ROS 时钟 | 解算逐帧计入，不再手填 |
-| `solve_to_send_ms` | 解算开始到 PC 成功提交 40 字节，用同机单调时钟计时 | 与 `configured_delay_ms` 同图查看 |
-| `image_to_send_ms` | 两段之和 | 排查总延迟，不能再叠加到预测时间 |
-| `solver_time_ms` | 完整 `solve()`，已包含在第二段 | 区分解算本身与之后的处理、调度和写入 |
+| 目标是否发生变化 | `id`、`tracking`、`plate`、`distance` | 板位未知为 −1。距离单位 m，有对齐样本时取插值距离，否则用本轮预测距离 |
+| 偏差是否超限 | `yaw_err`、`yaw_limit`、`pitch_err`、`pitch_limit` | 误差为参考减实测的有符号角差，逐轴用绝对值与正容差比较 |
+| 对应多少毫米 | `yaw_mm`、`pitch_mm`、`distance` | 每轴按 1000 × 距离(m) × tan(该轴角差) 投影，角差绝对值达到 90° 时留空 |
+| 为什么降速 | `accuracy`、`feed_req`、`feed_max`、`feed` | 合格率单位 %，速度单位发/s，依次为请求、热量允许值、最终有效建议 |
+| 为什么没开火 | `fire`、`reason`、`heat_state`、`heat`、`heat_max` | 先看主要原因，再对照热量状态和上限 |
+| 补偿是否合理 | `bullet_speed`、`ballistic`、`offset` | 本轮使用的弹速(m/s)、弹道仰角增量和手动 pitch 补偿(°，向上为正) |
 
-每次成功提交计一个样本，同一图像的多次解算分别计数。查看 `sample_count` 和最近一秒的
-`*_mean_ms`、`*_p95_ms`。总延迟 P95 按逐帧总值统计。消息时间戳表示 PC 提交时刻，
-不能证明 MCU 已收到指令。端到端测量不含后续传输和云台响应。
+`reason` 按决策顺序给出一个原因。失去目标为 `no_target`，规划无效为 `plan_failed`，
+上游没有开火建议为 `mpc_hold`。热量导致停火或降速时显示 `heat_wait`、`overheat`、
+`heat_stale`、`heat_invalid` 或 `heat_limit`。其余情况可见 `fixed_rate`、`waiting_feedback`、
+`feedback_timeout`、`warming_up` 或 `normal`。预热和等待反馈会影响调速，是否建议开火以 `fire` 为准。
 
-配置保持手动。先在正常负载下观察多个稳定窗口，仅用 `solve_to_send_mean_ms / 1000`
-核对 `solver.predict2send_delay`（秒），P95 用于排查尖峰。该参数还改变目标预测和规划参考时刻，
-改动前应确认旧值是否包含其他补偿。监测不会自动写回。
-`solver.additional_prediction_time` 只额外外推目标。`serial_driver.timestamp_offset`
-修正反馈和 TF 的时间标签，仅在独立标定表明有固定偏差时调整。
+### 云台跟随和合格率
 
-计时元数据追加在 ROS `GimbalCmd` 中，更新时需同步重编译消息包和所有使用该类型的节点。
-电控协议不变，旧版 `GimbalCmd` 录包不能直接假定兼容。
+* `track.yaw`、`track.pitch` 各有七项。将 `ref`、`plan`、`actual` 同图，分别表示参考、规划和实测。
+  `plan_err` 为参考减规划，`track_err` 为规划减实测，`err` 为参考减实测。Yaw 取最短角差，Pitch 向下为正。
+  `rmse` 为近一秒有效反馈总误差的均方根，按样本等权统计，不依赖角速度。
+* 使用同一目标、同一坐标系内连续有效的规划。按指令参考时刻插值，不外推，不跨板插值。
+  规划间隔超过 20 ms、时间倒退、失效或更换目标时重置。最多暂存 64 条领先最新规划不超过 20 ms 的反馈。
+  无效姿态、使用接收时间代替采样时间、重复或乱序的反馈不产生跟踪样本。
+* `accuracy_manager.horizontal_tolerance_mm` 和 `vertical_tolerance_mm` 是全局单边容差。
+  内部角度上限按 `atan2(容差毫米值 × 0.001, distance)` 计算。两轴同时合格才计入合格数。
+  `statistics_window_ms` 对应窗口 (t − W, t]，连续满窗且至少两个有效样本后显示 `accuracy`。
+  例如 20 条中有 16 条合格，显示 80。毫米值是按角差换算的等效偏差，实际落点和命中率需独立测量。
+* 更换目标、切板、规划中断、修改容差或窗口后等待新数据。`feedback_timeout_ms` 同时限制
+  反馈采样年龄和实际接收间隔。超时后不沿用前一帧误差。`accuracy_manager.debug` 控制综合页中的误差和合格率显示，
+  不影响独立的跟随曲线和已启用的调速。参数约每 50 ms 检查一次。
 
-### 跟踪诊断
+### EKF 观测
 
-日常绘图使用 [plot.xml](../../../plot.xml) 的 MPC 页。Foxglove 中将 tracking_debug 的 reference_yaw、planned_yaw、actual_yaw 放在同一图，Pitch 同理。两条 tracking 话题用相同的反馈采样时间，角度为 rad，角速度为 rad/s。mpc_debug 的 header 是规划生成时刻，plan_stamp 是参考时刻，不能把生成时刻直接当反馈采样时刻。
+`seen` 和 `used` 是本帧同号板数和采用板数。每块被采用的板发布一条记录，没有采用观测时没有记录。
+在「EKF 观测」页按 `plate` 选择板位，比较 `pnp_yaw`、`obs_yaw`、`pred_yaw`。
+`err_yaw` 是板面朝向残差，`err_bearing` 和 `err_pitch` 是板中心方位与俯仰残差，`err_dist` 是距离残差(m)。
+`maha` 是对应板的马氏距离平方。双板联合更新时两条消息共享八维 `nis` 和后验 `r`、`dr`、`wz`，
+单板的 `nis` 为四维。车体中心位置和线速度见 `/armor_solver/target`。
 
-* plan_error 表示参考减规划，error 表示规划减实测，total_error 表示参考减实测。Yaw 用最短角差。
-* 仅使用同一目标和坐标系的连续有效规划。按指令 header 时间在相邻中点间线性插值，Yaw 沿最短弧插值，不外推。精确命中时 plan_gap_ms 为 0。诊断假定两端时间和角度约定一致，不校正硬件延迟。
-* 规划间隔超过 20 ms、规划时间倒退、规划失效、目标或坐标系变化、退出自瞄或跟踪和合格率诊断都无需数据时清空历史。反馈领先最新规划不超过 20 ms 时可等待后续规划，最多保留 64 条。无匹配、无效姿态、时间戳回退到 PC 接收时刻、重复或乱序反馈不生成误差样本。
-* 同一辆车切板时不在两块板之间插值。反馈采样时刻越过切板点后重新统计，提前生成的未来切板规划不会中断当前板的统计。
-* 每个有效反馈等权，窗口为 (t - 1 s, t]。sample_count 和 span_ms 指示实际覆盖。只订阅 RMSE 也能独立统计。停更时旧值不能当作新样本。
-* 拨弹调速只使用对齐的角度误差和距离，不依赖角速度或 RMSE 统计。需要整段轨迹时另订阅 mpc_detail。
+### 延迟分析
 
-### 全局瞄准误差与合格率
+由物理串口节点发布，只统计完整写入成功的有效自瞄指令。解算和串口节点应运行在同一台 PC 上。
+无订阅、使用虚拟串口、没有有效指令或写入失败时无新样本。
 
-在 Foxglove 中单独订阅 `/armor_solver/accuracy_debug`（SensorDataQoS）即可。
-节点约每 50 ms 检查 `accuracy_manager` 参数。开启 `enable` 和 `control_feed_rate` 后持续统计，
-无需订阅。调试话题仅在 `debug` 开启且有订阅时发布。合格率只评价云台指向的跟随精度，
-实际落点还受目标预测、标定和弹道等影响。
+| 字段（ms） | 含义 |
+| --- | --- |
+| `image` | 图像时间戳到解算开始，按 ROS 时钟计，预测时已计入 |
+| `solve` | 完整一次 solve() 耗时，已包含在 send 内 |
+| `send` | 解算开始到 PC 串口提交成功，按同机单调时钟计 |
+| `total` | image + send，不包含后续传输和云台响应 |
+| `send_avg`、`send_p95` | 近一秒 send 的均值和第 95 百分位数 |
+| `total_avg`、`total_p95` | 近一秒逐条总延迟的均值和第 95 百分位数 |
+| `config` | 规划参考时刻减解算开始时刻，用于核对固定延迟配置 |
 
-1. 先核对延迟和角度方向，独立标定 `solver.angle_offset` 六列补偿表。保持补偿量固定后再调全局容差。
-2. 查看同一反馈时刻的 `yaw_total_error`、`pitch_total_error`（参考减实测，rad）和 `distance_m`。
-   距离取相邻规划中点的预测装甲板三维距离，按对齐角度时使用的时间比例插值。
-3. `horizontal_tolerance_mm`、`vertical_tolerance_mm` 分别是所有距离共用的水平、垂直单边容差。
-   每轴角度上限为 `atan2(单边容差毫米值 × 0.001, distance_m)`。两轴误差绝对值均不超过各自上限时
-   `sample_pass=true`。速度不参与判断。示例配置 40 mm、20 mm 和各时间参数都需实测确认。
-4. `statistics_window_ms` 控制窗口 (t − W, t]。每条有效反馈等权，`pass_ratio = pass_count / sample_count`。
-   例如 20 条中 16 条合格时为 0.8。先看 `sample_valid` 和 `window_ready`，再比较合格率。
-   `warming_up` 时为暂算值。连续统计满一窗且窗内至少有两个样本才进入 `ready`。
-5. 换目标、切板、规划中断、停止监测或在线改变数值参数会清空窗口。`feedback_timeout_ms` 限制
-   反馈采样年龄及有效反馈间隔。没有有效样本时按约 20 Hz 报告 `no_reference`、`waiting_feedback`
-   或 `feedback_timeout`，此时 `sample_valid=false`、`pass_ratio=NaN`。有效的 0 表示窗口内全部未通过。
-
-在线调整时使用 `ros2 param set /armor_solver accuracy_manager.horizontal_tolerance_mm 40.0`
-这样的浮点参数命令。调速开启时，改变容差和统计窗口会影响后续速度。
+每次成功提交计一个样本，同一图像的多次解算分别计数。只用 `send_avg / 1000` 核对
+`solver.predict2send_delay`（秒），P95 用于排查尖峰。该参数还改变规划参考时刻，监测不会自动写回。
+`solver.additional_prediction_time` 只额外外推目标。
+`serial_driver.timestamp_offset` 修正反馈和 TF 的时间标签，仅在独立标定表明有固定偏差时调整。
 
 ### 拨弹速度与热量控制
 
@@ -91,7 +98,7 @@ Foxglove 订阅 `/armor_solver/latency_debug`（`rm_interfaces/msg/LatencyDebug`
 `ros2 param set /armor_solver accuracy_manager.control_feed_rate false` 将请求固定为 1 发/s，
 保留按需误差统计。将参数设为 `true` 恢复调速。
 
-* 有效参考下，同一块板的窗口就绪后，`feed_rate_hz = round(1 + 19 × pass_ratio)`。
+* 有效参考下，同一块板的窗口就绪后，`feed_req = round(1 + 19 × accuracy / 100)`。
   例如 50% 对应 11 发/s，80% 对应 16 发/s，100% 对应 20 发/s。
 * 关闭误差系统或调速、窗口预热、规划切板后反馈尚未跟上、反馈超时时用 1 发/s。
   每条指令都检查反馈年龄。无效参考输出 0。速度和 `fire_advice` 独立，1 发/s 不表示禁止开火。
@@ -125,13 +132,10 @@ Foxglove 订阅 `/armor_solver/latency_debug`（`rm_interfaces/msg/LatencyDebug`
 回落至 220 时仍限制到 3 发/s，降到 208 才解除冷却限速。
 协议没有逐发事件，预留量需要结合实际供弹延迟验证。
 
-联调时对照三个话题，均为指令或统计值，实际拨弹速度需由电控确认。
-
-* `/armor_solver/accuracy_debug` 查看 `window_ready`、`pass_ratio` 和两轴误差。
-* `/armor_solver/heat_debug` 查看 `status`、`reason`、`requested_speed_hz`、`speed_limit_hz`。
-  `input_speed` 和 `output_speed` 分别按上游和最终开火建议计数，未允许开火时对应值为 0。
-* `/armor_solver/cmd_gimbal` 查看最终 `fire_advice` 和 `feed_rate_hz`。热量禁止开火时，
-  有效参考保留协议最低速度 1，必须以 `fire_advice=false` 停火。
+综合页的 `feed` 在禁止开火时为 0。协议字段 `/armor_solver/cmd_gimbal.feed_rate_hz`
+在参考有效且热量禁止开火时仍为 1，须同时看 `fire_advice`。两者都是指令或建议，实际速度需由电控确认。
+`heat_manager.debug` 关闭或热量模块停用时，综合页的热量和允许速度留空，`heat_state` 为 −1。
+仅关闭热量控制时仍显示热量允许速度，作为旁路参考。
 
 ### 订阅话题
 
@@ -140,7 +144,7 @@ Foxglove 订阅 `/armor_solver/latency_debug`（`rm_interfaces/msg/LatencyDebug`
   
 ### 参数 
 
-Foxglove 或录包工具订阅对应话题时，节点才发布 MPC 诊断、采集整车 EKF 更新记录或排队绘制结果图。三项独立按需启用，无需 YAML 调试开关。MPC 内部仍保留求解诊断数据。
+跟随 RMSE、整车 EKF 诊断和结果图按订阅独立启用。MPC 全窗口轨迹及求解器诊断只保留在内部，ROS 仅展示对齐的角度和误差。
 
 * `target_frame` 和 `gimble_frame` 指定目标与云台坐标系。
 * `ekf.lmtd_top_model` 配置整车模型。当前跟踪 ID 仅有一块观测板时，`single_armor_r_scale` 放大整车 EKF 观测方差。按匹配前数量判定，倍率必须有限且不小于 1。

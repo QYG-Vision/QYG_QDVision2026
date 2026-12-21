@@ -5,13 +5,13 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <optional>
 #include <string>
 
 #include "rm_interfaces/msg/gimbal_cmd.hpp"
 #include "rm_interfaces/msg/serial_receive_data.hpp"
-#include "rm_interfaces/msg/tracking_debug.hpp"
-#include "rm_interfaces/msg/tracking_rmse.hpp"
+#include "std_msgs/msg/header.hpp"
 
 namespace qd::auto_aim {
 
@@ -19,13 +19,29 @@ namespace qd::auto_aim {
 class TrackingMonitor {
 public:
     using Time = std::chrono::steady_clock::time_point;
+
+    /** @brief 同一采样时刻的单轴角度及其误差，内部全部使用 rad。 */
+    struct Axis {
+        double ref = 0.0;
+        double plan = 0.0;
+        double actual = 0.0;
+        double plan_err = 0.0;
+        double track_err = 0.0;
+        double err = 0.0;
+        double rmse = std::numeric_limits<double>::quiet_NaN();
+    };
+
     struct Result {
-        rm_interfaces::msg::TrackingDebug sample;
-        rm_interfaces::msg::TrackingRmse stats;
-        double distance_m = 0.0;
-        int32_t armor_index = -1;
+        std_msgs::msg::Header header;
+        std::string id;
+        int32_t plate = -1;
+        double distance_m = std::numeric_limits<double>::quiet_NaN();
+        double gap_ms = 0.0;
+        Axis yaw;
+        Axis pitch;
+        uint32_t rmse_count = 0;
+        double rmse_span_ms = 0.0;
         bool new_segment = false;
-        bool tracking_valid = false;
         Time received {};
     };
 
@@ -64,7 +80,7 @@ public:
 
     /**
      * @brief 在收到反馈或补齐新规划后取出下一个可对齐样本。
-     * @param collect_tracking 是否计算速度误差对应的跟踪统计。
+     * @param collect_tracking 是否计算两轴总误差的均方根。
      * @return 对齐结果，没有就绪的有效反馈时为空。
      */
     std::optional<Result> next(bool collect_tracking);
@@ -73,7 +89,7 @@ public:
      * @brief 对齐同坐标系下的实际反馈，更新最近一秒的统计。
      * @param feedback 带同步采样时间的云台反馈，角度单位 rad，角速度单位 rad/s。
      * @param collect_tracking 是否同时统计跟踪 RMSE。
-     * @return 对齐后的角度误差和距离，tracking_valid 为真时另含跟踪统计。
+     * @return 对齐后的角度误差和距离，rmse_count 大于零时另含跟踪统计。
      * @note 不向历史区间外推，不重复计入同一反馈。
      */
     std::optional<Result>
@@ -82,7 +98,7 @@ public:
 private:
     struct Plan {
         int64_t stamp;
-        double yaw, pitch, ref_yaw, ref_pitch, yaw_rate, pitch_rate;
+        double yaw, pitch, ref_yaw, ref_pitch;
         double distance_m;
         int32_t armor_index;
     };
@@ -92,7 +108,7 @@ private:
     };
     struct Errors {
         int64_t stamp;
-        std::array<double, 8> squared;
+        std::array<double, 2> squared;
     };
     std::string target_id_;
     std::string frame_id_;
@@ -101,7 +117,7 @@ private:
     std::deque<Errors> errors_;
     bool new_segment_ = true;
     int64_t armor_start_ns_ = 0;
-    std::array<double, 8> sums_ {};
+    std::array<double, 2> sums_ {};
     int64_t last_stamp_ = 0;
     uint32_t last_mcu_ = 0;
 };

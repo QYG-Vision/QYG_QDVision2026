@@ -430,12 +430,12 @@ namespace {
         EXPECT_EQ(first.armor_index, 0);
         EXPECT_EQ(first.best_offset, 0);
         EXPECT_NEAR(first.raw_pnp_yaw, raw_pnp_yaws[0], 1e-10);
-        EXPECT_NEAR(first.optimized_yaw, predicted_yaw, 1e-10);
+        EXPECT_NEAR(first.measurement_yaw, predicted_yaw, 1e-10);
         EXPECT_EQ(second.update_index, 1);
         EXPECT_EQ(second.armor_index, 1);
         EXPECT_EQ(second.best_offset, 1);
         EXPECT_NEAR(second.raw_pnp_yaw, raw_pnp_yaws[1], 1e-10);
-        EXPECT_NEAR(second.optimized_yaw, predicted_yaw + M_PI / 2.0, 1e-10);
+        EXPECT_NEAR(second.measurement_yaw, predicted_yaw + M_PI / 2.0, 1e-10);
         EXPECT_TRUE(first.prior_state.isApprox(second.prior_state, 1e-10));
         EXPECT_TRUE(first.posterior_state.isApprox(second.posterior_state, 1e-10));
         EXPECT_TRUE(first.innovation.isZero(1e-10));

@@ -74,14 +74,15 @@ rm_interfaces::msg::GimbalCmd Solver::solve(
     std::shared_ptr<tf2_ros::Buffer> tf2_buffer_
 ) {
     ballistic_debug_.reset();
-    mpc_debug_ = rm_interfaces::msg::MpcDebug {};
-    mpc_debug_.header = target.header;
-    mpc_debug_.header.stamp = current_time;
-    mpc_debug_.target_header = target.header;
+    mpc_debug_ = MpcDebugData {};
+    mpc_debug_.generated_ns = current_time.nanoseconds();
+    mpc_debug_.image_ns = static_cast<std::int64_t>(target.header.stamp.sec) * 1'000'000'000
+        + target.header.stamp.nanosec;
+    mpc_debug_.frame_id = target.header.frame_id;
     mpc_debug_.tracking = target.tracking;
-    mpc_debug_.target_id = target.id;
+    mpc_debug_.id = target.id;
     mpc_debug_.target_yaw = target.yaw;
-    mpc_debug_.target_v_yaw = target.v_yaw;
+    mpc_debug_.target_wz = target.v_yaw;
     mpc_debug_.status = "invalid_target";
     // Get newest parameters
     // 更新参数
@@ -151,12 +152,12 @@ rm_interfaces::msg::GimbalCmd Solver::solve(
         gimbal_cmd.reference_valid = false;
         gimbal_cmd.fire_advice = false;
     }
-    mpc_debug_.reference_valid = gimbal_cmd.reference_valid;
+    mpc_debug_.valid = gimbal_cmd.reference_valid;
     mpc_debug_.status = gimbal_cmd.reference_status;
     return gimbal_cmd;
 }
 
-const rm_interfaces::msg::MpcDebug& Solver::get_mpc_debug() const noexcept {
+const MpcDebugData& Solver::get_mpc_debug() const noexcept {
     return mpc_debug_;
 }
 
@@ -359,36 +360,23 @@ YpdCoord Solver::xyz_to_ypd(const Eigen::Vector3d& xyz) {
     return ypd;
 }
 
-/**
-  @brief 将xyz转成ypd，带手动角度补偿
-*/
-YpdCoord Solver::aim_xyz_to_aim_ypd(const Eigen::Vector3d& xyz) {
-    YpdCoord aim_ypd = xyz_to_ypd(xyz);
-
-    auto angle_offset = manual_compensator_->angleHardCorrect(xyz.head(2).norm(), xyz.z());
-    double pitch_offset = angle_offset[0];
-    double yaw_offset = angle_offset[1];
-
-    // NEED DEBUG
-    return { reduced_angle(aim_ypd.yaw + yaw_offset),
-             aim_ypd.pitch + pitch_offset,
-             aim_ypd.distance };
-}
-
-/**
- * @brief 计算目标瞄准角及同一次解算的弹道角度。
- * @param xyz 目标在 odom 坐标系中的位置，单位 m。
- * @return 带手动角度补偿的瞄准角，以及手动补偿前的弹道角度。
- */
 AimResult Solver::target_pos_to_aim_ypd(const Eigen::Vector3d& xyz) {
     const ShootParam shoot_param = this->target_pos_to_shoot_param(xyz);
+    const auto& aim_xyz = shoot_param.aim_xyz;
+    const auto aim_ypd = xyz_to_ypd(aim_xyz);
+    const auto offset = manual_compensator_->angleHardCorrect(aim_xyz.head(2).norm(), aim_xyz.z());
+    const double pitch_offset_rad = offset[0];
+    const double yaw_offset_rad = offset[1];
     return {
-        this->aim_xyz_to_aim_ypd(shoot_param.aim_xyz),
+        { reduced_angle(aim_ypd.yaw + yaw_offset_rad),
+          aim_ypd.pitch + pitch_offset_rad,
+          aim_ypd.distance },
         BallisticDebugData {
             shoot_param.geometric_pitch_rad,
             shoot_param.pitch_angle,
             use_ballistic_compensation_,
-            shoot_param.ballistic_success
+            shoot_param.ballistic_success,
+            pitch_offset_rad
         }
     };
 }

@@ -92,7 +92,10 @@ namespace {
         config.control_feed_rate = false;
         f.heat = 270;
         observe();
-        const auto result = monitor.apply(true, 15, START, config);
+        HeatState decision;
+        const auto result = monitor.apply(true, 15, START, config, &decision);
+        EXPECT_EQ(decision.status, HeatStatus::OVERHEAT);
+        EXPECT_EQ(decision.speed_limit_hz, 0U);
         EXPECT_TRUE(result.fire_advice);
         EXPECT_EQ(result.feed_rate_hz, 15U);
         EXPECT_FALSE(monitor.snapshot(START, config).violation);
@@ -145,7 +148,10 @@ namespace {
         const auto warning = observe(START + 100ms);
         EXPECT_EQ(warning.status, HeatStatus::WARNING);
         EXPECT_EQ(warning.speed_limit_hz, 3U);
-        const auto reduced = monitor.apply(true, 16, START + 100ms, config);
+        HeatState decision;
+        const auto reduced = monitor.apply(true, 16, START + 100ms, config, &decision);
+        EXPECT_EQ(decision.status, HeatStatus::WARNING);
+        EXPECT_EQ(decision.speed_limit_hz, reduced.feed_rate_hz);
         EXPECT_TRUE(reduced.fire_advice);
         EXPECT_EQ(reduced.feed_rate_hz, 3U);
         const auto stats = monitor.snapshot(START + 100ms, config);

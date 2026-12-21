@@ -200,7 +200,7 @@ std::vector<rclcpp::SubscriptionBase::SharedPtr> ProtocolSentry::getSubscription
   rclcpp::Node::SharedPtr node) {
   clock_ = node->get_clock();
   latency_pub_ = node->create_publisher<rm_interfaces::msg::LatencyDebug>(
-    "armor_solver/latency_debug", rclcpp::SensorDataQoS());
+    "armor_solver/delay", rclcpp::SensorDataQoS());
   auto sub1 = node->create_subscription<rm_interfaces::msg::GimbalCmd>(
     "armor_solver/cmd_gimbal",
     rclcpp::SensorDataQoS(),

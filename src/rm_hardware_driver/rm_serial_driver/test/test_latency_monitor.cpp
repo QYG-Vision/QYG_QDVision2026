@@ -31,22 +31,23 @@ TEST(LatencyMonitor, measuresElapsedTimeIndependentlyOfReferenceAndRosClock) {
     const auto first = monitor.record(cmd, sent, 1003 * MS);
     ASSERT_TRUE(first);
     EXPECT_EQ(rclcpp::Time(first->header.stamp).nanoseconds(), sent.nanoseconds());
-    EXPECT_DOUBLE_EQ(first->configured_delay_ms, 80);
-    EXPECT_DOUBLE_EQ(first->image_age_ms, 12);
-    EXPECT_DOUBLE_EQ(first->solve_to_send_ms, 3);
-    EXPECT_DOUBLE_EQ(first->image_to_send_ms, 15);
-    EXPECT_DOUBLE_EQ(first->solver_time_ms, 1);
-    EXPECT_EQ(first->sample_count, 1U);
+    EXPECT_DOUBLE_EQ(first->config, 80);
+    EXPECT_DOUBLE_EQ(first->image, 12);
+    EXPECT_DOUBLE_EQ(first->solve, 1);
+    EXPECT_DOUBLE_EQ(first->send, 3);
+    EXPECT_DOUBLE_EQ(first->total, 15);
+    EXPECT_DOUBLE_EQ(first->send_avg, 3);
+    EXPECT_DOUBLE_EQ(first->total_avg, 15);
 
     cmd = command(1004, 16); // 同一图像的下一次解算，参考前移改为零
     cmd.header.stamp = cmd.solve_start_stamp;
     const auto next = monitor.record(cmd, rclcpp::Time(5999 * MS), 1007 * MS);
     ASSERT_TRUE(next);
-    EXPECT_DOUBLE_EQ(next->configured_delay_ms, 0);
-    EXPECT_DOUBLE_EQ(next->solve_to_send_ms, 3);
-    EXPECT_DOUBLE_EQ(next->image_age_ms, 16);
-    EXPECT_DOUBLE_EQ(next->image_to_send_mean_ms, 17);
-    EXPECT_EQ(next->sample_count, 2U);
+    EXPECT_DOUBLE_EQ(next->config, 0);
+    EXPECT_DOUBLE_EQ(next->send, 3);
+    EXPECT_DOUBLE_EQ(next->image, 16);
+    EXPECT_DOUBLE_EQ(next->total_avg, 17);
+    EXPECT_DOUBLE_EQ(next->total_p95, 19);
 }
 
 TEST(LatencyMonitor, rejectsInvalidAndIncompleteMeasurements) {
@@ -68,7 +69,8 @@ TEST(LatencyMonitor, rejectsInvalidAndIncompleteMeasurements) {
     cmd = command(1000, 12);
     const auto valid = monitor.record(cmd, sent, 1003 * MS);
     ASSERT_TRUE(valid);
-    EXPECT_EQ(valid->sample_count, 1U);
+    EXPECT_DOUBLE_EQ(valid->send_avg, 3);
+    EXPECT_DOUBLE_EQ(valid->total_avg, 15);
     EXPECT_FALSE(monitor.record(cmd, sent, 1003 * MS));
 }
 
@@ -81,20 +83,23 @@ TEST(LatencyMonitor, computesIndependentPercentilesAndExpiresAtOneSecond) {
         result = monitor.record(command(start, i), rclcpp::Time((sent + 5000) * MS), sent * MS);
         ASSERT_TRUE(result);
     }
-    EXPECT_EQ(result->sample_count, 20U);
-    EXPECT_DOUBLE_EQ(result->image_age_p95_ms, 19);
-    EXPECT_DOUBLE_EQ(result->solve_to_send_p95_ms, 19);
-    EXPECT_DOUBLE_EQ(result->image_to_send_p95_ms, 21);
-    EXPECT_DOUBLE_EQ(result->solver_time_p95_ms, 1);
-    EXPECT_DOUBLE_EQ(result->solve_to_send_mean_ms, 10.5);
+    EXPECT_DOUBLE_EQ(result->send_p95, 19);
+    EXPECT_DOUBLE_EQ(result->total_p95, 21);
+    EXPECT_DOUBLE_EQ(result->send_avg, 10.5);
+    EXPECT_DOUBLE_EQ(result->total_avg, 21);
     result = monitor.record(command(2018, 10), rclcpp::Time(7020 * MS), 2020 * MS);
     ASSERT_TRUE(result);
-    EXPECT_EQ(result->sample_count, 20U); // 1020 ms 的首个样本已过期
+    // 1020 ms 的首条样本刚好过期，窗口移除发送耗时 20 ms，加入 2 ms。
+    EXPECT_DOUBLE_EQ(result->send_avg, 9.6);
+    EXPECT_DOUBLE_EQ(result->send_p95, 18);
+    EXPECT_DOUBLE_EQ(result->total_avg, 20.55);
     monitor.reset();
     result = monitor.record(command(2022, 8), rclcpp::Time(7024 * MS), 2024 * MS);
     ASSERT_TRUE(result);
-    EXPECT_EQ(result->sample_count, 1U);
-    EXPECT_DOUBLE_EQ(result->image_age_mean_ms, 8);
+    EXPECT_DOUBLE_EQ(result->send_avg, 2);
+    EXPECT_DOUBLE_EQ(result->send_p95, 2);
+    EXPECT_DOUBLE_EQ(result->total_avg, 10);
+    EXPECT_DOUBLE_EQ(result->total_p95, 10);
 }
 
 } // namespace

@@ -46,74 +46,70 @@ bool AccuracyManager::window_ready() const {
         && samples_.back().stamp_ns - start_ns_ >= config_.statistics_window_ms * 1e6;
 }
 
+const AccuracySample* AccuracyManager::current(int64_t armor_start_ns) const {
+    if (!has_sample() || armor_start_ns <= 0 || samples_.back().stamp_ns < armor_start_ns) {
+        return nullptr;
+    }
+    return &latest_;
+}
+
 uint8_t AccuracyManager::feed_rate_hz(int64_t armor_start_ns) const {
-    if (!window_ready() || armor_start_ns <= 0 || samples_.back().stamp_ns < armor_start_ns) {
+    if (!window_ready() || !current(armor_start_ns)) {
         return 1;
     }
     return static_cast<uint8_t>(1 + std::lround(19.0 * pass_count_ / samples_.size()));
 }
 
-std::optional<rm_interfaces::msg::AccuracyDebug> AccuracyManager::observe(
-    const rm_interfaces::msg::TrackingDebug& sample,
-    double distance_m,
-    int32_t armor_index,
-    Time received
-) {
-    if (armor_index < 0 || sample.target_id.empty() || sample.header.frame_id.empty()
-        || !std::isfinite(distance_m) || distance_m <= 0.0 || sample.header.stamp.sec < 0
-        || !std::isfinite(sample.yaw_total_error) || !std::isfinite(sample.pitch_total_error))
+bool AccuracyManager::observe(const TrackingMonitor::Result& sample) {
+    if (sample.plate < 0 || sample.id.empty() || sample.header.frame_id.empty()
+        || !std::isfinite(sample.distance_m) || sample.distance_m <= 0.0
+        || sample.header.stamp.sec < 0
+        || !std::isfinite(sample.yaw.err) || !std::isfinite(sample.pitch.err))
     {
-        return std::nullopt;
+        return false;
     }
     const auto stamp_ns = rclcpp::Time(sample.header.stamp).nanoseconds();
     if (stamp_ns <= 0 || (has_sample() && stamp_ns <= samples_.back().stamp_ns)) {
-        return std::nullopt;
+        return false;
     }
 
     // 采样时间跳变和本机接收中断都不得拼接两个统计窗口。
-    expire(received, stamp_ns);
+    expire(sample.received, stamp_ns);
     if (has_sample()
-        && (sample.target_id != target_id_ || sample.header.frame_id != frame_id_
-            || armor_index != armor_index_))
+        && (sample.id != target_id_ || sample.header.frame_id != frame_id_
+            || sample.plate != armor_index_))
     {
         reset();
     }
     if (!has_sample()) {
         start_ns_ = stamp_ns;
-        target_id_ = sample.target_id;
+        target_id_ = sample.id;
         frame_id_ = sample.header.frame_id;
-        armor_index_ = armor_index;
+        armor_index_ = sample.plate;
     }
-    last_received_ = received;
+    last_received_ = sample.received;
 
-    rm_interfaces::msg::AccuracyDebug msg;
-    msg.header = sample.header;
-    msg.target_id = target_id_;
-    msg.selected_armor_index = armor_index;
-    msg.sample_valid = true;
-    msg.distance_m = distance_m;
-    msg.yaw_total_error = sample.yaw_total_error;
-    msg.pitch_total_error = sample.pitch_total_error;
-    msg.yaw_threshold_rad = std::atan2(config_.horizontal_tolerance_mm * 0.001, distance_m);
-    msg.pitch_threshold_rad = std::atan2(config_.vertical_tolerance_mm * 0.001, distance_m);
-    msg.yaw_pass = std::abs(msg.yaw_total_error) <= msg.yaw_threshold_rad;
-    msg.pitch_pass = std::abs(msg.pitch_total_error) <= msg.pitch_threshold_rad;
-    msg.sample_pass = msg.yaw_pass && msg.pitch_pass;
+    latest_.distance_m = sample.distance_m;
+    latest_.yaw_err = sample.yaw.err;
+    latest_.pitch_err = sample.pitch.err;
+    latest_.yaw_limit = std::atan2(config_.horizontal_tolerance_mm * 0.001, sample.distance_m);
+    latest_.pitch_limit = std::atan2(config_.vertical_tolerance_mm * 0.001, sample.distance_m);
+    latest_.yaw_ok = std::abs(latest_.yaw_err) <= latest_.yaw_limit;
+    latest_.pitch_ok = std::abs(latest_.pitch_err) <= latest_.pitch_limit;
+    const bool passed = latest_.yaw_ok && latest_.pitch_ok;
 
     const double window_ns = config_.statistics_window_ms * 1e6;
     while (!samples_.empty() && stamp_ns - samples_.front().stamp_ns >= window_ns) {
         pass_count_ -= samples_.front().passed;
         samples_.pop_front();
     }
-    samples_.push_back({ stamp_ns, msg.sample_pass });
-    pass_count_ += msg.sample_pass;
-    msg.statistics_window_ms = config_.statistics_window_ms;
-    msg.span_ms = (stamp_ns - samples_.front().stamp_ns) * 1e-6;
-    msg.sample_count = static_cast<uint32_t>(samples_.size());
-    msg.pass_count = pass_count_;
-    msg.pass_ratio = static_cast<double>(pass_count_) / msg.sample_count;
-    msg.window_ready = window_ready();
-    msg.status = msg.window_ready ? "ready" : "warming_up";
-    return msg;
+    samples_.push_back({ stamp_ns, passed });
+    pass_count_ += passed;
+    latest_.span_ms = (stamp_ns - samples_.front().stamp_ns) * 1e-6;
+    latest_.count = static_cast<uint32_t>(samples_.size());
+    latest_.passed = pass_count_;
+    latest_.ratio = static_cast<double>(pass_count_) / latest_.count;
+    latest_.ready = window_ready();
+    return true;
 }
 } // namespace qd::auto_aim

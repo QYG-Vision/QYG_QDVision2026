@@ -24,7 +24,7 @@
     solver:
       # 4. 目标外推：先核对延迟，再调弹道和手动补偿。
       # 固定预估（秒）：开始解算 → PC 串口成功提交完整指令。0.08 是历史值，待实测核对。
-      # 用 /armor_solver/latency_debug 的 solve_to_send_mean_ms / 1000 作人工标定参考。
+      # 用 /armor_solver/delay 的 send_avg / 1000 作人工标定参考。
       # 同时影响目标预测与指令参考时间戳，监测不回写。图像年龄已逐帧计算，勿重复相加。
       # 不含 PC 提交后的通信、云台响应和弹丸飞行时间。
       predict2send_delay: 0.004
@@ -64,18 +64,18 @@
     accuracy_manager:
       enable: true                   # 误差系统总开关
       control_feed_rate: true        # 关闭、未满窗、反馈超时或等待新板反馈时有效参考用 1 发/s
-      debug: true                    # 仅控制误差话题发布，调速无需订阅
-      horizontal_tolerance_mm: 40.0  # yaw 水平单边容差，mm
-      vertical_tolerance_mm: 20.0    # pitch 垂直单边容差，mm
-      statistics_window_ms: 100.0    # 瞄准合格率统计窗口，ms
-      feedback_timeout_ms: 50.0      # 云台反馈超时时长，ms
+      debug: true                    # 控制综合调试中的误差与合格率显示，调速无需订阅
+      horizontal_tolerance_mm: 150.0  # yaw 水平单边容差，mm
+      vertical_tolerance_mm: 60.0    # pitch 垂直单边容差，mm
+      statistics_window_ms: 50.0    # 瞄准合格率统计窗口，ms
+      feedback_timeout_ms: 100.0      # 云台反馈超时时长，ms
 
     # 8. 热量控制：每条指令检查，约每 50 ms 刷新参数。只能降低速度或撤销开火建议。
     # 0/3/4/5 停火，1 检查余量，2 额外按冷却值限速，达到上限停火，6 按误差调速。
     heat_manager:
       enable: true                 # 热量模块总开关，关闭时直接沿用误差调速和原开火建议
       control_feed_rate: true      # 关闭时只监测，不修改指令
-      debug: true                  # 仅控制热量调试话题
+      debug: true                  # 控制综合调试中的热量和限速显示
       feedback_timeout_ms: 300.0   # 在线热量数据或电控断流达到此时长即停火，ms
       rate_limit_window_ms: 300.0  # 剩余整发数的分配窗口，越长限速越早，ms
       reserve_heat: 20.0           # 在下一发之外额外预留的热量，初值 1 发，待实测

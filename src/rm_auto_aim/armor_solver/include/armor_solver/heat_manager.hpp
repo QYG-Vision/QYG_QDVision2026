@@ -89,9 +89,16 @@ public:
      * @param requested 误差系统请求的整数发/s，1～20，0 表示无有效参考。
      * @param now 本次解算的单调时刻。
      * @param config 当前热量参数，关闭控制时仅记录。
+     * @param decision 非空时写入本条指令限速前的热量快照，仅用于调试。
      * @return 最终开火建议及协议速度，热量模块只可降速或撤销许可。
      */
-    HeatCommand apply(bool allowed, uint8_t requested, Time now, const HeatConfig& config);
+    HeatCommand apply(
+        bool allowed,
+        uint8_t requested,
+        Time now,
+        const HeatConfig& config,
+        HeatState* decision = nullptr
+    );
 
     /**
      * @brief 记录许可和速度，禁止时有效指令为零。

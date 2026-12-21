@@ -26,11 +26,11 @@ std::optional<rm_interfaces::msg::LatencyDebug> LatencyMonitor::record(
     rm_interfaces::msg::LatencyDebug result;
     result.header.stamp = sent;
     result.header.frame_id = command.header.frame_id;
-    result.configured_delay_ms = (rclcpp::Time(command.header.stamp).nanoseconds() - start_ns) * 1e-6;
-    result.image_age_ms = (start_ns - image_ns) * 1e-6;
-    result.solve_to_send_ms = elapsed_ns * 1e-6;
-    result.image_to_send_ms = result.image_age_ms + result.solve_to_send_ms;
-    result.solver_time_ms = command.solver_time_ns * 1e-6;
+    result.config = (rclcpp::Time(command.header.stamp).nanoseconds() - start_ns) * 1e-6;
+    result.image = (start_ns - image_ns) * 1e-6;
+    result.solve = command.solver_time_ns * 1e-6;
+    result.send = elapsed_ns * 1e-6;
+    result.total = result.image + result.send;
 
     if (!samples_.empty() && sent_steady_ns <= samples_.back().sent_ns) {
         return std::nullopt;
@@ -38,11 +38,9 @@ std::optional<rm_interfaces::msg::LatencyDebug> LatencyMonitor::record(
     while (!samples_.empty() && samples_.front().sent_ns <= sent_steady_ns - WINDOW_NS) {
         samples_.pop_front();
     }
-    samples_.push_back({sent_steady_ns, result.image_age_ms, result.solve_to_send_ms,
-                        result.image_to_send_ms, result.solver_time_ms});
-    result.sample_count = static_cast<uint32_t>(samples_.size());
+    samples_.push_back({sent_steady_ns, result.send, result.total});
 
-    // 最近秩 P95，四组分别统计，避免把两段 P95 相加。复用临时空间。
+    // 复用临时空间，按最近秩分别计算发送耗时和总耗时的 P95。
     scratch_.resize(samples_.size());
     const auto summarize = [this](double Sample::*field, double& mean, double& p95) {
         double sum = 0.0;
@@ -56,10 +54,8 @@ std::optional<rm_interfaces::msg::LatencyDebug> LatencyMonitor::record(
         std::nth_element(scratch_.begin(), rank, scratch_.end());
         p95 = *rank;
     };
-    summarize(&Sample::image_age, result.image_age_mean_ms, result.image_age_p95_ms);
-    summarize(&Sample::solve_to_send, result.solve_to_send_mean_ms, result.solve_to_send_p95_ms);
-    summarize(&Sample::image_to_send, result.image_to_send_mean_ms, result.image_to_send_p95_ms);
-    summarize(&Sample::solver_time, result.solver_time_mean_ms, result.solver_time_p95_ms);
+    summarize(&Sample::solve_to_send, result.send_avg, result.send_p95);
+    summarize(&Sample::image_to_send, result.total_avg, result.total_p95);
     return result;
 }
 

@@ -1,5 +1,7 @@
 #include "armor_solver/tracking_monitor.hpp"
 
+#include "armor_solver/debug_curves.hpp"
+
 #include <cmath>
 #include <limits>
 
@@ -37,30 +39,31 @@ namespace {
         cmd.exp_yaw = M_PI - 0.05;
         cmd.pitch = 0.1;
         cmd.exp_pitch = 0.2;
-        cmd.yaw_vel_rad_s = 1;
         record(100);
         cmd.yaw = -M_PI + 0.1;
         cmd.exp_yaw = -M_PI + 0.15;
         cmd.pitch = 0.3;
         cmd.exp_pitch = 0.4;
-        cmd.yaw_vel_rad_s = 3;
         record(104);
         feedback.yaw = -M_PI + 0.01;
         feedback.pitch = 0.25;
-        feedback.yaw_actual_vel_rad_s = 0.5;
         const auto result = observe(102);
         ASSERT_TRUE(result);
-        const auto& s = result->sample;
+        const auto& s = *result;
         EXPECT_EQ(s.header.stamp, feedback.header.stamp);
-        EXPECT_DOUBLE_EQ(s.plan_gap_ms, 4);
-        EXPECT_NEAR(s.yaw_plan_error, 0.05, 1e-6);
-        EXPECT_NEAR(s.yaw_error, -0.01, 1e-6);
-        EXPECT_NEAR(s.yaw_total_error, 0.04, 1e-6);
-        EXPECT_NEAR(s.pitch_error, -0.05, 1e-6);
-        EXPECT_NEAR(s.pitch_plan_error, 0.1, 1e-6);
-        EXPECT_NEAR(s.pitch_total_error, 0.05, 1e-6);
-        EXPECT_DOUBLE_EQ(s.yaw_velocity_error, 1.5);
-        EXPECT_NEAR(result->stats.pitch_rmse, 0.05, 1e-6);
+        EXPECT_DOUBLE_EQ(s.gap_ms, 4);
+        EXPECT_NEAR(s.yaw.plan_err, 0.05, 1e-6);
+        EXPECT_NEAR(s.yaw.track_err, -0.01, 1e-6);
+        EXPECT_NEAR(s.yaw.err, 0.04, 1e-6);
+        EXPECT_NEAR(s.pitch.track_err, -0.05, 1e-6);
+        EXPECT_NEAR(s.pitch.plan_err, 0.1, 1e-6);
+        EXPECT_NEAR(s.pitch.err, 0.05, 1e-6);
+        const auto msg = make_tracking_debug(s);
+        EXPECT_EQ(msg.header.stamp, feedback.header.stamp);
+        EXPECT_NEAR(msg.yaw.err, 0.04 * 180.0 / M_PI, 1e-4);
+        EXPECT_NEAR(msg.pitch.track_err, -0.05 * 180.0 / M_PI, 1e-4);
+        EXPECT_NEAR(msg.pitch.rmse, 0.05 * 180.0 / M_PI, 1e-4);
+        EXPECT_NEAR(result->pitch.rmse, 0.05, 1e-6);
     }
 
     TEST_F(MonitorTest, rejectsInvalidRepeatedAndUnbracketedSamples) {
@@ -89,7 +92,7 @@ namespace {
         EXPECT_FALSE(observe(101));
         const auto result = observe(104);
         ASSERT_TRUE(result);
-        EXPECT_EQ(result->stats.sample_count, 2U);
+        EXPECT_EQ(result->rmse_count, 2U);
     }
 
     TEST_F(MonitorTest, expiresOldSamplesAtOneSecond) {
@@ -102,12 +105,12 @@ namespace {
             const auto r = observe(i);
             ASSERT_TRUE(r);
             if (i == 104) {
-                EXPECT_DOUBLE_EQ(r->stats.pitch_rmse, std::sqrt(2.5));
+                EXPECT_DOUBLE_EQ(r->pitch.rmse, std::sqrt(2.5));
             }
             if (i == 1100) {
-                EXPECT_EQ(r->stats.sample_count, 250U);
-                EXPECT_DOUBLE_EQ(r->stats.pitch_rmse, 2.0);
-                EXPECT_NEAR(r->stats.span_ms, 996.0, 1e-8);
+                EXPECT_EQ(r->rmse_count, 250U);
+                EXPECT_DOUBLE_EQ(r->pitch.rmse, 2.0);
+                EXPECT_NEAR(r->rmse_span_ms, 996.0, 1e-8);
             }
         }
     }
@@ -120,7 +123,7 @@ namespace {
         EXPECT_FALSE(observe(102));
         auto r = observe(104);
         ASSERT_TRUE(r);
-        EXPECT_EQ(r->stats.sample_count, 1U);
+        EXPECT_EQ(r->rmse_count, 1U);
         cmd.reference_valid = false;
         record(108);
         cmd.reference_valid = true;
@@ -148,11 +151,12 @@ namespace {
         const auto result = monitor.next(false);
         ASSERT_TRUE(result);
         EXPECT_DOUBLE_EQ(result->distance_m, 5.0);
-        EXPECT_NEAR(result->sample.yaw_total_error, 0.0, 1e-6);
-        EXPECT_FALSE(result->tracking_valid);
+        EXPECT_NEAR(result->yaw.err, 0.0, 1e-6);
+        EXPECT_TRUE(std::isnan(result->yaw.rmse));
         const auto missing_rate = observe(103);
         ASSERT_TRUE(missing_rate);
-        EXPECT_FALSE(missing_rate->tracking_valid);
+        EXPECT_EQ(missing_rate->rmse_count, 1U);
+        EXPECT_NEAR(missing_rate->yaw.rmse, 0.005, 1e-6);
     }
 
     TEST_F(MonitorTest, splits_statistics_at_feedback_time_and_skips_cross_plate_interpolation) {
@@ -170,14 +174,14 @@ namespace {
         const auto before = observe(102);
         ASSERT_TRUE(before);
         EXPECT_FALSE(before->new_segment);
-        EXPECT_EQ(before->armor_index, 0);
-        EXPECT_EQ(before->stats.sample_count, 2U);
+        EXPECT_EQ(before->plate, 0);
+        EXPECT_EQ(before->rmse_count, 2U);
         EXPECT_FALSE(observe(106));
         const auto after = observe(108);
         ASSERT_TRUE(after);
         EXPECT_TRUE(after->new_segment);
-        EXPECT_EQ(after->armor_index, 1);
-        EXPECT_EQ(after->stats.sample_count, 1U);
+        EXPECT_EQ(after->plate, 1);
+        EXPECT_EQ(after->rmse_count, 1U);
         // 两次反馈之间切走再切回，也不能沿用之前的窗口。
         EXPECT_TRUE(plan(116, 2));
         EXPECT_TRUE(plan(120, 1));
@@ -185,7 +189,7 @@ namespace {
         const auto returned = observe(120);
         ASSERT_TRUE(returned);
         EXPECT_TRUE(returned->new_segment);
-        EXPECT_EQ(returned->stats.sample_count, 1U);
+        EXPECT_EQ(returned->rmse_count, 1U);
     }
 
     TEST_F(MonitorTest, waits_for_next_plan_without_extrapolating_or_reusing_stale_feedback) {

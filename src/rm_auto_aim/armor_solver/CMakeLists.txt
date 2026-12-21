@@ -68,6 +68,9 @@ if(BUILD_TESTING)
   ament_add_gtest(test_bullet_speed_state test/test_bullet_speed_state.cpp)
   target_include_directories(test_bullet_speed_state PRIVATE include)
 
+  ament_add_gtest(test_debug_curves test/test_debug_curves.cpp)
+  target_link_libraries(test_debug_curves ${PROJECT_NAME})
+
   ament_add_gtest(test_tracking_monitor test/test_tracking_monitor.cpp)
   target_link_libraries(test_tracking_monitor ${PROJECT_NAME})
 
