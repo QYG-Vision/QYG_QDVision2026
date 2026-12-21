@@ -10,7 +10,9 @@
 namespace qd::auto_aim {
 struct HeatConfig {
     double feedback_timeout_ms = 300.0;
-    double warning_ratio = 0.85;
+    double rate_limit_window_ms = 300.0;
+    double warning_enter_ratio = 0.85;
+    double warning_exit_ratio = 0.80;
     double model_error_threshold = 10.0;
     double statistics_window_s = 1.0;
     double reserve_heat = 10.0;
@@ -77,8 +79,9 @@ public:
      * @brief 保存串口反馈，识别年龄回落或热量变化对应的新样本。
      * @param sample 电控转发的裁判反馈，含组包时样本年龄和链路状态。
      * @param received 本机接收时刻，使用单调时钟。
+     * @param config 用于逐帧判断时效和预警回差的参数。
      */
-    void observe(HeatFeedback sample, Time received);
+    void observe(HeatFeedback sample, Time received, const HeatConfig& config);
 
     /**
      * @brief 按当前反馈限制拨弹速度和开火许可，记录限制前后的有效指令。
@@ -117,6 +120,14 @@ public:
     static double advance(double heat, unsigned shots, unsigned ticks, double cooling);
 
 private:
+    /**
+     * @brief 按有效热量占比更新预警，回差区内保持原状态。
+     * @param ratio 当前热量与上限的比值。
+     * @param config 当前预警阈值。
+     */
+    void update_warning(double ratio, const HeatConfig& config);
+
+    bool warning_ = false;
     HeatState state_;
     std::optional<HeatFeedback> last_;
     Time received_ {};

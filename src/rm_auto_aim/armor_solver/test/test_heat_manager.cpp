@@ -16,7 +16,7 @@ namespace {
 
         /** @brief 传入本次反馈。@return 同一时刻的热量状态。 */
         HeatState observe(HeatManager::Time now = START) {
-            monitor.observe(f, now);
+            monitor.observe(f, now, config);
             return monitor.snapshot(now, config);
         }
     };
@@ -275,6 +275,49 @@ namespace {
         EXPECT_FALSE(monitor.snapshot(START, config).command_present);
     }
 
+    TEST_F(HeatTest, independent_rate_window_and_timeout) {
+        f.heat = 220;
+        EXPECT_EQ(observe().speed_limit_hz, 10U);
+        config.feedback_timeout_ms = 200;
+        EXPECT_EQ(monitor.snapshot(START + 199ms, config).speed_limit_hz, 10U);
+        config.rate_limit_window_ms = 500;
+        EXPECT_EQ(monitor.snapshot(START + 199ms, config).speed_limit_hz, 6U);
+        EXPECT_EQ(monitor.snapshot(START + 200ms, config).status, HeatStatus::STALE);
+        config.rate_limit_window_ms = 0;
+        EXPECT_EQ(observe(START + 201ms).speed_limit_hz, 0U);
+    }
+
+    TEST_F(HeatTest, warning_tracks_feedback_between_commands) {
+        config.control_feed_rate = true;
+        f.heat = 220;
+        EXPECT_EQ(observe().status, HeatStatus::NORMAL);
+        f.heat = 221;
+        monitor.observe(f, START + 10ms, config);
+        f.heat = 220;
+        EXPECT_EQ(observe(START + 20ms).status, HeatStatus::WARNING);
+        EXPECT_EQ(monitor.apply(true, 20, START + 20ms, config).feed_rate_hz, 3U);
+        f.heat = 209;
+        EXPECT_EQ(observe(START + 30ms).speed_limit_hz, 3U);
+        f.heat = 208;
+        EXPECT_EQ(observe(START + 40ms).status, HeatStatus::NORMAL);
+        EXPECT_EQ(monitor.apply(true, 20, START + 40ms, config).feed_rate_hz, 13U);
+        f.heat = 220;
+        EXPECT_EQ(observe(START + 50ms).speed_limit_hz, 10U);
+    }
+
+    TEST_F(HeatTest, stale_samples_do_not_clear_warning) {
+        f.heat = 261;
+        EXPECT_EQ(observe().status, HeatStatus::OVERHEAT);
+        f.heat = 0;
+        f.age_ms = 300;
+        EXPECT_EQ(observe(START + 300ms).speed_limit_hz, 0U);
+        f.age_ms = 0;
+        f.heat = 220;
+        EXPECT_EQ(observe(START + 310ms).status, HeatStatus::WARNING);
+        config.warning_exit_ratio = 0.85;
+        EXPECT_EQ(monitor.snapshot(START + 310ms, config).status, HeatStatus::NORMAL);
+    }
+
     TEST_F(HeatTest, LiveThresholds) {
         observe();
         f.heat = 137;
@@ -283,7 +326,8 @@ namespace {
         EXPECT_EQ(s.error, 10);
         EXPECT_TRUE(s.model_warning);
         config.model_error_threshold = 11;
-        config.warning_ratio = 0.5;
+        config.warning_exit_ratio = 0.45;
+        config.warning_enter_ratio = 0.5;
         const auto updated = monitor.snapshot(START + 100ms, config);
         EXPECT_FALSE(updated.model_warning);
         EXPECT_EQ(updated.status, HeatStatus::WARNING);

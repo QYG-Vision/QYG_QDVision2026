@@ -1091,7 +1091,8 @@ void ArmorSolverNode::serialCallback(
         heat_manager_.observe(
             {f.barrel_heat, f.heat_limit, f.cooling_value, f.heat_age_ms,
              f.heat_valid, f.referee_online},
-            received
+            received,
+            heat_config_
         );
     }
     solver_->update_bullet_speed(bullet_speed);
@@ -1247,7 +1248,11 @@ void ArmorSolverNode::init_heat_monitor() {
     declare_parameter("heat_manager.control_feed_rate", defaults.control_feed_rate);
     declare_bounded("heat_manager.reserve_heat", defaults.reserve_heat, 0.0, 65535.0);
     declare_bounded("heat_manager.feedback_timeout_ms", defaults.feedback_timeout_ms, 1.0, 65534.0);
-    declare_bounded("heat_manager.warning_ratio", defaults.warning_ratio, 0.0, 1.0);
+    declare_bounded(
+        "heat_manager.rate_limit_window_ms", defaults.rate_limit_window_ms, 1.0, 65534.0
+    );
+    declare_bounded("heat_manager.warning_enter_ratio", defaults.warning_enter_ratio, 0.0, 1.0);
+    declare_bounded("heat_manager.warning_exit_ratio", defaults.warning_exit_ratio, 0.0, 1.0);
     declare_bounded(
         "heat_manager.model_error_threshold",
         defaults.model_error_threshold,
@@ -1289,17 +1294,27 @@ void ArmorSolverNode::update_feed_rate(rm_interfaces::msg::GimbalCmd& cmd) {
 void ArmorSolverNode::publish_heat_debug() {
     const auto params = get_parameters(
         {"heat_manager.enable", "heat_manager.debug", "heat_manager.feedback_timeout_ms",
-         "heat_manager.warning_ratio", "heat_manager.model_error_threshold",
+         "heat_manager.warning_enter_ratio", "heat_manager.model_error_threshold",
          "heat_manager.statistics_window_s", "heat_manager.reserve_heat",
-         "heat_manager.control_feed_rate"}
+         "heat_manager.control_feed_rate", "heat_manager.rate_limit_window_ms",
+         "heat_manager.warning_exit_ratio"}
     );
     HeatConfig config;
     config.feedback_timeout_ms = params[2].as_double();
-    config.warning_ratio = params[3].as_double();
+    config.warning_enter_ratio = params[3].as_double();
     config.model_error_threshold = params[4].as_double();
     config.statistics_window_s = params[5].as_double();
     config.reserve_heat = params[6].as_double();
     config.control_feed_rate = params[7].as_bool();
+    config.rate_limit_window_ms = params[8].as_double();
+    config.warning_exit_ratio = params[9].as_double();
+    if (config.warning_exit_ratio > config.warning_enter_ratio) {
+        RCLCPP_WARN_THROTTLE(
+            get_logger(), *get_clock(), 5000,
+            "heat_manager.warning_exit_ratio exceeds warning_enter_ratio, disabling hysteresis"
+        );
+        config.warning_exit_ratio = config.warning_enter_ratio;
+    }
     HeatState s;
     {
         std::lock_guard<std::mutex> lock(solver_state_mutex_);

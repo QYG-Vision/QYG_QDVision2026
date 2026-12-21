@@ -17,23 +17,25 @@ namespace {
     /**
      * @brief 按整发余量和预警区冷却速率计算热量上限允许的拨弹速度。
      * @param s 已校验在线且新鲜的裁判反馈快照。
-     * @param config 包含额外预留热量和反馈超时长度的配置。
+     * @param config 包含额外预留热量和余量限速窗口的配置。
      * @return 最大整数发/s，0 表示应撤销开火建议。
      */
     uint8_t rate_limit(const HeatState& s, const HeatConfig& config) {
         if (s.remaining <= 0.0 || !std::isfinite(config.reserve_heat) || config.reserve_heat < 0.0
+            || !std::isfinite(config.rate_limit_window_ms) || config.rate_limit_window_ms <= 0.0
             || !std::isfinite(config.feedback_timeout_ms) || config.feedback_timeout_ms <= 0.0
-            || !std::isfinite(config.warning_ratio))
+            || !std::isfinite(config.warning_enter_ratio)
+            || !std::isfinite(config.warning_exit_ratio))
         {
             return 0;
         }
-        // 不提前计入未来冷却。假设直到超时都没有新反馈，按整个超时窗口分配余量。
+        // 不提前计入未来冷却。按独立的限速窗口分配余量。
         const double shots = std::floor((s.remaining - config.reserve_heat) / HEAT_PER_SHOT);
         if (shots < 1.0) {
             return 0;
         }
-        double cap = std::floor(shots * 1000.0 / config.feedback_timeout_ms);
-        if (s.ratio >= config.warning_ratio) {
+        double cap = std::floor(shots * 1000.0 / config.rate_limit_window_ms);
+        if (s.status == HeatStatus::WARNING) {
             cap = std::min(cap, std::floor(s.cooling / HEAT_PER_SHOT));
         }
         return static_cast<uint8_t>(std::min<double>(MAX_RATE_HZ, cap));
@@ -44,7 +46,19 @@ double HeatManager::advance(double heat, unsigned shots, unsigned ticks, double 
     return std::max(0.0, heat + HEAT_PER_SHOT * shots - ticks * cooling / 10.0);
 }
 
-void HeatManager::observe(HeatFeedback f, Time received) {
+void HeatManager::update_warning(double ratio, const HeatConfig& config) {
+    if (ratio >= config.warning_enter_ratio) {
+        warning_ = true;
+    } else if (ratio <= config.warning_exit_ratio) {
+        warning_ = false;
+    }
+}
+
+void HeatManager::observe(HeatFeedback f, Time received, const HeatConfig& config) {
+    // 两次指令之间也可能短暂越过预警阈值。
+    if (usable(f) && f.age_ms < config.feedback_timeout_ms) {
+        update_warning(static_cast<double>(f.heat) / f.limit, config);
+    }
     const auto stamp = received - std::chrono::milliseconds(f.age_ms);
     const bool restart = !last_ || !usable(*last_) || !usable(f) || last_->limit != f.limit
         || last_->cooling != f.cooling;
@@ -164,7 +178,8 @@ HeatState HeatManager::snapshot(Time now, const HeatConfig& config) {
     s.cooling = f.cooling;
     s.ratio = s.heat / s.limit;
     s.remaining = s.limit - s.heat;
-    s.speed_limit_hz = rate_limit(s, config);
+    // 在线修改阈值时立即重新判断最新有效样本。
+    update_warning(s.ratio, config);
     if (s.interval_ms >= config.feedback_timeout_ms) {
         s.estimated = s.error = HeatState::UNKNOWN;
     }
@@ -172,13 +187,14 @@ HeatState HeatManager::snapshot(Time now, const HeatConfig& config) {
     if (s.heat > s.limit) {
         s.status = HeatStatus::OVERHEAT;
         s.reason = "over_limit";
-    } else if (s.ratio >= config.warning_ratio) {
+    } else if (warning_) {
         s.status = HeatStatus::WARNING;
         s.reason = s.remaining == 0.0 ? "at_limit" : "warning_ratio";
     } else {
         s.status = HeatStatus::NORMAL;
         s.reason = "normal";
     }
+    s.speed_limit_hz = rate_limit(s, config);
     return s;
 }
 } // namespace qd::auto_aim

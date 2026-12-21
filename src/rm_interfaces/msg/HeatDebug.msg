@@ -1,8 +1,8 @@
 # 热量控制与监测，未知浮点值为 NaN，所有速度均为指令值
 std_msgs/Header header                 # 热量监测消息的发布时间戳
 uint8 UNINITIALIZED=0                  # 尚未收到热量反馈
-uint8 NORMAL=1                         # 反馈有效且热量占比低于预警阈值
-uint8 WARNING=2                        # 热量占比达到预警阈值，当前热量尚未超过上限
+uint8 NORMAL=1                         # 反馈有效且未处于预警状态
+uint8 WARNING=2                        # 已进入预警且未退出，当前热量尚未超过上限
 uint8 OVERHEAT=3                       # 当前热量严格大于热量上限
 uint8 STALE=4                          # 在线热量数据过期或电控反馈断流
 uint8 INVALID=5                        # 反馈被标记无效、热量上限为 0 或反馈年龄未知
