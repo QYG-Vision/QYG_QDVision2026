@@ -115,6 +115,8 @@ if(BUILD_TESTING)
   )
   ament_lint_auto_find_test_dependencies()
   find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_time_synchronizer test/test_time_synchronizer.cpp)
+
   ament_add_gtest(test_trajectory_compensator test/test_trajectory_compensator.cpp)
   target_link_libraries(test_trajectory_compensator ${PROJECT_NAME} Eigen3::Eigen)
 

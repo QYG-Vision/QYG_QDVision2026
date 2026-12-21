@@ -1,0 +1,118 @@
+"""仅用伪终端和独立 ROS 域验证步兵反馈的时间戳。"""
+
+import os
+from pathlib import Path
+import pty
+import signal
+import struct
+import subprocess
+import time
+
+import rclpy
+from rclpy.qos import qos_profile_sensor_data
+from rclpy.time import Time
+from rm_interfaces.msg import SerialReceiveData
+from tf2_msgs.msg import TFMessage
+
+
+def test_infantry_feedback_time(tmp_path, monkeypatch):
+    """检查完整步兵帧经串口节点发布后的反馈与 TF 时间。"""
+    build = Path(os.environ['SERIAL_TEST_BUILD'])
+    monkeypatch.setenv('ROS_DOMAIN_ID', '94')
+    monkeypatch.setenv('ROS_LOCALHOST_ONLY', '1')
+    monkeypatch.setenv('ROS_LOG_DIR', str(tmp_path))
+    env = os.environ.copy()
+    env['LD_LIBRARY_PATH'] = str(build) + ':' + env.get('LD_LIBRARY_PATH', '')
+    rclpy.init()
+    node = rclpy.create_node('feedback_time_test')
+    feedback, transforms = [], []
+
+    def collect_tf(msg):
+        transforms.extend(t for t in msg.transforms if t.child_frame_id == 'gimbal_link')
+
+    node.create_subscription(
+        SerialReceiveData, '/serial/receive', feedback.append, qos_profile_sensor_data)
+    node.create_subscription(TFMessage, '/tf', collect_tf, qos_profile_sensor_data)
+    master, slave = pty.openpty()
+    proc = None
+    log = tmp_path / 'serial.log'
+
+    def wait_for(condition):
+        deadline = time.monotonic() + 8
+        while not condition():
+            assert proc.poll() is None and time.monotonic() < deadline, log.read_text()
+            rclpy.spin_once(node, timeout_sec=0.05)
+
+    def send_frame(tick):
+        # 独立构造大端帧，偏移 18 是毫秒计数，偏移 22 为预留字节。
+        packet = struct.pack('>BBffffIBB', 0xa5, 0, -0.125, 0.25, 1.0, 0., tick, 0, 0x5a)
+        assert os.write(master, packet) == 24
+
+    def sample(tick):
+        count = len(feedback)
+        send_frame(tick)
+        wait_for(lambda: len(feedback) > count and len(transforms) > count)
+        msg = feedback[count]
+        assert msg.mcu_timestamp == tick
+        assert (msg.roll, msg.pitch, msg.yaw) == (-0.125, 0.25, 1.0)
+        assert transforms[count].header.stamp == msg.header.stamp
+        return Time.from_msg(msg.header.stamp).nanoseconds
+
+    try:
+        with log.open('w') as output:
+            proc = subprocess.Popen([
+                str(build / 'rm_serial_driver_node'), '--ros-args',
+                '-p', 'port_name:=' + os.ttyname(slave), '-p', 'protocol:=infantry',
+                '-p', 'wire_format:=qd24-a5-5a', '-p', 'baud_rate:=921600',
+                '-p', 'timestamp_offset:=0.25',
+            ], cwd=tmp_path, env=env, stdout=output, stderr=subprocess.STDOUT)
+        wait_for(lambda: node.count_publishers('/serial/receive') and node.count_publishers('/tf'))
+
+        # ROS 图发现发布者时，尽力交付的订阅可能还没收到首包。
+        # 只用零计数握手，等两个话题收到同一份快照再测试非零时间戳。
+        deadline = time.monotonic() + 8
+        before = time.time_ns()
+        while True:
+            send_frame(0)
+            end = time.monotonic() + 0.3
+            while time.monotonic() < end:
+                rclpy.spin_once(node, timeout_sec=0.02)
+                if (feedback and transforms
+                        and feedback[-1].header.stamp == transforms[-1].header.stamp):
+                    break
+            else:
+                assert time.monotonic() < deadline, (
+                    len(feedback), len(transforms), log.read_text())
+                continue
+            assert feedback[-1].mcu_timestamp == 0
+            zero = Time.from_msg(feedback[-1].header.stamp).nanoseconds
+            assert before <= zero <= time.time_ns()
+            break
+        feedback.clear()
+        transforms.clear()
+        before = time.time_ns()
+        first = sample(0xfffffffe)
+        assert before <= first - 250_000_000 <= time.time_ns()
+        time.sleep(0.02)
+        assert sample(0xfffffffe) == first
+        # 回绕中途的零值使用接收时间，不重置前一非零计数的映射。
+        before = time.time_ns()
+        assert before <= sample(0) <= time.time_ns()
+        # 计数跨过 0，仍按 MCU 的 4 ms 间隔还原，允许浮点舍入误差。
+        assert abs(sample(2) - first - 4_000_000) <= 1000
+        before = time.time_ns()
+        restarted = sample(1)
+        assert before <= restarted - 250_000_000 <= time.time_ns()
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.send_signal(signal.SIGINT)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                raise
+        os.close(master)
+        os.close(slave)
+        node.destroy_node()
+        rclpy.shutdown()

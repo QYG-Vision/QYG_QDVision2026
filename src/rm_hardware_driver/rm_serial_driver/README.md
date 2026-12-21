@@ -18,6 +18,16 @@ FYT视觉24赛季串口通信模块
 
 串口驱动节点
 
+### 反馈时间戳
+
+步兵协议用同一个 `uint32` 毫秒计数标记整帧姿态。串口节点将非零计数交给
+[TimeSynchronizer](../../rm_utils/include/rm_utils/time_synchronizer.hpp)，
+以接收时刻估算 MCU 计数对应的 ROS 时间，再加上本机的 `timestamp_offset`（秒）。
+`/serial/receive` 和对应的 TF 使用同一时间戳。计数为 0 时仍使用接收时刻。
+
+同步器要求按发送顺序输入。重复计数沿用上一次映射，正常的 32 位回绕保持连续，
+其他计数回退按 MCU 重启重新建立时间基准。此协议没有单独的 yaw 数据年龄字段。
+
 ### 发布话题
 
 *  `serial/receive` (`rm_interfaces/msg/SerialReceiveData`) - 下位机发送到上位机的数据
