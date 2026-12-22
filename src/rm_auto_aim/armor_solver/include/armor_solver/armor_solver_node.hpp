@@ -51,14 +51,14 @@
 #include "armor_solver/armor_yaw_solver.hpp"
 #include "armor_solver/heat_manager.hpp"
 #include "armor_solver/tracking_monitor.hpp"
-#include "rm_interfaces/msg/heat_debug.hpp"
+#include "armor_solver/vision_delay_monitor.hpp"
 #include "rm_interfaces/msg/armors.hpp"
-#include "rm_interfaces/msg/ballistic_debug.hpp"
-#include "rm_interfaces/msg/ekf_update_debug.hpp"
+#include "rm_interfaces/msg/ekf_debug.hpp"
 #include "rm_interfaces/msg/measurement.hpp"
-#include "rm_interfaces/msg/mpc_summary.hpp"
 #include "rm_interfaces/msg/serial_receive_data.hpp"
+#include "rm_interfaces/msg/solver_debug.hpp"
 #include "rm_interfaces/msg/target.hpp"
+#include "rm_interfaces/msg/tracking_debug.hpp"
 #include "rm_interfaces/srv/set_mode.hpp"
 #include "rm_utils/heartbeat.hpp"
 #include "rm_utils/logger/log.hpp"
@@ -78,10 +78,19 @@ private:
     };
 
     void armorFrameWorkerLoop();
+    /**
+     * @brief 将检测结果变换到目标系并更新跟踪缓存，同步记录该帧耗时。
+     * @param armors_msg 输入相机系检测结果，成功后包含目标系装甲板。
+     * @param frame 与结果对应的共享帧，读取相机内参和序号。
+     * @param reprojected_armors 输出重投影结果。
+     * @param processing 输入取帧时刻，输出各阶段耗时和缓存完成状态。
+     * @return 成功更新目标缓存时为 true，变换失败时保留上一帧及其计时。
+     */
     bool processArmors(
-        const rm_interfaces::msg::Armors::SharedPtr& armors_ptr,
-        const sensor_msgs::msg::CameraInfo& camera_info,
-        std::vector<rm_interfaces::msg::Armor>& reprojected_armors
+        const rm_interfaces::msg::Armors::SharedPtr& armors_msg,
+        const utils::ArmorFrame& frame,
+        std::vector<rm_interfaces::msg::Armor>& reprojected_armors,
+        FrameProcessing& processing
     );
     void serialCallback(const rm_interfaces::msg::SerialReceiveData::ConstSharedPtr serial_data);
     void publishArmors(rm_interfaces::msg::Armors&& armors_msg);
@@ -141,10 +150,16 @@ private:
     std::shared_ptr<tf2_ros::Buffer> tf2_buffer_;
     std::shared_ptr<tf2_ros::TransformListener> tf2_listener_;
     rm_interfaces::msg::Target armor_target_;
+    // 与 armor_target_ 受同一把锁保护，允许多条指令引用同一帧。
+    std::uint64_t target_frame_sequence_ = 0;
+    std::int64_t vision_start_ns_ = 0;
+    std::int64_t target_ready_ns_ = 0;
+    VisionDelayMonitor vision_delay_monitor_;
+    rclcpp::Publisher<rm_interfaces::msg::VisionDelay>::SharedPtr vision_delay_pub_;
 
     // Measurement publisher
     rclcpp::Publisher<rm_interfaces::msg::Measurement>::SharedPtr measure_pub_;
-    rclcpp::Publisher<rm_interfaces::msg::EkfUpdateDebug>::SharedPtr ekf_update_debug_pub_;
+    rclcpp::Publisher<rm_interfaces::msg::EkfDebug>::SharedPtr ekf_update_debug_pub_;
 
     // Publisher
     rclcpp::Publisher<rm_interfaces::msg::Armors>::SharedPtr armors_pub_;
@@ -158,13 +173,13 @@ private:
      * @param high 最大允许值。
      */
     void declare_bounded(const char* name, double value, double low, double high);
-    /** @brief 声明全局瞄准误差参数、按需调试话题和断流检查定时器。 */
+    /** @brief 声明全局瞄准误差参数、跟踪曲线话题和断流检查定时器。 */
     void init_accuracy_monitor();
-    /** @brief 刷新在线参数，等待匹配或反馈过期时发布无效状态。 */
+    /** @brief 刷新合格率参数并清除超时样本。 */
     void refresh_accuracy_monitor();
     /** @brief 在状态锁内清除对齐历史、待处理反馈和合格率窗口。 */
     void reset_tracking_monitor();
-    /** @brief 在状态锁内处理已就绪的反馈，分别发布跟踪和瞄准误差诊断。 */
+    /** @brief 在状态锁内对齐反馈，发布跟踪曲线并更新合格率。 */
     void publish_aligned_feedback();
 
     AccuracyManager accuracy_manager_;
@@ -174,12 +189,12 @@ private:
     bool control_feed_rate_ = false;
     const char* accuracy_status_ = "no_reference";
     rclcpp::TimerBase::SharedPtr accuracy_timer_;
-    rclcpp::Publisher<rm_interfaces::msg::AccuracyDebug>::SharedPtr accuracy_pub_;
+    rclcpp::Publisher<rm_interfaces::msg::TrackingDebug>::SharedPtr track_pub_;
 
-    /** @brief 初始化热量限速参数与调试话题。 */
+    /** @brief 初始化热量限速参数和刷新定时器。 */
     void init_heat_monitor();
-    /** @brief 定时刷新参数和状态，即使串口停止也能报告超时。 */
-    void publish_heat_debug();
+    /** @brief 定时刷新热量参数、反馈状态和统计窗口。 */
+    void refresh_heat_monitor();
     /**
      * @brief 按对齐误差请求拨弹速度，再应用热量限制。
      * @param cmd 待发布指令，写入最终速度，热量不足时撤销开火建议。
@@ -187,17 +202,28 @@ private:
      */
     void update_feed_rate(rm_interfaces::msg::GimbalCmd& cmd);
 
+    /**
+     * @brief 按本次最终指令及关联的反馈、热量状态发布综合调试快照。
+     * @param cmd 热量处理后的最终指令。
+     * @param requested 热量处理前的请求速度，发/s。
+     * @param planned_fire 热量处理前的开火建议。
+     * @param heat 与指令同一决策时刻的热量状态。
+     * @note 调用方持有解算状态锁。
+     */
+    void publish_solver_debug(
+        const rm_interfaces::msg::GimbalCmd& cmd,
+        uint8_t requested,
+        bool planned_fire,
+        const HeatState& heat
+    );
+
     HeatManager heat_manager_;
     HeatConfig heat_config_;
     bool heat_enabled_ = false;
+    bool heat_debug_ = false;
     rclcpp::TimerBase::SharedPtr heat_timer_;
-    rclcpp::Publisher<rm_interfaces::msg::HeatDebug>::SharedPtr heat_pub_;
     TrackingMonitor tracking_monitor_;
-    rclcpp::Publisher<rm_interfaces::msg::MpcSummary>::SharedPtr mpc_debug_pub_;
-    rclcpp::Publisher<rm_interfaces::msg::MpcDebug>::SharedPtr mpc_detail_pub_;
-    rclcpp::Publisher<rm_interfaces::msg::TrackingDebug>::SharedPtr tracking_debug_pub_;
-    rclcpp::Publisher<rm_interfaces::msg::TrackingRmse>::SharedPtr tracking_rmse_pub_;
-    rclcpp::Publisher<rm_interfaces::msg::BallisticDebug>::SharedPtr ballistic_debug_pub_;
+    rclcpp::Publisher<rm_interfaces::msg::SolverDebug>::SharedPtr debug_pub_;
     image_transport::Publisher result_img_pub_;
 
     // for pub img thread

@@ -50,8 +50,6 @@ bool TrackingMonitor::record(const rm_interfaces::msg::GimbalCmd& command, int32
           command.pitch,
           command.exp_yaw,
           command.exp_pitch,
-          command.yaw_vel_rad_s,
-          command.pitch_vel_rad_s,
           command.distance,
           armor_index }
     );
@@ -140,53 +138,45 @@ std::optional<TrackingMonitor::Result> TrackingMonitor::observe(
     const auto yaw_at = [u](double x, double y) {
         return std::remainder(x + u * std::remainder(y - x, TURN), TURN);
     };
-    Result result;
-    result.armor_index = a.armor_index;
-    result.new_segment = new_segment_;
+    Result s;
+    s.plate = a.armor_index;
+    s.new_segment = new_segment_;
     new_segment_ = false;
     if (a.distance_m > 0.0 && b.distance_m > 0.0 && std::isfinite(a.distance_m)
         && std::isfinite(b.distance_m))
     {
-        result.distance_m = lerp(a.distance_m, b.distance_m);
+        s.distance_m = lerp(a.distance_m, b.distance_m);
     }
-    auto& s = result.sample;
     s.header = feedback.header;
-    s.target_id = target_id_;
-    s.plan_gap_ms = gap * 1e-6;
-    s.reference_yaw = yaw_at(a.ref_yaw, b.ref_yaw);
-    s.planned_yaw = yaw_at(a.yaw, b.yaw);
-    s.actual_yaw = feedback.yaw;
-    s.yaw_plan_error = std::remainder(s.reference_yaw - s.planned_yaw, TURN);
-    s.yaw_error = std::remainder(s.planned_yaw - s.actual_yaw, TURN);
-    s.yaw_total_error = std::remainder(s.reference_yaw - s.actual_yaw, TURN);
-    s.reference_pitch = lerp(a.ref_pitch, b.ref_pitch);
-    s.planned_pitch = lerp(a.pitch, b.pitch);
-    s.actual_pitch = feedback.pitch;
-    s.pitch_plan_error = s.reference_pitch - s.planned_pitch;
-    s.pitch_error = s.planned_pitch - s.actual_pitch;
-    s.pitch_total_error = s.reference_pitch - s.actual_pitch;
-    s.yaw_velocity_error = lerp(a.yaw_rate, b.yaw_rate) - feedback.yaw_actual_vel_rad_s;
-    s.pitch_velocity_error = lerp(a.pitch_rate, b.pitch_rate) - feedback.pitch_actual_vel_rad_s;
+    s.id = target_id_;
+    s.gap_ms = gap * 1e-6;
+    s.yaw.ref = yaw_at(a.ref_yaw, b.ref_yaw);
+    s.yaw.plan = yaw_at(a.yaw, b.yaw);
+    s.yaw.actual = feedback.yaw;
+    s.yaw.plan_err = std::remainder(s.yaw.ref - s.yaw.plan, TURN);
+    s.yaw.track_err = std::remainder(s.yaw.plan - s.yaw.actual, TURN);
+    s.yaw.err = std::remainder(s.yaw.ref - s.yaw.actual, TURN);
+    s.pitch.ref = lerp(a.ref_pitch, b.ref_pitch);
+    s.pitch.plan = lerp(a.pitch, b.pitch);
+    s.pitch.actual = feedback.pitch;
+    s.pitch.plan_err = s.pitch.ref - s.pitch.plan;
+    s.pitch.track_err = s.pitch.plan - s.pitch.actual;
+    s.pitch.err = s.pitch.ref - s.pitch.actual;
 
     last_stamp_ = stamp;
     last_mcu_ = feedback.mcu_timestamp;
     if (!collect_tracking) {
         errors_.clear();
         sums_.fill(0.0);
-        return result;
+        return s;
     }
-    if (!std::isfinite(s.yaw_velocity_error) || !std::isfinite(s.pitch_velocity_error)) {
-        return result;
-    }
-    result.tracking_valid = true;
     while (!errors_.empty() && errors_.front().stamp <= stamp - WINDOW_NS) {
         for (size_t i = 0; i < sums_.size(); ++i) {
             sums_[i] -= errors_.front().squared[i];
         }
         errors_.pop_front();
     }
-    Errors item {stamp, {s.yaw_error, s.pitch_error, s.yaw_velocity_error, s.pitch_velocity_error,
-                         s.yaw_plan_error, s.pitch_plan_error, s.yaw_total_error, s.pitch_total_error}};
+    Errors item { stamp, { s.yaw.err, s.pitch.err } };
     for (size_t i = 0; i < sums_.size(); ++i) {
         item.squared[i] *= item.squared[i];
         sums_[i] += item.squared[i];
@@ -195,19 +185,10 @@ std::optional<TrackingMonitor::Result> TrackingMonitor::observe(
     const auto rms = [this](size_t i) {
         return std::sqrt(std::max(0.0, sums_[i]) / errors_.size());
     };
-    auto& r = result.stats;
-    r.header = s.header;
-    r.target_id = target_id_;
-    r.sample_count = static_cast<uint32_t>(errors_.size());
-    r.span_ms = (stamp - errors_.front().stamp) * 1e-6;
-    r.yaw_rmse = rms(0);
-    r.pitch_rmse = rms(1);
-    r.yaw_velocity_rmse = rms(2);
-    r.pitch_velocity_rmse = rms(3);
-    r.yaw_plan_rmse = rms(4);
-    r.pitch_plan_rmse = rms(5);
-    r.yaw_total_rmse = rms(6);
-    r.pitch_total_rmse = rms(7);
-    return result;
+    s.rmse_count = static_cast<uint32_t>(errors_.size());
+    s.rmse_span_ms = (stamp - errors_.front().stamp) * 1e-6;
+    s.yaw.rmse = rms(0);
+    s.pitch.rmse = rms(1);
+    return s;
 }
 } // namespace qd::auto_aim

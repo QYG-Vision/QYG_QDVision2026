@@ -92,10 +92,29 @@ namespace {
         config.control_feed_rate = false;
         f.heat = 270;
         observe();
-        const auto result = monitor.apply(true, 15, START, config);
+        HeatState decision;
+        const auto result = monitor.apply(true, 15, START, config, &decision);
+        EXPECT_EQ(decision.status, HeatStatus::OVERHEAT);
+        EXPECT_EQ(decision.speed_limit_hz, 0U);
         EXPECT_TRUE(result.fire_advice);
         EXPECT_EQ(result.feed_rate_hz, 15U);
         EXPECT_FALSE(monitor.snapshot(START, config).violation);
+    }
+
+    TEST_F(HeatTest, zero_rate_keeps_permission_unless_heat_blocks_it) {
+        config.control_feed_rate = true;
+        f.heat = 0;
+        observe();
+        const auto allowed = monitor.apply(true, 0, START, config);
+        EXPECT_TRUE(allowed.fire_advice);
+        EXPECT_EQ(allowed.feed_rate_hz, 0U);
+        EXPECT_FALSE(monitor.snapshot(START, config).violation);
+
+        f.heat = f.limit;
+        observe(START + 1ms);
+        const auto stopped = monitor.apply(true, 0, START + 1ms, config);
+        EXPECT_FALSE(stopped.fire_advice);
+        EXPECT_EQ(stopped.feed_rate_hz, 0U);
     }
 
     TEST_F(HeatTest, blocks_missing_invalid_and_stale_feedback_then_recovers) {
@@ -110,7 +129,7 @@ namespace {
         EXPECT_TRUE(monitor.apply(true, 16, START + 209ms, config).fire_advice);
         const auto stopped = monitor.apply(true, 16, START + 210ms, config);
         EXPECT_FALSE(stopped.fire_advice);
-        EXPECT_EQ(stopped.feed_rate_hz, 1U);
+        EXPECT_EQ(stopped.feed_rate_hz, 0U);
         f.age_ms = 0;
         observe(START + 211ms);
         const auto fresh = monitor.apply(true, 16, START + 211ms, config);
@@ -145,7 +164,10 @@ namespace {
         const auto warning = observe(START + 100ms);
         EXPECT_EQ(warning.status, HeatStatus::WARNING);
         EXPECT_EQ(warning.speed_limit_hz, 3U);
-        const auto reduced = monitor.apply(true, 16, START + 100ms, config);
+        HeatState decision;
+        const auto reduced = monitor.apply(true, 16, START + 100ms, config, &decision);
+        EXPECT_EQ(decision.status, HeatStatus::WARNING);
+        EXPECT_EQ(decision.speed_limit_hz, reduced.feed_rate_hz);
         EXPECT_TRUE(reduced.fire_advice);
         EXPECT_EQ(reduced.feed_rate_hz, 3U);
         const auto stats = monitor.snapshot(START + 100ms, config);
@@ -170,7 +192,7 @@ namespace {
             EXPECT_EQ(observe().speed_limit_hz, 0U);
             const auto result = monitor.apply(true, 20, START, config);
             EXPECT_FALSE(result.fire_advice);
-            EXPECT_EQ(result.feed_rate_hz, 1U);
+            EXPECT_EQ(result.feed_rate_hz, 0U);
             EXPECT_EQ(monitor.snapshot(START, config).output, 0);
         }
         f.heat = 221;

@@ -18,13 +18,17 @@
 
 #include "armor_solver/armor_solver_node.hpp"
 
+#include <angles/angles.h>
 #include <chrono>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 
 #include <cv_bridge/cv_bridge.h>
 #include <image_transport/image_transport.hpp>
 #include <sensor_msgs/image_encodings.hpp>
+
+#include "armor_solver/debug_curves.hpp"
 
 namespace qd::auto_aim {
 namespace {
@@ -110,8 +114,8 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
         "armor_solver/measurement",
         rclcpp::SensorDataQoS()
     );
-    ekf_update_debug_pub_ = this->create_publisher<rm_interfaces::msg::EkfUpdateDebug>(
-        "armor_solver/ekf_update_debug",
+    ekf_update_debug_pub_ = this->create_publisher<rm_interfaces::msg::EkfDebug>(
+        "armor_solver/ekf",
         rclcpp::SensorDataQoS()
     );
 
@@ -128,18 +132,12 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
         "armor_solver/cmd_gimbal",
         rclcpp::SensorDataQoS()
     );
-    ballistic_debug_pub_ = this->create_publisher<rm_interfaces::msg::BallisticDebug>(
-        "armor_solver/ballistic_debug",
-        rclcpp::SensorDataQoS()
+    track_pub_ = create_publisher<rm_interfaces::msg::TrackingDebug>(
+        "armor_solver/track", rclcpp::SensorDataQoS()
     );
-    mpc_detail_pub_ = this->create_publisher<rm_interfaces::msg::MpcDebug>(
-        "armor_solver/mpc_detail", rclcpp::SensorDataQoS());
-    tracking_debug_pub_ = this->create_publisher<rm_interfaces::msg::TrackingDebug>(
-        "armor_solver/tracking_debug", rclcpp::SensorDataQoS());
-    tracking_rmse_pub_ = this->create_publisher<rm_interfaces::msg::TrackingRmse>(
-        "armor_solver/tracking_rmse", rclcpp::SensorDataQoS());
-    mpc_debug_pub_ = this->create_publisher<rm_interfaces::msg::MpcSummary>(
-        "armor_solver/mpc_debug", rclcpp::SensorDataQoS());
+    vision_delay_pub_ = create_publisher<rm_interfaces::msg::VisionDelay>(
+        "armor_solver/vision_delay", rclcpp::SensorDataQoS()
+    );
     result_img_pub_ = image_transport::create_publisher(this, "armor_solver/result_img");
     result_image_publish_thread_ = std::thread(&ArmorSolverNode::resultImagePublishLoop, this);
 
@@ -245,6 +243,9 @@ void ArmorSolverNode::timerCallback() {
             control_msg = solver_->solve(armor_target_, solve_start_time, tf2_buffer_);
             const auto solve_end = std::chrono::steady_clock::now();
             control_msg.image_stamp = armor_target_.header.stamp;
+            control_msg.vision_frame = target_frame_sequence_;
+            control_msg.vision_start_steady_ns = vision_start_ns_;
+            control_msg.target_ready_steady_ns = target_ready_ns_;
             control_msg.solve_start_stamp = solve_start_time;
             control_msg.solve_start_steady_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                 solve_start.time_since_epoch()).count();
@@ -264,19 +265,6 @@ void ArmorSolverNode::timerCallback() {
             if (!control_msg.reference_valid) {
                 control_msg.header.stamp = solve_start_time;
             }
-
-            if (const auto debug = solver_->get_ballistic_debug()) {
-                rm_interfaces::msg::BallisticDebug debug_msg;
-                debug_msg.header = control_msg.header;
-                debug_msg.geometric_pitch = debug->geometric_pitch_rad;
-                debug_msg.compensated_pitch = debug->compensated_pitch_rad;
-                debug_msg.delta_pitch =
-                    debug_msg.compensated_pitch - debug_msg.geometric_pitch;
-                debug_msg.ballistic_enabled = debug->ballistic_enabled;
-                debug_msg.ballistic_success = debug->ballistic_success;
-                ballistic_debug_pub_->publish(debug_msg);
-            }
-
         } catch (...) {
             control_msg.reference_valid = false;
             control_msg.fire_advice = false;
@@ -286,10 +274,9 @@ void ArmorSolverNode::timerCallback() {
     }
 
     if (control_msg.reference_valid
-        && (accuracy_active_ || tracking_debug_pub_->get_subscription_count() > 0
-            || tracking_rmse_pub_->get_subscription_count() > 0))
+        && (accuracy_active_ || track_pub_->get_subscription_count() > 0))
     {
-        const auto index = solver_->get_mpc_debug().selected_armor_index;
+        const auto index = solver_->get_mpc_debug().plate;
         if (!tracking_monitor_.record(control_msg, index)) {
             accuracy_manager_.reset();
             accuracy_status_ = "waiting_feedback";
@@ -299,47 +286,11 @@ void ArmorSolverNode::timerCallback() {
         reset_tracking_monitor();
     }
 
-    if (mpc_debug_pub_->get_subscription_count() > 0) {
-        rm_interfaces::msg::MpcSummary summary;
-        const auto& detail = solver_->get_mpc_debug();
-        summary.header = armor_target_.header;
-        summary.header.stamp = detail.header.stamp;
-        if (!armor_target_.tracking) summary.header.stamp = this->now();
-        summary.target_id = armor_target_.id;
-        summary.reference_valid = control_msg.reference_valid;
-        summary.status = control_msg.reference_status;
-        if (armor_target_.tracking) {
-            summary.selected_armor_index = detail.selected_armor_index;
-            summary.solve_time_ms = detail.yaw.solve_time_ms + detail.pitch.solve_time_ms;
-        }
-        const double missing = std::numeric_limits<double>::quiet_NaN();
-        if (control_msg.reference_valid) {
-            summary.plan_stamp = control_msg.header.stamp;
-        }
-        summary.reference_yaw = control_msg.reference_valid ? control_msg.exp_yaw : missing;
-        summary.reference_pitch = control_msg.reference_valid ? control_msg.exp_pitch : missing;
-        summary.planned_yaw = control_msg.reference_valid ? control_msg.yaw : missing;
-        summary.planned_pitch = control_msg.reference_valid ? control_msg.pitch : missing;
-        summary.yaw_plan_error = std::remainder(summary.reference_yaw - summary.planned_yaw, 2 * M_PI);
-        summary.pitch_plan_error = summary.reference_pitch - summary.planned_pitch;
-        mpc_debug_pub_->publish(summary);
-    }
-
-    if (mpc_detail_pub_->get_subscription_count() > 0) {
-        auto debug = armor_target_.tracking ? solver_->get_mpc_debug()
-                                           : rm_interfaces::msg::MpcDebug {};
-        debug.header.frame_id = armor_target_.header.frame_id;
-        if (!armor_target_.tracking) debug.header.stamp = this->now();
-        debug.target_header = armor_target_.header;
-        debug.tracking = armor_target_.tracking;
-        debug.reference_valid = control_msg.reference_valid;
-        debug.status = control_msg.reference_status;
-        mpc_detail_pub_->publish(std::move(debug));
-    }
-
     update_feed_rate(control_msg);
     publishMarkers(armor_target_, control_msg);
-    gimbal_pub_->publish(std::make_unique<rm_interfaces::msg::GimbalCmd>(std::move(control_msg)));
+    auto command = std::make_unique<rm_interfaces::msg::GimbalCmd>(std::move(control_msg));
+    command->publish_steady_ns = utils::DetectionTiming::steady_now_ns();
+    gimbal_pub_->publish(std::move(command));
 }
 
 /**
@@ -480,6 +431,8 @@ void ArmorSolverNode::armorFrameWorkerLoop() {
         if (!state_machine_.waitAndPopLatestArmorFrame(armor_frame)) {
             continue;
         }
+        FrameProcessing processing;
+        processing.popped_ns = utils::DetectionTiming::steady_now_ns();
 
         // ekf 更新处理
         auto armors_msg = std::make_shared<rm_interfaces::msg::Armors>();
@@ -487,7 +440,14 @@ void ArmorSolverNode::armorFrameWorkerLoop() {
         armors_msg->armors = std::move(armor_frame.armors);
 
         std::vector<rm_interfaces::msg::Armor> reprojected_armors;
-        if (!processArmors(armors_msg, armor_frame.camera_info, reprojected_armors)) {
+        const bool updated = processArmors(armors_msg, armor_frame, reprojected_armors, processing);
+        // 统计和发布在状态锁外完成，失败帧也保留 TF 等待信息。
+        if (vision_delay_pub_->get_subscription_count() == 0) {
+            vision_delay_monitor_.reset();
+        } else if (const auto msg = vision_delay_monitor_.record(armor_frame, processing)) {
+            vision_delay_pub_->publish(*msg);
+        }
+        if (!updated) {
             continue;
         }
 
@@ -518,53 +478,23 @@ void ArmorSolverNode::publishArmors(rm_interfaces::msg::Armors&& armors_msg) {
 
 void ArmorSolverNode::publishEkfUpdateDebug(const std_msgs::msg::Header& header) {
     for (const auto& record: tracker_->ekf_update_debug_records) {
-        rm_interfaces::msg::EkfUpdateDebug msg;
+        rm_interfaces::msg::EkfDebug msg;
         msg.header = header;
-        msg.frame_board_count = record.frame_board_count;
-        msg.accepted_update_count = record.accepted_update_count;
-        msg.update_index = record.update_index;
-        msg.armor_index = record.armor_index;
-        msg.best_offset = record.best_offset;
-
-        const auto& prior = record.prior_state;
-        msg.prior_xc = prior(0);
-        msg.prior_vxc = prior(1);
-        msg.prior_yc = prior(2);
-        msg.prior_vyc = prior(3);
-        msg.prior_yaw = prior(6);
-        msg.prior_v_yaw = prior(7);
-        msg.prior_r = prior(8);
-        msg.prior_dr = prior(9);
-
-        msg.measurement_armor_x = record.measurement_armor_position.x();
-        msg.measurement_armor_y = record.measurement_armor_position.y();
-        msg.measurement_armor_z = record.measurement_armor_position.z();
-        msg.measurement_yaw = record.measurement_yaw;
-        msg.raw_pnp_yaw = record.raw_pnp_yaw;
-        msg.single_or_double_optimized_yaw = record.optimized_yaw;
-
-        msg.predicted_armor_x = record.predicted_armor_position.x();
-        msg.predicted_armor_y = record.predicted_armor_position.y();
-        msg.predicted_armor_z = record.predicted_armor_position.z();
-        msg.predicted_armor_yaw = record.predicted_armor_yaw;
-
-        msg.innovation_position_yaw = record.innovation(0);
-        msg.innovation_pitch = record.innovation(1);
-        msg.innovation_distance = record.innovation(2);
-        msg.innovation_armor_yaw = record.innovation(3);
-        msg.mahalanobis = record.mahalanobis;
+        msg.seen = record.frame_board_count;
+        msg.used = record.accepted_update_count;
+        msg.plate = record.best_offset;
+        msg.pnp_yaw = angles::to_degrees(record.raw_pnp_yaw);
+        msg.obs_yaw = angles::to_degrees(record.measurement_yaw);
+        msg.pred_yaw = angles::to_degrees(record.predicted_armor_yaw);
+        msg.err_bearing = angles::to_degrees(record.innovation(0));
+        msg.err_pitch = angles::to_degrees(record.innovation(1));
+        msg.err_dist = record.innovation(2);
+        msg.err_yaw = angles::to_degrees(record.innovation(3));
+        msg.r = record.posterior_state(8);
+        msg.dr = record.posterior_state(9);
+        msg.wz = angles::to_degrees(record.posterior_state(7));
+        msg.maha = record.mahalanobis;
         msg.nis = record.nis;
-
-        const auto& posterior = record.posterior_state;
-        msg.posterior_xc = posterior(0);
-        msg.posterior_vxc = posterior(1);
-        msg.posterior_yc = posterior(2);
-        msg.posterior_vyc = posterior(3);
-        msg.posterior_yaw = posterior(6);
-        msg.posterior_v_yaw = posterior(7);
-        msg.posterior_r = posterior(8);
-        msg.posterior_dr = posterior(9);
-
         ekf_update_debug_pub_->publish(msg);
     }
 }
@@ -688,17 +618,16 @@ void ArmorSolverNode::publishResultImage(ResultImageTask result_image_task) {
     result_img_pub_.publish(result_msg);
 }
 
-/**
- * @brief 识别节点消息处理逻辑
- * 
- * @param armors_msg 
- */
 bool ArmorSolverNode::processArmors(
     const rm_interfaces::msg::Armors::SharedPtr& armors_msg,
-    const sensor_msgs::msg::CameraInfo& camera_info,
-    std::vector<rm_interfaces::msg::Armor>& reprojected_armors
+    const utils::ArmorFrame& frame,
+    std::vector<rm_interfaces::msg::Armor>& reprojected_armors,
+    FrameProcessing& processing
 ) {
+    using utils::DetectionTiming;
+    const auto lock_start_ns = DetectionTiming::steady_now_ns();
     std::lock_guard<std::mutex> lock(solver_state_mutex_);
+    processing.lock_wait_ns = DetectionTiming::steady_now_ns() - lock_start_ns;
 
     // Lazy initialize solver owing to weak_from_this() can't be called in constructor
     if (solver_ == nullptr) {
@@ -712,7 +641,7 @@ bool ArmorSolverNode::processArmors(
     }
 
     // 设置 solveYawPnP 的内参（仅在内参实际变化时执行 clone + set_camera_params）
-    updateSolveYawPnPCameraIfChanged(camera_info);
+    updateSolveYawPnPCameraIfChanged(frame.camera_info);
 
     const auto source_header = armors_msg->header;
 
@@ -721,9 +650,11 @@ bool ArmorSolverNode::processArmors(
         geometry_msgs::msg::PoseStamped ps;
         ps.header = source_header;
         ps.pose = armor.pose;
+        const auto tf_start_ns = DetectionTiming::steady_now_ns();
         try {
             // 加 0.01s 等待 tf ，服务通信过来时太快，tf 还没准备好，导致帧率砍半
             armor.pose = tf2_buffer_->transform(ps, target_frame_, tf2::durationFromSec(0.01)).pose;
+            processing.tf_ns += DetectionTiming::steady_now_ns() - tf_start_ns;
 
             //听其他队伍会把前哨识别成哨兵，这里加保险
             if (armor.pose.position.z > 0.5 && armor.number == "sentry") {
@@ -732,6 +663,8 @@ bool ArmorSolverNode::processArmors(
             }
 
         } catch (const tf2::TransformException& ex) {
+            processing.finished_ns = DetectionTiming::steady_now_ns();
+            processing.tf_ns += processing.finished_ns - tf_start_ns;
             FYT_ERROR("armor_solver", "Transform error: {}", ex.what());
             return false;
         }
@@ -766,16 +699,32 @@ bool ArmorSolverNode::processArmors(
     rclcpp::Time time = armors_msg->header.stamp;
     target_msg.header.stamp = time;
     target_msg.header.frame_id = target_frame_;
+    const auto cache_target = [&]() {
+        armor_target_ = target_msg;
+        target_frame_sequence_ = frame.sequence;
+        vision_start_ns_ = frame.timing.input_ns;
+        target_ready_ns_ = DetectionTiming::steady_now_ns();
+        processing.finished_ns = target_ready_ns_;
+        processing.complete = true;
+        processing.tracking = target_msg.tracking;
+    };
+    const auto init_tracker = [&]() {
+        const auto start_ns = DetectionTiming::steady_now_ns();
+        tracker_->init(armors_msg);
+        processing.tracker_ns = DetectionTiming::steady_now_ns() - start_ns;
+    };
 
     // Update tracker
     if (tracker_->tracker_state == TrackerState::LOST) {
         //对所有装甲板进行三分法求yaw
         if (solveYawPnP_) {
+            const auto start_ns = DetectionTiming::steady_now_ns();
             solveYawPnP_
                 ->solve(armors_msg, source_header, M_PI / 4., tracker_->tracked_id, tf2_buffer_);
+            processing.yaw_pnp_ns = DetectionTiming::steady_now_ns() - start_ns;
         }
 
-        tracker_->init(armors_msg);
+        init_tracker();
 
     } else {
         //更新predictEKF的dt
@@ -788,9 +737,9 @@ bool ArmorSolverNode::processArmors(
                 dt_,
                 filter_reset_dt_thres_
             );
-            tracker_->init(armors_msg);
+            init_tracker();
             target_msg.tracking = false;
-            armor_target_ = target_msg;
+            cache_target();
             target_pub_->publish(std::make_unique<rm_interfaces::msg::Target>(std::move(target_msg))
             );
             last_time_ = time;
@@ -809,6 +758,7 @@ bool ArmorSolverNode::processArmors(
             // 先验推进到当前图像时刻；跟踪器内部仍只执行一次完整 EKF 预测。
             const double image_time_yaw =
                 reduced_angle(tracker_->target_state(6) + tracker_->target_state(7) * dt_);
+            const auto start_ns = DetectionTiming::steady_now_ns();
             solveYawPnP_->solve(
                 armors_msg,
                 source_header,
@@ -816,11 +766,14 @@ bool ArmorSolverNode::processArmors(
                 tracker_->tracked_id,
                 tf2_buffer_
             );
+            processing.yaw_pnp_ns = DetectionTiming::steady_now_ns() - start_ns;
         }
 
         // 更新模型
         tracker_->collect_ekf_update_debug = ekf_update_debug_pub_->get_subscription_count() > 0;
+        const auto update_start_ns = DetectionTiming::steady_now_ns();
         tracker_->update(armors_msg, raw_pnp_yaws);
+        processing.tracker_ns = DetectionTiming::steady_now_ns() - update_start_ns;
         publishEkfUpdateDebug(armors_msg->header);
 
         // 更新跟踪状态
@@ -881,7 +834,7 @@ bool ArmorSolverNode::processArmors(
         // NIS chi-square consistency test
         target_msg.nis = tracker_->ekf->getNIS();
     }
-    armor_target_ = target_msg;
+    cache_target();
     target_pub_->publish(std::make_unique<rm_interfaces::msg::Target>(std::move(target_msg)));
 
     last_time_ = time;
@@ -1111,14 +1064,10 @@ void ArmorSolverNode::publish_aligned_feedback() {
     if (!tracking_monitor_.has_ready_feedback()) {
         return;
     }
-    const bool debug = tracking_debug_pub_->get_subscription_count() > 0;
-    const bool rmse = tracking_rmse_pub_->get_subscription_count() > 0;
-    while (const auto result = tracking_monitor_.next(debug || rmse)) {
-        if (debug && result->tracking_valid) {
-            tracking_debug_pub_->publish(result->sample);
-        }
-        if (rmse && result->tracking_valid) {
-            tracking_rmse_pub_->publish(result->stats);
+    const bool track = track_pub_->get_subscription_count() > 0;
+    while (const auto result = tracking_monitor_.next(track)) {
+        if (track) {
+            track_pub_->publish(make_tracking_debug(*result));
         }
         if (!accuracy_active_) {
             continue;
@@ -1126,24 +1075,17 @@ void ArmorSolverNode::publish_aligned_feedback() {
         if (result->new_segment) {
             accuracy_manager_.reset();
         }
-        accuracy_status_ = "waiting_feedback";
-        const auto sample_ns = rclcpp::Time(result->sample.header.stamp).nanoseconds();
+        const auto sample_ns = rclcpp::Time(result->header.stamp).nanoseconds();
         const auto age_ns = now().nanoseconds() - sample_ns;
         if (age_ns >= accuracy_config_.feedback_timeout_ms * 1e6
             || std::chrono::steady_clock::now() - result->received
                 >= std::chrono::duration<double, std::milli>(accuracy_config_.feedback_timeout_ms))
         {
+            accuracy_status_ = "feedback_timeout";
             continue;
         }
-        const auto msg = accuracy_manager_.observe(
-            result->sample,
-            result->distance_m,
-            result->armor_index,
-            result->received
-        );
-        if (msg && accuracy_debug_) {
-            accuracy_pub_->publish(*msg);
-        }
+        accuracy_status_ = "waiting_feedback";
+        accuracy_manager_.observe(*result);
     }
 }
 
@@ -1185,8 +1127,8 @@ void ArmorSolverNode::init_accuracy_monitor() {
         1.0,
         60000.0
     );
-    accuracy_pub_ = create_publisher<rm_interfaces::msg::AccuracyDebug>(
-        "armor_solver/accuracy_debug",
+    debug_pub_ = create_publisher<rm_interfaces::msg::SolverDebug>(
+        "armor_solver/debug",
         rclcpp::SensorDataQoS()
     );
     accuracy_timer_ = create_wall_timer(
@@ -1210,7 +1152,7 @@ void ArmorSolverNode::refresh_accuracy_monitor() {
                                   params[4].as_double(),
                                   params[5].as_double() };
     std::lock_guard<std::mutex> lock(solver_state_mutex_);
-    accuracy_debug_ = params[1].as_bool() && accuracy_pub_->get_subscription_count() > 0;
+    accuracy_debug_ = params[1].as_bool() && debug_pub_->get_subscription_count() > 0;
     control_feed_rate_ = params[6].as_bool();
     accuracy_active_ = params[0].as_bool() && (control_feed_rate_ || accuracy_debug_)
         && accuracy_manager_.configure(config);
@@ -1222,23 +1164,6 @@ void ArmorSolverNode::refresh_accuracy_monitor() {
     if (accuracy_manager_.expire(std::chrono::steady_clock::now(), now().nanoseconds())) {
         accuracy_status_ = "feedback_timeout";
     }
-    if (!accuracy_debug_ || accuracy_manager_.has_sample()) {
-        return;
-    }
-    // 没有有效样本时也要覆盖可视化工具中的上次读数，不能把无数据画成 0%。
-    rm_interfaces::msg::AccuracyDebug msg;
-    msg.header.stamp = now();
-    msg.header.frame_id = target_frame_;
-    msg.status = accuracy_status_;
-    msg.statistics_window_ms = config.statistics_window_ms;
-    const double missing = std::numeric_limits<double>::quiet_NaN();
-    msg.distance_m = missing;
-    msg.yaw_total_error = missing;
-    msg.pitch_total_error = missing;
-    msg.yaw_threshold_rad = missing;
-    msg.pitch_threshold_rad = missing;
-    msg.pass_ratio = missing;
-    accuracy_pub_->publish(msg);
 }
 
 void ArmorSolverNode::init_heat_monitor() {
@@ -1260,13 +1185,10 @@ void ArmorSolverNode::init_heat_monitor() {
         65535.0
     );
     declare_bounded("heat_manager.statistics_window_s", defaults.statistics_window_s, 0.01, 60.0);
-    heat_pub_ = create_publisher<rm_interfaces::msg::HeatDebug>(
-        "armor_solver/heat_debug", rclcpp::SensorDataQoS()
-    );
     // 首条指令前加载控制开关，避免启动时短暂绕过热量限制。
-    publish_heat_debug();
+    refresh_heat_monitor();
     heat_timer_ = create_wall_timer(
-        std::chrono::milliseconds(50), std::bind(&ArmorSolverNode::publish_heat_debug, this)
+        std::chrono::milliseconds(50), std::bind(&ArmorSolverNode::refresh_heat_monitor, this)
     );
 }
 
@@ -1276,22 +1198,79 @@ void ArmorSolverNode::update_feed_rate(rm_interfaces::msg::GimbalCmd& cmd) {
     if (accuracy_active_ && accuracy_manager_.expire(command_time, now().nanoseconds())) {
         accuracy_status_ = "feedback_timeout";
     }
-    uint8_t requested = cmd.reference_valid ? 1 : 0;
+    uint8_t requested = 0;
     if (cmd.reference_valid && accuracy_active_ && control_feed_rate_) {
         requested = accuracy_manager_.feed_rate_hz(tracking_monitor_.armor_start_ns());
     }
-    if (!heat_enabled_) {
+    const bool debug = debug_pub_->get_subscription_count() > 0;
+    const bool planned_fire = cmd.reference_valid && cmd.fire_advice;
+    HeatState heat;
+    if (heat_enabled_) {
+        const auto result = heat_manager_.apply(
+            planned_fire, requested, command_time, heat_config_, debug ? &heat : nullptr
+        );
+        cmd.feed_rate_hz = result.feed_rate_hz;
+        cmd.fire_advice = result.fire_advice;
+    } else {
         cmd.feed_rate_hz = requested;
-        return;
     }
-    const auto result = heat_manager_.apply(
-        cmd.reference_valid && cmd.fire_advice, requested, command_time, heat_config_
-    );
-    cmd.feed_rate_hz = result.feed_rate_hz;
-    cmd.fire_advice = result.fire_advice;
+    if (debug) {
+        publish_solver_debug(cmd, requested, planned_fire, heat);
+    }
 }
 
-void ArmorSolverNode::publish_heat_debug() {
+void ArmorSolverNode::publish_solver_debug(
+    const rm_interfaces::msg::GimbalCmd& cmd,
+    uint8_t requested,
+    bool planned_fire,
+    const HeatState& heat
+) {
+    constexpr double MISSING = std::numeric_limits<double>::quiet_NaN();
+    rm_interfaces::msg::SolverDebug msg;
+    msg.header.stamp = now();
+    msg.header.frame_id = target_frame_;
+    msg.tracking = armor_target_.tracking;
+    msg.id = msg.tracking ? armor_target_.id : "";
+    msg.plate = cmd.reference_valid ? solver_->get_mpc_debug().plate : -1;
+    msg.distance = cmd.reference_valid && std::isfinite(cmd.distance) && cmd.distance > 0.0
+        ? cmd.distance
+        : MISSING;
+
+    // 仅取当前连续选板区间的反馈。切走又切回同一板时也必须等新样本。
+    const auto* sample = accuracy_manager_.current(tracking_monitor_.armor_start_ns());
+    fill_accuracy_debug(msg, accuracy_debug_ ? sample : nullptr);
+    const bool show_heat = heat_enabled_ && heat_debug_;
+    msg.heat = show_heat ? heat.heat : MISSING;
+    msg.heat_max = show_heat ? heat.limit : MISSING;
+    msg.heat_state = show_heat ? static_cast<int8_t>(heat.status) : -1;
+    msg.feed_req = requested;
+    msg.feed_max = show_heat ? heat.speed_limit_hz : MISSING;
+    msg.fire = cmd.fire_advice;
+    msg.feed = msg.fire ? cmd.feed_rate_hz : 0;
+    const char* rate_reason = "normal";
+    if (!accuracy_active_ || !control_feed_rate_) {
+        rate_reason = "fixed_rate";
+    } else if (!sample) {
+        rate_reason = accuracy_status_;
+    } else if (!sample->ready) {
+        rate_reason = "warming_up";
+    }
+    msg.reason = decision_reason(msg, cmd.reference_valid, planned_fire, heat.status, rate_reason);
+    msg.bullet_speed = cmd.bullet_speed > 0.0 ? cmd.bullet_speed : MISSING;
+    msg.ballistic = MISSING;
+    msg.offset = MISSING;
+    if (cmd.reference_valid) {
+        if (const auto data = solver_->get_ballistic_debug()) {
+            msg.ballistic = angles::to_degrees(
+                data->compensated_pitch_rad - data->geometric_pitch_rad
+            );
+            msg.offset = angles::to_degrees(data->pitch_offset_rad);
+        }
+    }
+    debug_pub_->publish(msg);
+}
+
+void ArmorSolverNode::refresh_heat_monitor() {
     const auto params = get_parameters(
         {"heat_manager.enable", "heat_manager.debug", "heat_manager.feedback_timeout_ms",
          "heat_manager.warning_enter_ratio", "heat_manager.model_error_threshold",
@@ -1315,49 +1294,15 @@ void ArmorSolverNode::publish_heat_debug() {
         );
         config.warning_exit_ratio = config.warning_enter_ratio;
     }
-    HeatState s;
-    {
-        std::lock_guard<std::mutex> lock(solver_state_mutex_);
-        heat_enabled_ = params[0].as_bool();
-        if (!heat_enabled_) {
-            heat_manager_ = HeatManager{};
-            return;
-        }
-        heat_config_ = config;
-        s = heat_manager_.snapshot(std::chrono::steady_clock::now(), heat_config_);
-    }
-    if (!params[1].as_bool() || heat_pub_->get_subscription_count() == 0) {
+    std::lock_guard<std::mutex> lock(solver_state_mutex_);
+    heat_enabled_ = params[0].as_bool();
+    heat_debug_ = params[1].as_bool();
+    if (!heat_enabled_) {
+        heat_manager_ = HeatManager {};
         return;
     }
-    rm_interfaces::msg::HeatDebug msg;
-    msg.header.stamp = now();
-    msg.status = static_cast<uint8_t>(s.status);
-    msg.reason = s.reason;
-    msg.feedback_valid = s.valid;
-    msg.referee_online = s.online;
-    msg.current_heat = s.heat;
-    msg.heat_limit = s.limit;
-    msg.cooling_value = s.cooling;
-    msg.heat_ratio = s.ratio;
-    msg.remaining_heat = s.remaining;
-    msg.feedback_age_ms = s.age_ms;
-    msg.feedback_interval_ms = s.interval_ms;
-    msg.estimated_heat = s.estimated;
-    msg.model_error = s.error;
-    msg.model_warning = s.model_warning;
-    msg.overheat = s.status == HeatStatus::OVERHEAT;
-    msg.command_present = s.command_present;
-    msg.protection_required = s.speed_limit_hz == 0;
-    msg.control_enabled = config.control_feed_rate;
-    msg.speed_limit_hz = s.speed_limit_hz;
-    msg.requested_speed_hz = s.requested_speed_hz;
-    msg.constraint_violation = s.violation;
-    msg.input_speed = s.input;
-    msg.output_speed = s.output;
-    msg.speed_variation = s.difference;
-    msg.speed_second_difference = s.second_difference;
-    msg.total_variation = s.total_variation;
-    heat_pub_->publish(msg);
+    heat_config_ = config;
+    heat_manager_.snapshot(std::chrono::steady_clock::now(), heat_config_);
 }
 
 } // namespace qd::auto_aim

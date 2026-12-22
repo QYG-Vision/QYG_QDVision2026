@@ -56,7 +56,7 @@ public:
     uint8_t id = 0;                        // 偏移 14：目标编号
     Float32Be target_v_yaw;                // 偏移 15～18：目标自转速度，rad/s
     uint8_t target_state = 0;              // 偏移 19：完整参考有效标志
-    uint8_t feed_rate_hz = 0;              // 偏移 20：拨弹速度，1～20 发/s，无效参考填 0
+    uint8_t feed_rate_hz = 0;              // 偏移 20：拨弹速度，0～20 发/s，无效参考填 0
     uint8_t reserved = 0;                  // 偏移 21：保留
     Float32Be yaw_vel_rad_s;                // 偏移 22～25：小 yaw 规划速度
     Float32Be pitch_vel_rad_s;              // 偏移 26～29：pitch 规划速度

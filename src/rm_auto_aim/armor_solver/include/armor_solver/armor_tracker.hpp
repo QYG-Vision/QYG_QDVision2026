@@ -62,11 +62,8 @@ struct EkfUpdateDebugRecord {
     int best_offset = -1;
 
     Eigen::VectorXd prior_state;
-    Eigen::Vector3d measurement_armor_position = Eigen::Vector3d::Zero();
     double measurement_yaw = 0.0;
     double raw_pnp_yaw = 0.0;
-    double optimized_yaw = 0.0;
-    Eigen::Vector3d predicted_armor_position = Eigen::Vector3d::Zero();
     double predicted_armor_yaw = 0.0;
     Eigen::Vector4d innovation = Eigen::Vector4d::Zero();
     double mahalanobis = 0.0;

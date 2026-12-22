@@ -8,7 +8,7 @@ float64 exp_pitch                      # 不含控制超调量的期望 pitch �
 float64 yaw_diff                       # 当前 yaw 与期望 yaw 的角度误差
 float64 pitch_diff                     # 期望 pitch 与当前 pitch 的角度误差，向下为正
 float64 distance                       # 云台到预测瞄准点的空间距离，单位 m
-uint8 feed_rate_hz 1                   # 拨弹速度，1～20 发/s，独立于开火建议
+uint8 feed_rate_hz 0                   # 拨弹速度，0～20 发/s，独立于开火建议
 bool fire_advice                       # 当前角度误差和弹速等条件是否满足建议开火要求
 float64 bullet_speed                   # 解算实际采用的电控弹速，单位 m/s；未收到有效值时为 0
 float64 yaw_vel                        # 几何瞄准角的 yaw 角速度，单位 rad/s
@@ -29,3 +29,9 @@ builtin_interfaces/Time image_stamp        # 目标对应的图像时间（ROS �
 builtin_interfaces/Time solve_start_stamp  # 本次解算起点（ROS 时钟），与图像和规划时刻比较
 int64 solve_start_steady_ns                # 同一台 PC 的单调时钟读数，供串口节点计算耗时
 int64 solver_time_ns                       # solver->solve() 完整耗时，属于解算到发送的一部分
+uint64 vision_frame                        # 本次使用的共享帧序号，0 表示无帧计时
+int64 vision_start_steady_ns               # 该帧进入公共检测流程的单调时刻，ns
+int64 target_ready_steady_ns               # 该帧写入目标缓存的单调时刻，ns
+int64 publish_steady_ns                    # 发布本条指令前的单调时刻，ns
+float64 mpc_ms                             # 两轴 tiny_solve 合计耗时，包含在 solver_time_ns 中
+float64 extra_ms                           # 本次人工额外外推配置，ms，非实测耗时

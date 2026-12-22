@@ -14,6 +14,9 @@ struct FakeSdkState {
     int start_result { MV_OK };
     std::vector<void*> destroyed_handles;
     std::function<void()> on_start;
+    std::int64_t host_ms = 0;
+    unsigned int released_frames = 0;
+    unsigned char pixels[16] {};
 };
 
 FakeSdkState sdk;
@@ -44,6 +47,35 @@ TEST_F(HikCameraTest, destroys_device_handle_itself_on_normal_shutdown) {
     }
     ASSERT_EQ(sdk.destroyed_handles.size(), 1U);
     EXPECT_EQ(sdk.destroyed_handles.front(), &fake_handle);
+}
+
+TEST_F(HikCameraTest, uses_sdk_host_time_and_current_half_exposure) {
+    using namespace std::chrono;
+    params_.enable_opencv = true;
+    params_.exposure_time = 3000.0;
+    qd::Device::HikCamera camera(params_);
+    sdk.host_ms = 1'700'000'000'000;
+    const system_clock::time_point host { milliseconds(sdk.host_ms) };
+    system_clock::time_point stamp;
+    cv::Mat image;
+    camera.get_img(image, stamp);
+    ASSERT_FALSE(image.empty());
+    EXPECT_EQ(stamp, host - microseconds(1500));
+    camera.params_.exposure_time = 35000.0;
+    camera.update_camera_setting();
+    camera.get_img(image, stamp);
+    EXPECT_EQ(stamp, host - microseconds(17500));
+    EXPECT_EQ(sdk.released_frames, 2U);
+}
+
+TEST_F(HikCameraTest, releases_frame_without_substituting_a_missing_host_timestamp) {
+    qd::Device::HikCamera camera(params_);
+    cv::Mat image(1, 1, CV_8U);
+    auto stamp = std::chrono::system_clock::now();
+    camera.get_img(image, stamp);
+    EXPECT_TRUE(image.empty());
+    EXPECT_EQ(stamp, std::chrono::system_clock::time_point {});
+    EXPECT_EQ(sdk.released_frames, 1U);
 }
 
 TEST_F(HikCameraTest, destroys_probe_and_selected_handles_after_serial_number_match) {
@@ -148,6 +180,22 @@ int MV_CC_StartGrabbing(void*) {
 }
 
 int MV_CC_StopGrabbing(void*) {
+    return MV_OK;
+}
+
+int MV_CC_GetImageBuffer(void*, MV_FRAME_OUT* frame, unsigned int) {
+    *frame = MV_FRAME_OUT {};
+    frame->pBufAddr = sdk.pixels;
+    frame->stFrameInfo.nWidth = 4;
+    frame->stFrameInfo.nHeight = 4;
+    frame->stFrameInfo.enPixelType = PixelType_Gvsp_BayerRG8;
+    frame->stFrameInfo.nFrameLen = sizeof(sdk.pixels);
+    frame->stFrameInfo.nHostTimeStamp = sdk.host_ms;
+    return MV_OK;
+}
+
+int MV_CC_FreeImageBuffer(void*, MV_FRAME_OUT*) {
+    ++sdk.released_frames;
     return MV_OK;
 }
 

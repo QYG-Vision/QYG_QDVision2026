@@ -87,16 +87,23 @@ HeatCommand HeatManager::apply(
     bool allowed,
     uint8_t requested,
     Time now,
-    const HeatConfig& config
+    const HeatConfig& config,
+    HeatState* decision
 ) {
-    const uint8_t cap =
-        config.control_feed_rate ? snapshot(now, config).speed_limit_hz : MAX_RATE_HZ;
-    HeatCommand result;
-    if (requested > 0) {
-        // 有效参考在串口上最小为 1 发/s，禁止时必须同时撤销开火建议。
-        result.fire_advice = allowed && cap > 0;
-        result.feed_rate_hz = cap > 0 ? std::min(requested, cap) : 1;
+    uint8_t cap = MAX_RATE_HZ;
+    if (config.control_feed_rate || decision != nullptr) {
+        const auto state = snapshot(now, config);
+        if (config.control_feed_rate) {
+            cap = state.speed_limit_hz;
+        }
+        if (decision != nullptr) {
+            *decision = state;
+        }
     }
+    HeatCommand result;
+    // 零速也是有效请求，只有热量上限为零时才撤销上游开火建议。
+    result.fire_advice = allowed && cap > 0;
+    result.feed_rate_hz = std::min(requested, cap);
     record(allowed, requested, result.fire_advice, result.feed_rate_hz, now);
     return result;
 }
@@ -125,8 +132,7 @@ void HeatManager::record(bool allowed, unsigned input, bool advised, unsigned ou
     state_.requested_speed_hz = static_cast<uint8_t>(std::min<unsigned>(input, MAX_RATE_HZ));
     state_.input = allowed ? input : 0;
     state_.output = effective;
-    state_.violation =
-        advised && (!allowed || output > input || output == 0 || output > MAX_RATE_HZ);
+    state_.violation = advised && (!allowed || output > input || output > MAX_RATE_HZ);
 }
 
 HeatState HeatManager::snapshot(Time now, const HeatConfig& config) {

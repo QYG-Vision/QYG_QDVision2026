@@ -67,6 +67,7 @@ ProtocolSentry::ProtocolSentry(std::string_view port_name, int speed, bool enabl
 }
 
 void ProtocolSentry::send(const rm_interfaces::msg::GimbalCmd &data) {
+  const auto serial_start = std::chrono::steady_clock::now();
   auto reference = data;
   if (feedback_mode_.load() > 1) {
     reference.reference_valid = false;
@@ -90,7 +91,9 @@ void ProtocolSentry::send(const rm_interfaces::msg::GimbalCmd &data) {
   }
   const auto sent_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
     sent_steady.time_since_epoch()).count();
-  if (const auto debug = latency_monitor_.record(data, sent, sent_ns)) {
+  const auto serial_start_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+    serial_start.time_since_epoch()).count();
+  if (const auto debug = latency_monitor_.record(data, sent, sent_ns, serial_start_ns)) {
     latency_pub_->publish(*debug);
   }
 }
@@ -111,7 +114,7 @@ ProtocolSentry::SendPacket ProtocolSentry::encode(
     return packet;
   }
 
-  packet.feed_rate_hz = std::clamp<uint8_t>(data.feed_rate_hz, 1, 20);
+  packet.feed_rate_hz = std::min<uint8_t>(data.feed_rate_hz, 20);
   packet.fire_advice = data.fire_advice ? 1 : 0;
   put_float32_be(packet.yaw, static_cast<float>(data.yaw));
   put_float32_be(packet.pitch, static_cast<float>(data.pitch));
@@ -200,7 +203,7 @@ std::vector<rclcpp::SubscriptionBase::SharedPtr> ProtocolSentry::getSubscription
   rclcpp::Node::SharedPtr node) {
   clock_ = node->get_clock();
   latency_pub_ = node->create_publisher<rm_interfaces::msg::LatencyDebug>(
-    "armor_solver/latency_debug", rclcpp::SensorDataQoS());
+    "armor_solver/delay", rclcpp::SensorDataQoS());
   auto sub1 = node->create_subscription<rm_interfaces::msg::GimbalCmd>(
     "armor_solver/cmd_gimbal",
     rclcpp::SensorDataQoS(),

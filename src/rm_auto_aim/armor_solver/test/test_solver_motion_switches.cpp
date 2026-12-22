@@ -1,5 +1,8 @@
 #include <algorithm>
+#include <cmath>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "armor_solver/armor_solver.hpp"
 #include "gtest/gtest.h"
@@ -74,11 +77,52 @@ TEST_F(SolverMotionSwitches, plansWithoutFeedback) {
     EXPECT_NEAR(command.pitch, 0, 1e-8);
     EXPECT_TRUE(command.fire_advice);
     const auto& debug = solver_->get_mpc_debug();
-    EXPECT_TRUE(debug.reference_valid);
-    EXPECT_EQ(debug.selected_armor_index, 0);
-    EXPECT_EQ(debug.armor_indices.size(), 100U);
-    EXPECT_EQ(debug.yaw.positions.size(), 100U);
-    EXPECT_DOUBLE_EQ(debug.time_offsets[50], 0.0);
+    EXPECT_TRUE(debug.valid);
+    EXPECT_EQ(debug.id, target_.id);
+    EXPECT_EQ(debug.plate, 0);
+    EXPECT_EQ(debug.plates.size(), 100U);
+    ASSERT_EQ(debug.mid, 50);
+    ASSERT_EQ(debug.offsets.size(), 100U);
+    EXPECT_DOUBLE_EQ(debug.offsets[debug.mid], 0.0);
+    ASSERT_EQ(debug.yaw_refs.size(), debug.offsets.size());
+    ASSERT_EQ(debug.pitch_refs.size(), debug.offsets.size());
+    EXPECT_DOUBLE_EQ(debug.yaw_refs[debug.mid], debug.ref_yaw);
+    EXPECT_DOUBLE_EQ(debug.pitch_refs[debug.mid], debug.ref_pitch);
+    EXPECT_EQ(debug.yaw.positions.size(), debug.offsets.size());
+    EXPECT_EQ(debug.yaw.velocities.size(), debug.offsets.size());
+    EXPECT_EQ(debug.yaw.accelerations.size() + 1, debug.offsets.size());
+    EXPECT_DOUBLE_EQ(command.mpc_ms, debug.yaw.solve_time_ms + debug.pitch.solve_time_ms);
+}
+
+TEST_F(SolverMotionSwitches, separates_manual_prediction_from_reference_time) {
+    const auto before = solve();
+    ASSERT_TRUE(before.reference_valid);
+    ASSERT_TRUE(node_->set_parameter(
+        rclcpp::Parameter("solver.additional_prediction_time", 0.012)
+    ).successful);
+    const auto after = solve();
+    ASSERT_TRUE(after.reference_valid);
+    EXPECT_DOUBLE_EQ(before.extra_ms, 0.0);
+    EXPECT_DOUBLE_EQ(after.extra_ms, 12.0);
+    EXPECT_EQ(before.header.stamp, after.header.stamp);
+}
+
+TEST_F(SolverMotionSwitches, separates_manual_pitch_from_ballistic_and_command_sign) {
+    rclcpp::NodeOptions options;
+    options.parameter_overrides({
+        rclcpp::Parameter("solver.use_ballistic_compensation", false),
+        rclcpp::Parameter("solver.angle_offset", std::vector<std::string> { "0 10 -2 2 1.25 0" })
+    });
+    auto node = std::make_shared<rclcpp::Node>("solver_offset_test", options);
+    node->declare_parameter("gimble_frame", "gimbal_link");
+    Solver solver(node);
+    const auto cmd = solver.solve(target_, now_, buffer_);
+    ASSERT_TRUE(cmd.reference_valid);
+    const auto data = solver.get_ballistic_debug();
+    ASSERT_TRUE(data);
+    EXPECT_DOUBLE_EQ(data->compensated_pitch_rad, data->geometric_pitch_rad);
+    EXPECT_NEAR(data->pitch_offset_rad, 1.25 * M_PI / 180.0, 1e-12);
+    EXPECT_NEAR(cmd.exp_pitch, -data->pitch_offset_rad, 1e-12);
 }
 
 TEST_F(SolverMotionSwitches, appliesConfiguredYawOffsetsToMpcCommand) {
@@ -125,19 +169,20 @@ TEST_F(SolverMotionSwitches, keepsSelectionAndTrajectoryWhenMpcOutputIsRejected)
     EXPECT_EQ(command.reference_status, "invalid_mpc_output");
     const auto& debug = diagnostic_solver.get_mpc_debug();
     EXPECT_EQ(debug.status, command.reference_status);
-    EXPECT_FALSE(debug.reference_valid);
-    ASSERT_EQ(debug.armor_indices.size(), 100U);
-    EXPECT_EQ(debug.selected_armor_index, debug.armor_indices[50]);
-    EXPECT_DOUBLE_EQ(debug.reference_yaw, command.exp_yaw);
+    EXPECT_FALSE(debug.valid);
+    EXPECT_DOUBLE_EQ(debug.target_wz, target_.v_yaw);
+    ASSERT_EQ(debug.plates.size(), 100U);
+    EXPECT_EQ(debug.plate, debug.plates[50]);
+    EXPECT_DOUBLE_EQ(debug.ref_yaw, command.exp_yaw);
     EXPECT_TRUE(debug.yaw.attempted);
     EXPECT_EQ(debug.yaw.status, "acceleration_limit");
-    EXPECT_GT(debug.yaw.acceleration_excess, debug.yaw.acceleration_tolerance);
-    EXPECT_EQ(debug.yaw.positions.size(), 100U);
-    EXPECT_NEAR(debug.yaw.positions[50], debug.yaw.position, 1e-12);
+    EXPECT_GT(debug.yaw.acceleration_excess(), debug.yaw.acceleration_tolerance);
+    ASSERT_EQ(debug.yaw.positions.size(), 100U);
+    EXPECT_NEAR(debug.yaw.positions[50], debug.yaw.output.position, 1e-12);
     target_.tracking = false;
     diagnostic_solver.solve(target_, now_, buffer_);
-    EXPECT_EQ(diagnostic_solver.get_mpc_debug().selected_armor_index, -1);
-    EXPECT_TRUE(diagnostic_solver.get_mpc_debug().armor_indices.empty());
+    EXPECT_EQ(diagnostic_solver.get_mpc_debug().plate, -1);
+    EXPECT_TRUE(diagnostic_solver.get_mpc_debug().plates.empty());
     EXPECT_FALSE(diagnostic_solver.get_mpc_debug().yaw.attempted);
 }
 
@@ -204,7 +249,7 @@ TEST_F(SolverMotionSwitches, windowUsesNearestPlateAtEachSample) {
     EXPECT_NEAR(command.yaw, plan->position + anchor, 1e-5);
     EXPECT_NEAR(command.yaw_vel_rad_s, plan->velocity, 1e-4);
     EXPECT_NEAR(command.yaw_acc_rad_s2, plan->acceleration, 1e-3);
-    const auto& indices = solver_->get_mpc_debug().armor_indices;
+    const auto& indices = solver_->get_mpc_debug().plates;
     const bool has_switch = std::adjacent_find(
         indices.begin(), indices.end(), [](int lhs, int rhs) { return lhs != rhs; }
     ) != indices.end();
@@ -221,7 +266,7 @@ TEST_F(SolverMotionSwitches, inhibitsFireWhenSelectionChangesNearFireSample) {
     const auto command = solve();
 
     ASSERT_TRUE(command.reference_valid) << command.reference_status;
-    const auto& indices = solver_->get_mpc_debug().armor_indices;
+    const auto& indices = solver_->get_mpc_debug().plates;
     ASSERT_EQ(indices.size(), 100U);
     const auto switch_begin = indices.begin() + fire_index - guard_samples;
     const auto switch_end = indices.begin() + fire_index + guard_samples + 1;
@@ -239,7 +284,7 @@ TEST_F(SolverMotionSwitches, allowsFireWhenSelectionChangesBetweenPlans) {
     const auto command = solve();
 
     ASSERT_TRUE(command.reference_valid) << command.reference_status;
-    EXPECT_EQ(solver_->get_mpc_debug().selected_armor_index, 3);
+    EXPECT_EQ(solver_->get_mpc_debug().plate, 3);
     EXPECT_TRUE(command.fire_advice);
 }
 

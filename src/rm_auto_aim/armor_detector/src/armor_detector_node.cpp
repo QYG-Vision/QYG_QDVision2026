@@ -337,9 +337,13 @@ void ArmorDetectorNode::processImageAndPublish(
     const std_msgs::msg::Header& header,
     sensor_msgs::msg::CameraInfo camera_info
 ) {
+    utils::DetectionTiming timing;
+    timing.input_ns = utils::DetectionTiming::steady_now_ns();
+    timing.input_ros_ns = this->now().nanoseconds();
+
     // 检测装甲板
     utils::AutoTimer detect_timer("armor_detector", "detectArmors");
-    auto armors = detectArmors(img, header);
+    auto armors = detectArmors(img, header, timing.detect_ns);
     detect_timer.stop();
 
     std::vector<rm_interfaces::msg::Armor> armors_msg;
@@ -347,7 +351,9 @@ void ArmorDetectorNode::processImageAndPublish(
     // 提取装甲板位姿，这里还会写入一些 armors_msg 信息
     if (armor_pose_estimator_ != nullptr) {
         utils::AutoTimer pnp_timer("armor_detector", "ArmorPoseEstimator::extractArmorPoses");
+        const auto pnp_start_ns = utils::DetectionTiming::steady_now_ns();
         armors_msg = armor_pose_estimator_->extractArmorPoses(armors, imu_to_camera_);
+        timing.pnp_ns = utils::DetectionTiming::steady_now_ns() - pnp_start_ns;
         pnp_timer.stop();
     } else {
         FYT_WARN("armor_detector", "PnP Failed!");
@@ -381,8 +387,9 @@ void ArmorDetectorNode::processImageAndPublish(
         image_queue_cv_.notify_one();
     }
 
-    state_machine_
-        .publishArmorFrame(header, std::move(armors_msg), std::move(img), std::move(camera_info));
+    state_machine_.publishArmorFrame(
+        header, std::move(armors_msg), std::move(img), std::move(camera_info), timing
+    );
 
     // 逻辑执行成功，发布心跳
     if (heartbeat_ != nullptr) {
@@ -483,14 +490,14 @@ std::unique_ptr<Yolov5Detector> ArmorDetectorNode::initYoloDetector() {
     return detector;
 }
 
-/**
- * @brief 装甲板识别并绘制可视化
- * 
- * @return std::vector<Armor> 
- */
-std::vector<Armor>
-ArmorDetectorNode::detectArmors(cv::Mat& img, const std_msgs::msg::Header& header) {
+std::vector<Armor> ArmorDetectorNode::detectArmors(
+    cv::Mat& img,
+    const std_msgs::msg::Header& header,
+    std::int64_t& detect_ns
+) {
+    const auto detect_start_ns = utils::DetectionTiming::steady_now_ns();
     auto armors = detector_->detect(img);
+    detect_ns = utils::DetectionTiming::steady_now_ns() - detect_start_ns;
 
     auto final_time = this->now();
     auto latency = (final_time - header.stamp).seconds() * 1000;

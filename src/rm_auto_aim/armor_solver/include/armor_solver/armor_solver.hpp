@@ -18,8 +18,11 @@
 #define ARMOR_SOLVER_SOLVER_HPP_
 
 // std
+#include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
+#include <vector>
 // ros2
 #include <angles/angles.h>
 #include <tf2_ros/buffer.h>
@@ -31,11 +34,10 @@
 #include <eigen3/Eigen/Core>
 #include <utility>
 // project
-#include "armor_solver/bullet_speed_state.hpp"
 #include "armor_solver/axis_mpc.hpp"
-#include "rm_interfaces/msg/serial_receive_data.hpp"
+#include "armor_solver/bullet_speed_state.hpp"
 #include "rm_interfaces/msg/gimbal_cmd.hpp"
-#include "rm_interfaces/msg/mpc_debug.hpp"
+#include "rm_interfaces/msg/serial_receive_data.hpp"
 #include "rm_interfaces/msg/target.hpp"
 #include "rm_utils/logger/log.hpp"
 #include "rm_utils/math/manual_compensator.hpp"
@@ -48,12 +50,40 @@ constexpr int N_X = 9;
 using State = Eigen::Matrix<double, N_X, 1>; // 用于存放装甲板信息
 // state: xc, v_xc, yc, v_yc, za, v_za, orient, v_yaw, r,
 
-/** @brief 保存同一次弹道解算的角度，内部单位为 rad。 */
+/** @brief 保存同一次弹道解算的俯仰角及手动补偿，均向上为正，单位 rad。 */
 struct BallisticDebugData {
     double geometric_pitch_rad = 0.0;
-    double compensated_pitch_rad = 0.0;
+    double compensated_pitch_rad = 0.0; // 弹道解算结果，未叠加手动补偿
     bool ballistic_enabled = true;
     bool ballistic_success = false;
+    double pitch_offset_rad = 0.0;
+};
+
+/** @brief 保留当前规划窗口和两轴求解结果，供解算器内部诊断。 */
+struct MpcDebugData {
+    std::int64_t generated_ns = 0; // 本轮规划生成时刻，ROS 时间
+    std::int64_t image_ns = 0;     // 输入目标的图像时刻，ROS 时间
+    std::string frame_id;
+    bool tracking = false;
+    std::string id;
+    double target_yaw = 0.0; // rad
+    double target_wz = 0.0;  // rad/s
+    bool valid = false;
+    std::string status;
+
+    double dt = 0.0; // 采样间隔，s
+    int mid = 0;     // 输出采样点下标
+    int plate = -1;  // 中点板位，-1 表示未选中
+    double ref_yaw = 0.0;
+    double ref_pitch = 0.0;
+
+    // 各采样点相对预测命中时刻的偏移（s）、板位和参考角（rad，pitch 向下为正）。
+    std::vector<double> offsets;
+    std::vector<int> plates;
+    std::vector<double> yaw_refs;
+    std::vector<double> pitch_refs;
+    AxisMpc::DebugData yaw; // 输出和轨迹已加回 yaw 原点
+    AxisMpc::DebugData pitch;
 };
 
 struct ShootParam {
@@ -128,8 +158,9 @@ public:
     );
 
     /**
-     * @brief 返回本帧用于生成云台命令的弹道角度。
-     * @return 有效瞄准结果的角度数据；无有效结果时为空。
+     * @brief 返回当前规划中点的弹道角度和实际使用的手动补偿。
+     * @return 向上为正的俯仰角数据（rad），未生成中点时为空。
+     * @note 规划被拒绝时仍可能存在中点数据，读取时须与 solve 共用互斥锁。
      */
     std::optional<BallisticDebugData> get_ballistic_debug() const noexcept;
 
@@ -138,7 +169,7 @@ public:
      * @return 本实例持有的诊断引用，下次 solve 时覆盖。
      * @note 调用方须与 solve 共用 solver_state_mutex_。
      */
-    const rm_interfaces::msg::MpcDebug& get_mpc_debug() const noexcept;
+    const MpcDebugData& get_mpc_debug() const noexcept;
 
     /**
      * @brief 接收一条新的弹速样本并更新弹道模型。
@@ -170,7 +201,7 @@ private:
     std::unique_ptr<AxisMpc> yaw_mpc_;
     std::unique_ptr<AxisMpc> pitch_mpc_;
     AxisMpc::Config mpc_config_;
-    rm_interfaces::msg::MpcDebug mpc_debug_;
+    MpcDebugData mpc_debug_;
     std::optional<rm_interfaces::msg::SerialReceiveData> feedback_;
     double fire_thresh_ = 0.003; // 第 52 点两轴规划误差范数阈值，rad。
     double armor_switch_guard_time_ = 0.05; // 开火采样点前后的切板禁火保护时间，s。
@@ -195,7 +226,12 @@ private:
     Eigen::Vector3d state_to_armor_pos(const State& state);
 
     YpdCoord xyz_to_ypd(const Eigen::Vector3d& xyz);
-    YpdCoord aim_xyz_to_aim_ypd(const Eigen::Vector3d& xyz);
+
+    /**
+     * @brief 计算目标瞄准角并记录同一次解算的弹道角度与手动补偿。
+     * @param xyz 目标在 odom 坐标系中的位置，单位 m。
+     * @return 已叠加手动补偿的瞄准角和分项诊断，俯仰角向上为正，单位 rad。
+     */
     AimResult target_pos_to_aim_ypd(const Eigen::Vector3d& xyz);
 
 private:
