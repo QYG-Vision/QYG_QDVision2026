@@ -81,6 +81,34 @@ TEST_F(SolverMotionSwitches, plansWithoutFeedback) {
     EXPECT_DOUBLE_EQ(debug.time_offsets[50], 0.0);
 }
 
+TEST_F(SolverMotionSwitches, appliesConfiguredYawOffsetsToMpcCommand) {
+    rclcpp::NodeOptions options;
+    options.parameter_overrides({
+        rclcpp::Parameter("solver.use_ballistic_compensation", false),
+        rclcpp::Parameter("solver.compensator_type", "ideal"),
+        rclcpp::Parameter("solver.angle_offset", std::vector<std::string> {
+            "0.01 0.8 -3.0 3.0 0.0 0.0",
+            "0.8 2.4 -3.0 3.0 1.5 -36.0",
+            "2.4 3.2 -3.0 3.0 1.7 46.3",
+            "3.2 4.0 -3.0 3.0 1.9 0.0",
+            "4.0 5.2 -3.0 3.0 2.1 0.0"})});
+    auto offset_node = std::make_shared<rclcpp::Node>("solver_offset_test", options);
+    offset_node->declare_parameter("gimble_frame", "gimbal_link");
+    Solver offset_solver(offset_node);
+    // 最近装甲板比车体中心近 0.2 m，覆盖两段非零补偿及一段零补偿。
+    for (const auto& sample: std::vector<std::pair<double, double>> {
+             {2.0, -36.0}, {2.8, 46.3}, {3.6, 0.0}}) {
+        SCOPED_TRACE(sample.first);
+        target_.position.x = sample.first + 0.2;
+        const auto command = offset_solver.solve(target_, now_, buffer_);
+        ASSERT_TRUE(command.reference_valid) << command.reference_status;
+        const double expected_yaw = sample.second * M_PI / 180.0;
+        EXPECT_NEAR(command.exp_yaw, expected_yaw, 1e-8);
+        EXPECT_NEAR(command.yaw, expected_yaw, 1e-6);
+        EXPECT_NEAR(offset_solver.get_mpc_debug().reference_yaw, expected_yaw, 1e-8);
+    }
+}
+
 TEST_F(SolverMotionSwitches, keepsSelectionAndTrajectoryWhenMpcOutputIsRejected) {
     rclcpp::NodeOptions options;
     options.parameter_overrides({

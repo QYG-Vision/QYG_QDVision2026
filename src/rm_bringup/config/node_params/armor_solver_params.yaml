@@ -9,9 +9,9 @@
     # 2. 整车 EKF：每帧先预测，再按匹配结果逐板更新。
     ekf:
       lmtd_top_model:
-        q_pos_v: 160.0               # 三轴平移加速度噪声方差，(m/s²)²
+        q_pos_v: 100.0               # 三轴平移加速度噪声方差，(m/s²)²
         q_orientation_yaw_v: 400.0   # 自转角加速度噪声方差，(rad/s²)²
-        single_armor_r_scale: 100.0  # 匹配前同 ID 仅一块板时，观测协方差 R 的倍率，≥ 1
+        single_armor_r_scale: 1.0  # 匹配前同 ID 仅一块板时，观测协方差 R 的倍率，≥ 1
 
     # 3. 观测匹配与跟踪状态：按预测板位筛选观测，再更新跟踪状态。ay: 0.08
     tracker:
@@ -39,11 +39,11 @@
 
       # 水平距离 [下限, 上限) m、高度 [下限, 上限) m、Pitch 补偿 (°)、Yaw 补偿 (°)。
       angle_offset:
-        - "0.01 0.8 -3.0 3.0 3.0 0.0"
-        - "0.8 2.4 -3.0 3.0 4.5 0.0"
-        - "2.4 3.2 -3.0 3.0 4.7 0.3"
-        - "3.2 4.0 -3.0 3.0 4.9 0.0"
-        - "4.0 5.2 -3.0 3.0 5.1 0.0"
+        - "0.01 0.8 -3.0 3.0 0.0 0.0"
+        - "0.8 2.4 -3.0 3.0 1.5 1.2"
+        - "2.4 3.2 -3.0 3.0 1.7 1.5"
+        - "3.2 4.0 -3.0 3.0 1.9 1.5"
+        - "4.0 5.2 -3.0 3.0 2.1 1.6"
       # 6. MPC 规划与现有开火建议。修改本组参数后重启节点。
       mpc:
         position_weight: 9000000.0  # 角度跟踪误差权重
@@ -65,8 +65,8 @@
       enable: true                   # 误差系统总开关
       control_feed_rate: true        # 关闭、未满窗、反馈超时或等待新板反馈时有效参考用 1 发/s
       debug: true                    # 仅控制误差话题发布，调速无需订阅
-      horizontal_tolerance_mm: 40.0  # yaw 水平单边容差，mm
-      vertical_tolerance_mm: 20.0    # pitch 垂直单边容差，mm
+      horizontal_tolerance_mm: 1040.0  # yaw 水平单边容差，mm
+      vertical_tolerance_mm: 1020.0    # pitch 垂直单边容差，mm
       statistics_window_ms: 100.0    # 瞄准合格率统计窗口，ms
       feedback_timeout_ms: 50.0      # 云台反馈超时时长，ms
 
@@ -74,7 +74,7 @@
     # 0/3/4/5 停火，1 检查余量，2 额外按冷却值限速，达到上限停火，6 按误差调速。
     heat_manager:
       enable: true                 # 热量模块总开关，关闭时直接沿用误差调速和原开火建议
-      control_feed_rate: true      # 关闭时只监测，不修改指令
+      control_feed_rate: true        # 关闭时只监测，不修改指令
       debug: true                  # 仅控制热量调试话题
       feedback_timeout_ms: 300.0   # 在线热量数据或电控断流达到此时长即停火，ms
       rate_limit_window_ms: 300.0  # 剩余整发数的分配窗口，越长限速越早，ms
