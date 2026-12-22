@@ -188,10 +188,10 @@ ArmorDetectorNode::ArmorDetectorNode(const rclcpp::NodeOptions& options):
         state_machine_.initialize(this);
         state_machine_.initializeCamera(qd::utils::CameraType::CAMERA_NEAR_RANGE);
     } else {
-        // 话题订阅模式：订阅图像话题，使用 imageCallback
+        // 检测慢于采集时只保留最新的待处理帧，避免积压旧图像。
         img_sub_ = this->create_subscription<sensor_msgs::msg::Image>(
             "image_raw",
-            rclcpp::SensorDataQoS(),
+            rclcpp::SensorDataQoS().keep_last(1),
             std::bind(&ArmorDetectorNode::imageCallback, this, std::placeholders::_1)
         );
     }

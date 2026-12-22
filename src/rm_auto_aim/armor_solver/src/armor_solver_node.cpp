@@ -138,6 +138,7 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
     vision_delay_pub_ = create_publisher<rm_interfaces::msg::VisionDelay>(
         "armor_solver/vision_delay", rclcpp::SensorDataQoS()
     );
+    declare_bounded("result_img_max_fps", 20.0, 0.0, 1000.0);
     result_img_pub_ = image_transport::create_publisher(this, "armor_solver/result_img");
     result_image_publish_thread_ = std::thread(&ArmorSolverNode::resultImagePublishLoop, this);
 
@@ -425,6 +426,8 @@ void ArmorSolverNode::init_robot_ekf() {
 }
 
 void ArmorSolverNode::armorFrameWorkerLoop() {
+    using Clock = std::chrono::steady_clock;
+    std::optional<Clock::time_point> last_preview;
     while (!should_stop_armor_frame_worker_.load()) {
         // 获得数据
         qd::utils::ArmorFrame armor_frame;
@@ -439,8 +442,17 @@ void ArmorSolverNode::armorFrameWorkerLoop() {
         armors_msg->header = armor_frame.header;
         armors_msg->armors = std::move(armor_frame.armors);
 
+        // 仅对要发布的结果图做重投影，预览限频不影响每帧跟踪。
+        bool preview = !armor_frame.image.empty() && result_img_pub_.getNumSubscribers() > 0;
+        if (preview && last_preview) {
+            const double max_fps = get_parameter("result_img_max_fps").as_double();
+            const std::chrono::duration<double> elapsed = Clock::now() - *last_preview;
+            preview = max_fps == 0.0 || elapsed.count() * max_fps >= 1.0;
+        }
         std::vector<rm_interfaces::msg::Armor> reprojected_armors;
-        const bool updated = processArmors(armors_msg, armor_frame, reprojected_armors, processing);
+        const bool updated = processArmors(
+            armors_msg, armor_frame, preview ? &reprojected_armors : nullptr, processing
+        );
         // 统计和发布在状态锁外完成，失败帧也保留 TF 等待信息。
         if (vision_delay_pub_->get_subscription_count() == 0) {
             vision_delay_monitor_.reset();
@@ -455,10 +467,11 @@ void ArmorSolverNode::armorFrameWorkerLoop() {
         publishArmors(std::move(*armors_msg));
 
         // 发布可视化
-        if (armor_frame.image.empty() || result_img_pub_.getNumSubscribers() == 0) {
+        if (!preview) {
             continue;
         }
 
+        last_preview = Clock::now();
         ResultImageTask result_image_task;
         result_image_task.header = std::move(armor_frame.header);
         result_image_task.image = std::move(armor_frame.image);
@@ -621,7 +634,7 @@ void ArmorSolverNode::publishResultImage(ResultImageTask result_image_task) {
 bool ArmorSolverNode::processArmors(
     const rm_interfaces::msg::Armors::SharedPtr& armors_msg,
     const utils::ArmorFrame& frame,
-    std::vector<rm_interfaces::msg::Armor>& reprojected_armors,
+    std::vector<rm_interfaces::msg::Armor>* reprojected_armors,
     FrameProcessing& processing
 ) {
     using utils::DetectionTiming;
@@ -744,7 +757,6 @@ bool ArmorSolverNode::processArmors(
             );
             last_time_ = time;
             heartbeat_->publish();
-            reprojected_armors.clear();
             return true;
         }
 
@@ -838,7 +850,9 @@ bool ArmorSolverNode::processArmors(
     target_pub_->publish(std::make_unique<rm_interfaces::msg::Target>(std::move(target_msg)));
 
     last_time_ = time;
-    reprojected_armors = getReprojectedArmors();
+    if (reprojected_armors != nullptr) {
+        *reprojected_armors = getReprojectedArmors();
+    }
 
     heartbeat_->publish();
     return true;

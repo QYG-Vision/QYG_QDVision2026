@@ -90,5 +90,6 @@
       initial_loaded_count: 750
       initial_loaded_count_verified: false
 
-    # 10. 调试图像输出：compressed_image_transport 的 JPEG 压缩质量。
+    # 10. 调试图像输出：限频也影响订阅结果图的录包，可在线调整。
+    result_img_max_fps: 20.0  # 结果图帧率上限，Hz；0.0 不限频
     armor_solver.result_img.compressed.jpeg_quality: 30

@@ -82,14 +82,14 @@ private:
      * @brief 将检测结果变换到目标系并更新跟踪缓存，同步记录该帧耗时。
      * @param armors_msg 输入相机系检测结果，成功后包含目标系装甲板。
      * @param frame 与结果对应的共享帧，读取相机内参和序号。
-     * @param reprojected_armors 输出重投影结果。
+     * @param reprojected_armors 本帧预览用的空输出容器，传入 nullptr 时跳过重投影。
      * @param processing 输入取帧时刻，输出各阶段耗时和缓存完成状态。
      * @return 成功更新目标缓存时为 true，变换失败时保留上一帧及其计时。
      */
     bool processArmors(
         const rm_interfaces::msg::Armors::SharedPtr& armors_msg,
         const utils::ArmorFrame& frame,
-        std::vector<rm_interfaces::msg::Armor>& reprojected_armors,
+        std::vector<rm_interfaces::msg::Armor>* reprojected_armors,
         FrameProcessing& processing
     );
     void serialCallback(const rm_interfaces::msg::SerialReceiveData::ConstSharedPtr serial_data);

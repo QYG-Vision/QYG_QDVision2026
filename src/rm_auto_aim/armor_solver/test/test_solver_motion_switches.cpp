@@ -149,7 +149,7 @@ TEST_F(SolverMotionSwitches, appliesConfiguredYawOffsetsToMpcCommand) {
         const double expected_yaw = sample.second * M_PI / 180.0;
         EXPECT_NEAR(command.exp_yaw, expected_yaw, 1e-8);
         EXPECT_NEAR(command.yaw, expected_yaw, 1e-6);
-        EXPECT_NEAR(offset_solver.get_mpc_debug().reference_yaw, expected_yaw, 1e-8);
+        EXPECT_NEAR(offset_solver.get_mpc_debug().ref_yaw, expected_yaw, 1e-8);
     }
 }
 
