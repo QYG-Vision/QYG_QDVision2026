@@ -138,9 +138,14 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
     vision_delay_pub_ = create_publisher<rm_interfaces::msg::VisionDelay>(
         "armor_solver/vision_delay", rclcpp::SensorDataQoS()
     );
-    declare_bounded("result_img_max_fps", 20.0, 0.0, 1000.0);
-    result_img_pub_ = image_transport::create_publisher(this, "armor_solver/result_img");
-    result_image_publish_thread_ = std::thread(&ArmorSolverNode::resultImagePublishLoop, this);
+    rcl_interfaces::msg::ParameterDescriptor preview_descriptor;
+    preview_descriptor.read_only = true;
+    result_img_enabled_ = declare_parameter("result_img_enabled", false, preview_descriptor);
+    if (result_img_enabled_) {
+        declare_bounded("result_img_max_fps", 20.0, 0.0, 1000.0);
+        result_img_pub_ = image_transport::create_publisher(this, "armor_solver/result_img");
+        result_image_publish_thread_ = std::thread(&ArmorSolverNode::resultImagePublishLoop, this);
+    }
 
     // Subscriber
     serial_receive_data_sub_ = this->create_subscription<rm_interfaces::msg::SerialReceiveData>(
@@ -443,7 +448,8 @@ void ArmorSolverNode::armorFrameWorkerLoop() {
         armors_msg->armors = std::move(armor_frame.armors);
 
         // 仅对要发布的结果图做重投影，预览限频不影响每帧跟踪。
-        bool preview = !armor_frame.image.empty() && result_img_pub_.getNumSubscribers() > 0;
+        bool preview = result_img_enabled_ && !armor_frame.image.empty()
+            && result_img_pub_.getNumSubscribers() > 0;
         if (preview && last_preview) {
             const double max_fps = get_parameter("result_img_max_fps").as_double();
             const std::chrono::duration<double> elapsed = Clock::now() - *last_preview;

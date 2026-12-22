@@ -66,8 +66,8 @@
       enable: true                   # 误差系统总开关
       control_feed_rate: true        # 关闭、未满窗、反馈超时或等待新板反馈时请求 0 发/s
       debug: true                    # 控制综合调试中的误差与合格率显示，调速无需订阅
-      horizontal_tolerance_mm: 1040.0  # yaw 水平单边容差，mm
-      vertical_tolerance_mm: 1020.0    # pitch 垂直单边容差，mm
+      horizontal_tolerance_mm: 150.0  # yaw 水平单边容差，mm
+      vertical_tolerance_mm: 60.0    # pitch 垂直单边容差，mm
       statistics_window_ms: 50.0    # 瞄准合格率统计窗口，ms
       feedback_timeout_ms: 100.0      # 云台反馈超时时长，ms
 
@@ -90,6 +90,7 @@
       initial_loaded_count: 750
       initial_loaded_count_verified: false
 
-    # 10. 调试图像输出：限频也影响订阅结果图的录包，可在线调整。
+    # 10. 调试图像输出：修改开关后重启生效，关闭时录包也不含结果图。
+    result_img_enabled: false  # true 开启结果图，false 不创建结果图话题和发布线程
     result_img_max_fps: 20.0  # 结果图帧率上限，Hz；0.0 不限频
     armor_solver.result_img.compressed.jpeg_quality: 30

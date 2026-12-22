@@ -224,6 +224,7 @@ private:
     rclcpp::TimerBase::SharedPtr heat_timer_;
     TrackingMonitor tracking_monitor_;
     rclcpp::Publisher<rm_interfaces::msg::SolverDebug>::SharedPtr debug_pub_;
+    bool result_img_enabled_ = false;
     image_transport::Publisher result_img_pub_;
 
     // for pub img thread
