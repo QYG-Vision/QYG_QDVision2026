@@ -64,7 +64,7 @@ def test_infantry_feedback_time(tmp_path, monkeypatch):
                 str(build / 'rm_serial_driver_node'), '--ros-args',
                 '-p', 'port_name:=' + os.ttyname(slave), '-p', 'protocol:=infantry',
                 '-p', 'wire_format:=qd24-a5-5a', '-p', 'baud_rate:=921600',
-                '-p', 'timestamp_offset:=0.25',
+                '-p', 'timestamp_offset:=0.025',
             ], cwd=tmp_path, env=env, stdout=output, stderr=subprocess.STDOUT)
         wait_for(lambda: node.count_publishers('/serial/receive') and node.count_publishers('/tf'))
 
@@ -92,7 +92,7 @@ def test_infantry_feedback_time(tmp_path, monkeypatch):
         transforms.clear()
         before = time.time_ns()
         first = sample(0xfffffffe)
-        assert before <= first - 250_000_000 <= time.time_ns()
+        assert before <= first - 25_000_000 <= time.time_ns()
         time.sleep(0.02)
         assert sample(0xfffffffe) == first
         # 回绕中途的零值使用接收时间，不重置前一非零计数的映射。
@@ -100,9 +100,16 @@ def test_infantry_feedback_time(tmp_path, monkeypatch):
         assert before <= sample(0) <= time.time_ns()
         # 计数跨过 0，仍按 MCU 的 4 ms 间隔还原，允许浮点舍入误差。
         assert abs(sample(2) - first - 4_000_000) <= 1000
+        # 大幅跳变不允许影响后续同步，本次使用接收时间且不加固定偏移。
         before = time.time_ns()
-        restarted = sample(1)
-        assert before <= restarted - 250_000_000 <= time.time_ns()
+        assert before <= sample(50000) <= time.time_ns()
+        sample(50005)
+        # 前两个倒退包不得更新 TF，连续第三个倒退包重建同步。
+        send_frame(1)
+        send_frame(2)
+        before = time.time_ns()
+        restarted = sample(3)
+        assert before <= restarted - 25_000_000 <= time.time_ns()
     finally:
         if proc is not None and proc.poll() is None:
             proc.send_signal(signal.SIGINT)

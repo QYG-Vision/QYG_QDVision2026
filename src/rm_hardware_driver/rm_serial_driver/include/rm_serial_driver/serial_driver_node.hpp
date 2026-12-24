@@ -79,14 +79,13 @@ private:
   rclcpp::Publisher<rm_interfaces::msg::SerialReceiveData>::SharedPtr serial_receive_data_pub_;
 
   // Broadcast tf from odom to gimbal_link
-  double timestamp_offset_ = 0;
+  double max_timestamp_age_ = 0.200;
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
 
   // 状态机
   qd::utils::VisionStateMachine& state_machine_;
 
   // 软同步时间戳
-  std::deque<double> offset_window_;
   utils::TimeSynchronizer time_sync_;
 };
 

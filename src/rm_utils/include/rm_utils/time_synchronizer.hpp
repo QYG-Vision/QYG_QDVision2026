@@ -2,6 +2,7 @@
 #define QD_UTILS_TIME_SYNCHRONIZER_HPP_
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 namespace qd::utils {
@@ -16,15 +17,65 @@ public:
      * @brief 清除 MCU 计数及 PC 时间映射状态。
      */
     void reset() {
+        backward_count_ = 0;
         is_initialized_ = false;
         skew_ = 1.0;
         last_mcu_time_ = 0.0;
         last_pc_time_ = 0.0;
         last_sync_time_ = 0.0;
         expected_pc_time_ = 0.0;
-        
+
         last_raw_mcu_time_ = 0;
         raw_mcu_time_accumulator_ = 0;
+    }
+
+    enum class State { Sample, Duplicate, Reordered, Fallback, Restart };
+
+    struct PoseTime {
+        double seconds;
+        State state;
+    };
+
+    /**
+     * @brief 将步兵姿态采样计数映射到接收端时钟。调用方仅在发布时另加固定补偿。
+     * @param tick MCU 同一姿态快照的毫秒计数，0 沿用步兵协议的接收时间回退。
+     * @param rx 主机接收时刻（秒），一个实例只能使用一种主机时钟。
+     * @param max_age 允许的时钟误差（秒）。
+     * @return 映射时刻和样本状态。乱序样本须丢弃，回退样本不用于标定。
+     */
+    PoseTime map_pose(uint32_t tick, double rx, double max_age = 0.200) {
+        if (tick == 0) {
+            return { rx, State::Fallback };
+        }
+        State state = State::Sample;
+        if (is_initialized_) {
+            const uint32_t delta = tick - last_raw_mcu_time_;
+            if (delta >= 0x80000000u) {
+                // 单个逆序包不应重置整个时钟。连续三包倒退再按 MCU 重启处理。
+                if (++backward_count_ < 3) {
+                    return { expected_pc_time_, State::Reordered };
+                }
+                reset();
+                state = State::Restart;
+            } else {
+                backward_count_ = 0;
+                // PLL 会把超前时间截到接收时刻，所以必须在更新锚点前检查跳变。
+                const double predicted = expected_pc_time_ + delta * 0.001 * skew_;
+                if (std::abs(rx - predicted) > max_age) {
+                    reset();
+                    return { rx, State::Fallback };
+                }
+                if (delta == 0) {
+                    return { expected_pc_time_, State::Duplicate };
+                }
+            }
+        }
+        const double stamp = sync(tick, rx);
+        if (!std::isfinite(stamp) || std::abs(rx - stamp) > max_age) {
+            reset();
+            return { rx, State::Fallback };
+        }
+        return { stamp, state };
     }
 
     /**
@@ -90,10 +141,10 @@ public:
             // 说明它没有遇到任何 USB 阻塞。我们立刻刷新锚点，把它作为新的“零延迟”基准
             last_mcu_time_ = current_mcu_time;
             last_pc_time_ = current_pc_time_sec;
-            
+
             // 采用动态增益：根据超出预期多少（jitter），平滑修正斜率，引入 dt 防止高频过调
-            skew_ += jitter * 0.05 * dt; 
-            
+            skew_ += jitter * 0.05 * dt;
+
             // 当前包的到达时间即为最真实的同步时间
             expected_pc_time = current_pc_time_sec;
             expected_pc_time_ = current_pc_time_sec;
@@ -102,7 +153,7 @@ public:
             // 此时绝不能修改锚点。
             // 同时施加一个基于真实时间 (dt) 的正向偏压，以对抗长期的晶振温漂反转
             // 固定斜率：相当于每过 1 秒 skew 增加 1e-5，这样 200Hz 和 1kHz 收敛速度完全一致
-            skew_ += 1e-5 * dt; 
+            skew_ += 1e-5 * dt;
         }
 
         // 7. 物理边界截断：限制时钟偏斜在 ±500 ppm 范围内 (常规晶振的极限物理误差)
@@ -112,8 +163,9 @@ public:
     }
 
 private:
+    unsigned int backward_count_ = 0;
     bool is_initialized_;
-    
+
     // 凸包追踪器核心状态
     double skew_;             // 频率追踪比率 (PC晶振频率 / MCU晶振频率)
     double last_mcu_time_;    // 最新锚点：MCU 侧的时间

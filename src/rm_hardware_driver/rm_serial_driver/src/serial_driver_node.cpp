@@ -18,6 +18,7 @@
 #include <tf2/LinearMath/Matrix3x3.h>
 // std
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <thread>
@@ -94,7 +95,12 @@ void SerialDriverNode::init() {
     );
 
     // TF broadcaster
-    timestamp_offset_ = this->declare_parameter("timestamp_offset", 0.0);
+    this->declare_parameter("timestamp_offset", 0.0);
+    max_timestamp_age_ = this->declare_parameter("max_timestamp_age", 0.200);
+    if (!std::isfinite(max_timestamp_age_) || max_timestamp_age_ <= 0.0) {
+        FYT_WARN("serial_driver", "Invalid max_timestamp_age, defaulting to 0.200 s");
+        max_timestamp_age_ = 0.200;
+    }
     tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
 
     // Param client
@@ -139,37 +145,26 @@ void SerialDriverNode::listenLoop() {
                 }
                 continue;
             }
-            // 获取当前 PC 时间和 MCU 时间（转换为秒）
-            rclcpp::Time pc_now = this->now();
-            rclcpp::Time real_gimbal_time = pc_now; // 默认使用 PC 时间，后续会通过 PLL 同步调整
-            /*             double mcu_time_sec = receive_data.mcu_timestamp / 1000.0; // 假设下位机发来的是毫秒
-
-            // 计算当前包的时间偏移量 (Offset)
-            double current_offset = pc_now.seconds() - mcu_time_sec;
-
-            // 滑动窗口寻找最小偏移量（过滤掉 USB 延迟峰值）
-            offset_window_.push_back(current_offset);
-            if (offset_window_.size() > 100) { // 维持约 1 秒的窗口 (假设 100Hz)
-                offset_window_.pop_front();
+            // 三轴共享同一采样时刻。仅在此处对反馈和 TF 加一次固定偏移。
+            using State = utils::TimeSynchronizer::State;
+            const auto pc_now = this->now();
+            const auto mapped = time_sync_.map_pose(
+                receive_data.mcu_timestamp, pc_now.seconds(), max_timestamp_age_);
+            if (mapped.state == State::Reordered) {
+                continue;
             }
-            double min_offset = *std::min_element(offset_window_.begin(), offset_window_.end());
-
-            // 计算无抖动的真实云台采样时间
-            rclcpp::Time real_gimbal_time(( mcu_time_sec + min_offset) * 1e9, pc_now.get_clock_type()); // 转换为纳秒构造 rclcpp::Time
- */
-            // 扔进 PLL 滤波器，获得剃除了所有调度毛刺的完美绝对时间
-            if (receive_data.mcu_timestamp > 0) {
-                double sync_time_sec =
-                    time_sync_.sync(receive_data.mcu_timestamp, pc_now.seconds(), false);
-
-                // 将 double 秒级时间无损转换为 rclcpp::Time (通过纳秒构造)
+            const double offset = this->get_parameter("timestamp_offset").as_double();
+            const double corrected = mapped.seconds + offset;
+            auto real_gimbal_time = pc_now;
+            if (mapped.state != State::Fallback && std::isfinite(corrected) && corrected >= 0.0
+                && std::abs(corrected - pc_now.seconds()) <= max_timestamp_age_) {
                 real_gimbal_time = rclcpp::Time(
-                    static_cast<int64_t>(sync_time_sec * 1e9),
-                    pc_now.get_clock_type()
-                );
-
-                timestamp_offset_ = this->get_parameter("timestamp_offset").as_double();
-                real_gimbal_time += rclcpp::Duration::from_seconds(timestamp_offset_);
+                    static_cast<int64_t>(std::llround(corrected * 1e9)), pc_now.get_clock_type());
+            } else {
+                RCLCPP_WARN_THROTTLE(
+                    get_logger(), *get_clock(), 5000,
+                    "Pose timestamp fallback to receive time (tick=%u, offset=%.6f s)",
+                    receive_data.mcu_timestamp, offset);
             }
 
             FYT_DEBUG(

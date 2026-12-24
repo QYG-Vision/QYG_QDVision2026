@@ -2,7 +2,10 @@
   ros__parameters:
     target_frame: odom
     child_frame_id: gimbal_link
+    # 秒。仅在实车独立验证后设置为 -Serial.timeshift_cam_imu。
     timestamp_offset: 0.000
+    # 姿态时刻与接收时刻允许的最大偏差（秒）。超限时回退至接收时刻。
+    max_timestamp_age: 0.200
     port_name: "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"  # CH340 固定设备路径，避免重插后 ttyUSB 编号变化
     wire_format: "qd24-a5-5a"  # 本分支的配置版本，不能代替固件验证
     baud_rate: 921600  # 24 字节定长协议默认波特率；错误波特率会导致长时间 broken frame 噪声
