@@ -4,7 +4,7 @@
     target_frame: odom            # 跟踪与解算的参考坐标系
     gimble_frame: gimbal_link     # 云台坐标系
     max_armor_distance: 10.0      # 装甲板到目标坐标系原点的最大空间距离，m
-    enable_solveYawPnp: false     # 保留原始 PnP 朝向，EKF 拟合框由 result_img_enabled 独立控制
+    enable_solveYawPnp: true      # 保留原始 PnP 朝向，EKF 拟合框由 result_img_enabled 独立控制
 
     # 2. 整车 EKF：每帧先预测，再按匹配结果逐板更新。
     ekf:
@@ -28,7 +28,7 @@
       # 用 /armor_solver/delay 的 send_avg / 1000 作人工标定参考。
       # 同时影响目标预测与指令参考时间戳，监测不回写。图像年龄已逐帧计算，勿重复相加。
       # 不含 PC 提交后的通信、云台响应和弹丸飞行时间。
-      predict2send_delay: 0.00
+      predict2send_delay: 0.03
       # 额外目标外推量（秒），仅影响目标预测，不改变指令参考时间戳。
       # 经验值由人工填写，在 /armor_solver/delay.extra 中按毫秒显示，不计入实测耗时。
       additional_prediction_time: 0.00
@@ -40,7 +40,7 @@
 
       # 水平距离 [下限, 上限) m、高度 [下限, 上限) m、Pitch 补偿 (°)、Yaw 补偿 (°)。
       angle_offset:
-        - "0.01 6.0 -3.0 3.0 1.2 -1.2"
+        - "0.01 6.0 -3.0 3.0 -4.4 0.5"
 
       # 6. MPC 规划与现有开火建议。修改本组参数后重启节点。
       mpc:
@@ -49,7 +49,7 @@
         acceleration_weight: 1.0    # 角加速度代价权重
 
         yaw:
-          max_acceleration: 25.0    # yaw 角加速度上限，rad/s²
+          max_acceleration: 1000.0    # yaw 角加速度上限，rad/s²
         pitch:
           max_acceleration: 100.0   # pitch 角加速度上限，rad/s²
         max_iterations: 100          # 单轴求解最大迭代次数
@@ -62,12 +62,12 @@
     accuracy_manager:
       enable: true                   # 关闭后无有效误差，禁止建议开火
       debug: true                    # 控制综合调试中的误差与合格率显示，判定无需订阅
-      horizontal_tolerance_mm: 150.0  # yaw 水平单边容差，mm
+      horizontal_tolerance_mm: 80.0  # yaw 水平单边容差，mm
       vertical_tolerance_mm: 60.0    # pitch 垂直单边容差，mm
       statistics_window_ms: 50.0    # 瞄准合格率统计窗口，ms
       feedback_timeout_ms: 100.0      # 云台反馈超时时长，ms
 
     # 8. 调试图像输出：修改开关后重启生效，关闭时录包也不含结果图。
     result_img_enabled: true  # true 开启结果图，false 不创建结果图话题和发布线程
-    result_img_max_fps: 20.0  # 结果图帧率上限，Hz；0.0 不限频
+    result_img_max_fps: 0.0  # 结果图帧率上限，Hz；0.0 不限频
     armor_solver.result_img.compressed.jpeg_quality: 50
