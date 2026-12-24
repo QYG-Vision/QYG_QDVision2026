@@ -111,21 +111,6 @@ private:
      */
     void image_callback();
 
-    /**
-     * @brief 获得相机曝光时间戳
-     * 
-     * @return std::chrono::system_clock::time_point 
-     */
-    std::chrono::system_clock::time_point get_time();
-
-    /**
-     * @brief 获得相机曝光时间戳
-     * 
-     * @param nHostTimeStamp  SDK 获得的图像 frame 里的时间戳，单位 ms
-     * @return std::chrono::system_clock::time_point 
-     */
-    std::chrono::system_clock::time_point get_time(const int64_t& nHostTimeStamp);
-
 private:
     tools::ThreadSafeQueue<CameraData> queue_; // 图像队列
     void* camera_handle_; // 相机句柄
@@ -133,9 +118,7 @@ private:
     MV_CC_PIXEL_CONVERT_PARAM convert_param; // 像素格式转换参数结构体
 
     int nRet = MV_OK; // 函数返回值
-    std::atomic<std::chrono::system_clock::duration> half_exposure_duration {
-        std::chrono::system_clock::duration::zero()
-    }; // 曝光中点计算使用原子快照，避免与在线调参发生数据竞争
+    std::atomic<double> exposure_us_ { 0.0 }; // 最近一次成功设置的曝光时长，单位 µs
 
     std::thread daemon_thread_; // 守护线程
     std::atomic<bool> running_;

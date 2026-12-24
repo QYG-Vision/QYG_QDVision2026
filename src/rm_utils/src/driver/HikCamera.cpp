@@ -72,6 +72,18 @@ void HikCamera::get_img(cv::Mat& img, std::chrono::system_clock::time_point& tim
     };
     std::unique_ptr<MV_FRAME_OUT, decltype(release_frame)> frame_guard(&frame, release_frame);
     const auto& info = frame.stFrameInfo;
+    using namespace std::chrono;
+    const int64_t host_ms = info.nHostTimeStamp;
+    const auto now_ms = duration_cast<milliseconds>(system_clock::now().time_since_epoch());
+    const double exposure_us = exposure_us_.load();
+    const duration<double, std::micro> half_exposure(exposure_us / 2.0);
+    // SDK 主机戳精度为毫秒，允许一个刻度的取整误差。检查通过后再转换到纳秒。
+    if (host_ms <= 0 || host_ms > now_ms.count() + 1 || !std::isfinite(exposure_us)
+        || exposure_us <= 0.0 || milliseconds(host_ms) <= half_exposure) {
+        return;
+    }
+    const auto midpoint = system_clock::time_point(milliseconds(host_ms))
+        - duration_cast<system_clock::duration>(half_exposure);
     const size_t pixel_count = static_cast<size_t>(info.nWidth) * info.nHeight;
     if (!frame.pBufAddr || pixel_count == 0 || info.nFrameLen == 0
         || pixel_count > std::numeric_limits<unsigned int>::max() / 3)
@@ -126,7 +138,7 @@ void HikCamera::get_img(cv::Mat& img, std::chrono::system_clock::time_point& tim
     FYT_DEBUG("hik_camera", "Latecy(ConvertPixel) : {:.2f} ms", elapsed.count());
     
     img = dst_img;
-    timestamp = get_time(info.nHostTimeStamp);
+    timestamp = midpoint;
 }
 
 cv::Mat HikCamera::get_cv_img() {
@@ -256,7 +268,15 @@ void HikCamera::set_hik_param(void* handle, const Parameters& params) {
     }
 
     // 曝光
-    nRet = MV_CC_SetFloatValue(handle, "ExposureTime", params.exposure_time);
+    if (std::isfinite(params.exposure_time) && params.exposure_time > 0.0
+        && params.exposure_time <= std::numeric_limits<float>::max()) {
+        nRet = MV_CC_SetFloatValue(handle, "ExposureTime", params.exposure_time);
+        if (nRet == MV_OK) {
+            exposure_us_.store(params.exposure_time);
+        }
+    } else {
+        nRet = MV_E_PARAMETER;
+    }
     printf("Set ExposureTime! nRet [0x%x]\n", nRet);
     // 增益
     nRet = MV_CC_SetFloatValue(handle, "Gain", params.gain);
@@ -327,34 +347,10 @@ void HikCamera::set_hik_param(void* handle, const Parameters& params) {
     printf("Set ReverseX! nRet [0x%x]\n", nRet);
     nRet = MV_CC_SetBoolValue(handle, "ReverseY", params.reverseXY);
     printf("Set ReverseY! nRet [0x%x]\n", nRet);
-
-    this->half_exposure_duration = std::chrono::duration_cast<std::chrono::system_clock::duration>(
-        std::chrono::duration<double, std::micro>(params.exposure_time / 2.0)
-    );
 }
 
 void HikCamera::update_camera_setting() {
     set_hik_param(this->camera_handle_, this->params_);
-}
-
-std::chrono::system_clock::time_point HikCamera::get_time() {
-    return std::chrono::system_clock::now() - this->half_exposure_duration.load();
-}
-
-std::chrono::system_clock::time_point HikCamera::get_time(const int64_t& nHostTimeStamp) {
-    // 1. 将 int64_t 的 ms 转换为毫秒 duration
-    auto host_ts_duration = std::chrono::milliseconds(nHostTimeStamp);
-
-    // 2. 曝光由参数回调线程更新，这里只读取一次快照。
-    auto result_duration = host_ts_duration - this->half_exposure_duration.load();
-
-    // 4. 将结果转换回系统时钟的 time_point
-    // 注意：system_clock::time_point 通常是整数，需要进行 duration_cast
-    std::chrono::system_clock::time_point img_time_center(
-        std::chrono::duration_cast<std::chrono::system_clock::duration>(result_duration)
-    );
-
-    return img_time_center;
 }
 
 } // namespace qd::Device

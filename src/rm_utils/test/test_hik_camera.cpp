@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -250,6 +251,30 @@ TEST_F(HikCameraTest, clears_previous_output_when_grabbing_fails) {
     EXPECT_EQ(sdk.freed_buffers, 0);
 }
 
+TEST_F(HikCameraTest, skips_invalid_host_stamp_and_releases_frame) {
+    qd::Device::HikCamera camera(params_);
+    for (const int64_t stamp : {int64_t(0), int64_t(-1), std::numeric_limits<int64_t>::max()}) {
+        sdk.frame_info.nHostTimeStamp = stamp;
+        cv::Mat image(1, 1, CV_8U);
+        auto time = std::chrono::system_clock::now();
+        camera.get_img(image, time);
+        EXPECT_TRUE(image.empty());
+        EXPECT_EQ(time, std::chrono::system_clock::time_point {});
+    }
+    EXPECT_EQ(sdk.freed_buffers, 3);
+}
+
+TEST_F(HikCameraTest, invalid_initial_exposure_cannot_produce_a_timestamp) {
+    params_.exposure_time = std::numeric_limits<double>::quiet_NaN();
+    qd::Device::HikCamera camera(params_);
+    cv::Mat image;
+    auto time = std::chrono::system_clock::now();
+    camera.get_img(image, time);
+    EXPECT_TRUE(image.empty());
+    EXPECT_EQ(time, std::chrono::system_clock::time_point {});
+    EXPECT_EQ(sdk.freed_buffers, 1);
+}
+
 TEST_F(HikCameraTest, updates_exposure_midpoint_snapshot_with_camera_settings) {
     qd::Device::HikCamera camera(params_);
     cv::Mat image;
@@ -258,6 +283,10 @@ TEST_F(HikCameraTest, updates_exposure_midpoint_snapshot_with_camera_settings) {
     camera.params_.exposure_time = 2000.0;
     camera.update_camera_setting();
     camera.get_img(image, after);
+    const std::chrono::system_clock::time_point host {
+        std::chrono::milliseconds(sdk.frame_info.nHostTimeStamp)
+    };
+    EXPECT_EQ(before, host - std::chrono::microseconds(500));
     EXPECT_EQ(before - after, std::chrono::microseconds(500));
 }
 
