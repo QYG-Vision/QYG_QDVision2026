@@ -1,5 +1,7 @@
 #include "rm_utils/driver/HikCamera.hpp"
 
+#include <cmath>
+
 namespace qd::Device {
 
 HikCamera::HikCamera(const Parameters& params): queue_(1), camera_handle_(nullptr), running_(true) {
@@ -60,7 +62,13 @@ void HikCamera::get_img(cv::Mat& img, std::chrono::system_clock::time_point& tim
         return;
     }
 
-    auto img_time = get_time(out_frame_buffer_.stFrameInfo.nHostTimeStamp);
+    const auto img_time = get_time(out_frame_buffer_.stFrameInfo.nHostTimeStamp);
+    if (img_time == std::chrono::system_clock::time_point {}) {
+        MV_CC_FreeImageBuffer(camera_handle_, &out_frame_buffer_);
+        img.release();
+        timestamp = img_time;
+        return;
+    }
 
     // 存储数据进队列
     cv::Mat dst_img(
@@ -255,39 +263,26 @@ void HikCamera::set_hik_param(void* handle, const Parameters& params) {
     nRet = MV_CC_SetBoolValue(handle, "ReverseY", params.reverseXY);
     printf("Set ReverseY! nRet [0x%x]\n", nRet);
 
-    this->half_exposure_duration = std::chrono::duration_cast<std::chrono::system_clock::duration>(
-        std::chrono::duration<double, std::micro>(params.exposure_time / 2.0)
-    );
+    exposure_us_.store(params.exposure_time);
 }
 
 void HikCamera::update_camera_setting() {
     set_hik_param(this->camera_handle_, this->params_);
 }
 
-std::chrono::system_clock::time_point HikCamera::get_time() {
-    return std::chrono::system_clock::now() - this->half_exposure_duration;
-}
-
 std::chrono::system_clock::time_point HikCamera::get_time(const int64_t& nHostTimeStamp) {
-    // 1. 将 int64_t 的 ms 转换为毫秒 duration
-    auto host_ts_duration = std::chrono::milliseconds(nHostTimeStamp);
-
-    // 2. 处理 double 类型的曝光时间（单位 us），使用 duration<double, micro> 保持浮点精度
-    std::chrono::duration<double, std::micro> half_exposure_duration(
-        this->params_.exposure_time / 2.0
-    );
-
-    // 3. 计算曝光中点的总持续时间（系统会自动转换单位为 us，因为 us 精度更高）
-    // 此时 result_duration 是一个以微秒为单位的浮点型 duration
-    auto result_duration = host_ts_duration - half_exposure_duration;
-
-    // 4. 将结果转换回系统时钟的 time_point
-    // 注意：system_clock::time_point 通常是整数，需要进行 duration_cast
-    std::chrono::system_clock::time_point img_time_center(
-        std::chrono::duration_cast<std::chrono::system_clock::duration>(result_duration)
-    );
-
-    return img_time_center;
+    using namespace std::chrono;
+    const auto now_ms = duration_cast<milliseconds>(system_clock::now().time_since_epoch());
+    const auto exposure_us = exposure_us_.load();
+    const duration<double, std::micro> half_exposure(exposure_us / 2.0);
+    if (nHostTimeStamp <= 0 || nHostTimeStamp > now_ms.count() + 1
+        || !std::isfinite(exposure_us) || exposure_us <= 0.0
+        || milliseconds(nHostTimeStamp) <= half_exposure) {
+        return {};
+    }
+    // 只转换半曝光时长，避免将整个系统时间戳转成浮点数后丢失精度。
+    return system_clock::time_point(milliseconds(nHostTimeStamp))
+        - duration_cast<system_clock::duration>(half_exposure);
 }
 
 } // namespace qd::Device

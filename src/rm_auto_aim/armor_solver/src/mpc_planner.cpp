@@ -6,10 +6,12 @@
 #include <stdexcept>
 
 namespace qd::auto_aim {
+
 void Solver::update_feedback(const rm_interfaces::msg::SerialReceiveData& feedback) {
     if (!std::isfinite(feedback.yaw) || !std::isfinite(feedback.pitch)
         || !std::isfinite(feedback.yaw_actual_vel_rad_s)
-        || !std::isfinite(feedback.pitch_actual_vel_rad_s) || feedback.mode > 5) {
+        || !std::isfinite(feedback.pitch_actual_vel_rad_s) || feedback.mode > 5
+        || !feedback.pose_valid || feedback.pose_stamp_fallback) {
         feedback_.reset();
         return;
     }
@@ -28,9 +30,10 @@ bool Solver::plan_mpc(const rm_interfaces::msg::Target& target,
         command.reference_status = reason;
         return false;
     };
-    if (!mpc_enabled_) return reject("mpc_disabled");
     if (mpc_config_.horizon != 100 || mpc_config_.dt != 0.01
-        || !std::isfinite(fire_thresh_) || fire_thresh_ <= 0.0) {
+        || !std::isfinite(fire_thresh_) || fire_thresh_ <= 0.0
+        || !std::isfinite(armor_switch_guard_time_) || armor_switch_guard_time_ < 0.0
+        || armor_switch_guard_time_ > mpc_config_.horizon * mpc_config_.dt) {
         return reject("invalid_mpc_config");
     }
     const double age = (now - rclcpp::Time(target.header.stamp,
@@ -44,12 +47,19 @@ bool Solver::plan_mpc(const rm_interfaces::msg::Target& target,
         if (!state.allFinite() || state[8] <= 0.0) return reject("invalid_target");
     }
     const int half = mpc_config_.horizon / 2;
+    mpc_debug_.dt = mpc_config_.dt;
+    mpc_debug_.mid = half;
+    mpc_debug_.offsets.reserve(mpc_config_.horizon);
+    mpc_debug_.plates.reserve(mpc_config_.horizon);
+    mpc_debug_.yaw_refs.reserve(mpc_config_.horizon);
+    mpc_debug_.pitch_refs.reserve(mpc_config_.horizon);
     // 保留奇点图像年龄、发送延迟、额外前移及飞行时间求解；不叠加旧等板时间。
     for (auto& state: candidates) {
         state = solve_impact_state(state, age + predict2send_delay_
                                           + additional_prediction_time);
     }
     // 与济瞄 aim() 一致：每个时刻按水平距离选择最近板，再使用奇点弹道。
+    int selected_index = -1;
     const auto aim = [&](const std::vector<State>& states) {
         size_t selected = 0;
         double min_distance = std::numeric_limits<double>::infinity();
@@ -60,6 +70,7 @@ bool Solver::plan_mpc(const rm_interfaces::msg::Target& target,
                 min_distance = distance;
             }
         }
+        selected_index = static_cast<int>(selected);
         const auto point = state_to_armor_pos(states[selected]);
         if (!point.allFinite() || point.norm() < 0.01) {
             throw std::runtime_error("invalid_prediction");
@@ -87,16 +98,24 @@ bool Solver::plan_mpc(const rm_interfaces::msg::Target& target,
         auto last = aim(candidates);
         advance(mpc_config_.dt);
         auto current = aim(candidates);
+        int current_index = selected_index;
         for (int k = 0; k < mpc_config_.horizon; ++k) {
             advance(mpc_config_.dt);
             const auto next = aim(candidates);
             yaw.push_back(reduced_angle(current.first.aim_ypd.yaw - yaw0));
             pitch.push_back(-current.first.aim_ypd.pitch);
+            mpc_debug_.offsets.push_back((k - half) * mpc_config_.dt);
+            mpc_debug_.plates.push_back(current_index);
+            mpc_debug_.yaw_refs.push_back(current.first.aim_ypd.yaw);
+            mpc_debug_.pitch_refs.push_back(pitch.back());
             yaw_velocity.push_back(reduced_angle(next.first.aim_ypd.yaw
                 - last.first.aim_ypd.yaw) / (2 * mpc_config_.dt));
             pitch_velocity.push_back(-(next.first.aim_ypd.pitch
                 - last.first.aim_ypd.pitch) / (2 * mpc_config_.dt));
             if (k == half) {
+                mpc_debug_.plate = current_index;
+                mpc_debug_.ref_yaw = current.first.aim_ypd.yaw;
+                mpc_debug_.ref_pitch = pitch.back();
                 command.distance = current.second;
                 command.exp_yaw = reduced_angle(current.first.aim_ypd.yaw);
                 command.exp_pitch = pitch.back();
@@ -106,12 +125,20 @@ bool Solver::plan_mpc(const rm_interfaces::msg::Target& target,
             }
             last = current;
             current = next;
+            current_index = selected_index;
         }
     } catch (const std::runtime_error& error) {
         return reject(error.what());
     }
     const auto yaw_plan = yaw_mpc_->plan(yaw, &yaw_velocity);
     const auto pitch_plan = pitch_mpc_->plan(pitch, &pitch_velocity);
+    // 在验收前保存完整诊断，只有 yaw 轴需要从相对角恢复到 odom 绝对角。
+    mpc_debug_.yaw = yaw_mpc_->get_debug();
+    mpc_debug_.yaw.output.position += yaw0;
+    for (auto& position: mpc_debug_.yaw.positions) {
+        position += yaw0;
+    }
+    mpc_debug_.pitch = pitch_mpc_->get_debug();
     if (!yaw_plan || !pitch_plan) return reject("invalid_mpc_output");
     command.yaw = std::remainder(yaw_plan->position + yaw0, 2.0 * M_PI);
     command.pitch = pitch_plan->position;
@@ -119,18 +146,31 @@ bool Solver::plan_mpc(const rm_interfaces::msg::Target& target,
     command.pitch_vel_rad_s = pitch_plan->velocity;
     command.yaw_acc_rad_s2 = yaw_plan->acceleration;
     command.pitch_acc_rad_s2 = pitch_plan->acceleration;
-    // 与济瞄 plan.fire 一致：中点后2拍的参考与规划误差，阈值单位 rad。
+    // 第 52 点两轴规划误差满足阈值，且该点前后保护时间内没有切板时建议开火。
     const int fire_index = half + 2;
-    command.fire_advice = std::hypot(
+    const double planning_error = std::hypot(
         yaw[fire_index] - yaw_mpc_->sample_at(fire_index).position,
-        pitch[fire_index] - pitch_mpc_->sample_at(fire_index).position)
-        < fire_thresh_;
-    // 实际反馈仅用于误差诊断，不作为规划或开火门槛。
+        pitch[fire_index] - pitch_mpc_->sample_at(fire_index).position);
+    const int guard_samples = static_cast<int>(
+        std::ceil(armor_switch_guard_time_ / mpc_config_.dt));
+    const auto& armor_indices = mpc_debug_.plates;
+    const int first_index = std::max(0, fire_index - guard_samples);
+    const int last_index = std::min(
+        static_cast<int>(armor_indices.size()) - 1, fire_index + guard_samples);
+    const auto switch_begin = armor_indices.begin() + first_index;
+    const auto switch_end = armor_indices.begin() + last_index + 1;
+    const bool switching_armor = std::adjacent_find(
+        switch_begin, switch_end, [](int lhs, int rhs) { return lhs != rhs; }
+    ) != switch_end;
+    command.fire_advice = planning_error < fire_thresh_ && !switching_armor;
+    // 此处的未对时角差只供诊断，节点另用对齐后的角差判断是否允许开火。
     if (feedback_) {
         command.yaw_diff = std::remainder(command.yaw - feedback_->yaw, 2.0 * M_PI);
         command.pitch_diff = command.pitch - feedback_->pitch;
     }
     command.header.stamp = now + rclcpp::Duration::from_seconds(predict2send_delay_);
+    command.mpc_ms = mpc_debug_.yaw.solve_time_ms + mpc_debug_.pitch.solve_time_ms;
+    command.extra_ms = additional_prediction_time * 1000.0;
     command.reference_valid = true;
     command.reference_status = "valid_mpc";
     return true;

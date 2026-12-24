@@ -101,18 +101,17 @@ void SolveYawPnP::solve(
         return;
     }
 
-    // 相邻板的正向 yaw 间隔对应图像从左到右的顺序，不能依赖检测器输出顺序。
+    // 固定左右板对应关系，避免检测输出顺序变化导致相邻板朝向互换。
     std::sort(armor_msg_ptrs.begin(), armor_msg_ptrs.end(), [](const auto* lhs, const auto* rhs) {
         double lhs_x = 0.0;
         double rhs_x = 0.0;
-        for (std::size_t i = 0; i < lhs->image_points.size(); ++i) {
+        for (size_t i = 0; i < lhs->image_points.size(); ++i) {
             lhs_x += lhs->image_points[i].x;
             rhs_x += rhs->image_points[i].x;
         }
         return lhs_x < rhs_x;
     });
-    armor_datas.reserve(armor_msg_ptrs.size());
-    for (const auto* armor: armor_msg_ptrs) {
+    for (const auto* armor : armor_msg_ptrs) {
         armor_datas.emplace_back(*armor);
     }
 
@@ -323,9 +322,10 @@ double SingleArmor::operator()(double x) {
 
 double DoubleArmor::operator()(double x) {
     double cost = 0.;
-    for (std::size_t i = 0; i < armor_datas.size(); ++i) {
+    for (size_t i = 0; i < armor_datas.size(); ++i) {
         auto& armor = armor_datas[i];
-        converter->update_projected_points(armor, x + i * angle_between_armors);
+        // 代价计算和最终写回使用相同的相邻板夹角。
+        converter->update_projected_points(armor, x + static_cast<double>(i) * angle_between_armors);
         cost += get_pts_cost(armor.projected_points, armor.pix_points, this->z_to_v_exp);
     }
     return cost;

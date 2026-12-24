@@ -1,110 +1,299 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <root>
  <tabbed_widget parent="main_window" name="Main Window">
-  <Tab tab_name="yaw" containers="1">
+  <Tab tab_name="瞄准概览" containers="1">
    <Container>
-    <DockSplitter count="3" sizes="0.333773;0.332454;0.333773" orientation="-">
-     <DockArea name="yaw">
-      <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
-       <range bottom="-0.246639" right="197.071322" top="10.112215" left="77.072433"/>
-       <limitY/>
-       <curve color="#1f77b4" name="/serial/receive/yaw"/>
-       <curve color="#1ac938" name="/armor_solver/cmd_gimbal/yaw"/>
-       <curve color="#f14cc1" name="/armor_solver/cmd_gimbal/exp_yaw"/>
-      </plot>
-     </DockArea>
-     <DockArea name="diff">
-      <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
-       <range bottom="-1.784427" right="197.071322" top="2.887200" left="77.072433"/>
-       <limitY/>
-       <curve color="#bcbd22" name="/armor_solver/cmd_gimbal/yaw_diff"/>
-       <curve color="#17becf" name="/armor_solver/cmd_gimbal/fire_advice"/>
-      </plot>
-     </DockArea>
-     <DockArea name="vel">
-      <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
-       <range bottom="-10.779624" right="197.071322" top="2.332196" left="77.072433"/>
-       <limitY/>
-       <curve color="#d62728" name="/armor_solver/cmd_gimbal/yaw_vel"/>
-      </plot>
-     </DockArea>
-    </DockSplitter>
-   </Container>
-  </Tab>
-  <Tab tab_name="pitch" containers="1">
-   <Container>
-    <DockSplitter count="3" sizes="0.333773;0.332454;0.333773" orientation="-">
-     <DockArea name="pitch">
-      <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
-       <range bottom="-5.237114" right="197.071322" top="0.127734" left="77.072433"/>
-       <limitY/>
-       <curve color="#d62728" name="/serial/receive/pitch"/>
-       <curve color="#ff7f0e" name="/armor_solver/cmd_gimbal/pitch"/>
-       <curve color="#9467bd" name="/armor_solver/cmd_gimbal/exp_pitch"/>
-      </plot>
-     </DockArea>
-     <DockArea name="diff">
-      <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
-       <range bottom="-4.069794" right="197.071322" top="1.123654" left="77.072433"/>
-       <limitY/>
-       <curve color="#1f77b4" name="/armor_solver/cmd_gimbal/pitch_diff"/>
-       <curve color="#17becf" name="/armor_solver/cmd_gimbal/fire_advice"/>
-      </plot>
-     </DockArea>
-     <DockArea name="vel">
-      <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
-       <range bottom="-1.213850" right="197.071322" top="1.553912" left="77.072433"/>
-       <limitY/>
-       <curve color="#1ac938" name="/armor_solver/cmd_gimbal/pitch_vel"/>
-      </plot>
-     </DockArea>
-    </DockSplitter>
-   </Container>
-  </Tab>
-  <Tab tab_name="bullet_speed" containers="1">
-   <Container>
-    <DockSplitter count="1" sizes="1" orientation="-">
-     <DockArea name="...">
-      <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
-       <range bottom="-0.575000" right="197.071322" top="23.575000" left="77.072433"/>
-       <limitY/>
-       <curve color="#17becf" name="/serial/receive/bullet_speed"/>
-       <curve color="#bcbd22" name="/armor_solver/cmd_gimbal/bullet_speed"/>
-      </plot>
-     </DockArea>
-    </DockSplitter>
-   </Container>
-  </Tab>
-  <Tab tab_name="other" containers="1">
-   <Container>
-    <DockSplitter count="1" sizes="1" orientation="-">
-     <DockSplitter count="2" sizes="0.500368;0.499632" orientation="|">
-      <DockArea name="...">
+    <DockSplitter count="2" sizes="0.5;0.5" orientation="|">
+     <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
+      <DockArea name="瞄准误差 (°)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
-        <range bottom="-1.190626" right="197.070501" top="6.815649" left="77.073764"/>
         <limitY/>
-        <curve color="#1f77b4" name="/armor_solver/cmd_gimbal/distance"/>
+        <curve color="#1f77b4" name="/armor_solver/debug/yaw_err"/>
+        <curve color="#ff7f0e" name="/armor_solver/debug/pitch_err"/>
        </plot>
       </DockArea>
-      <DockSplitter count="2" sizes="0.500659;0.499341" orientation="-">
-       <DockArea name="...">
-        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
-         <range bottom="0.070616" right="197.070501" top="0.370477" left="77.073764"/>
-         <limitY/>
-         <curve color="#d62728" name="/armor_solver/target/radius_list[0]"/>
-         <curve color="#1ac938" name="/armor_solver/target/radius_list[1]"/>
-        </plot>
-       </DockArea>
-       <DockArea name="...">
-        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
-         <range bottom="-0.930510" right="197.070501" top="-0.870136" left="77.073764"/>
-         <limitY/>
-         <curve color="#ff7f0e" name="/armor_solver/target/dz_list[0]"/>
-         <curve color="#f14cc1" name="/armor_solver/target/dz_list[1]"/>
-         <curve color="#9467bd" name="/armor_solver/target/dz_list[2]"/>
-        </plot>
-       </DockArea>
-      </DockSplitter>
+      <DockArea name="等效偏差 (mm)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/debug/yaw_mm"/>
+        <curve color="#ff7f0e" name="/armor_solver/debug/pitch_mm"/>
+       </plot>
+      </DockArea>
+     </DockSplitter>
+     <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
+      <DockArea name="合格率 (%)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#2ca02c" name="/armor_solver/debug/accuracy"/>
+       </plot>
+      </DockArea>
+      <DockArea name="规划与最终开火建议">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/debug/mpc_fire"/>
+        <curve color="#2ca02c" name="/armor_solver/debug/fire"/>
+       </plot>
+      </DockArea>
+     </DockSplitter>
+    </DockSplitter>
+   </Container>
+  </Tab>
+  <Tab tab_name="分轴跟踪" containers="1">
+   <Container>
+    <DockSplitter count="2" sizes="0.5;0.5" orientation="|">
+     <DockSplitter count="3" sizes="0.333333;0.333334;0.333333" orientation="-">
+      <DockArea name="Yaw 角度 (°)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/track/yaw/ref"/>
+        <curve color="#ff7f0e" name="/armor_solver/track/yaw/plan"/>
+        <curve color="#2ca02c" name="/armor_solver/track/yaw/actual"/>
+       </plot>
+      </DockArea>
+      <DockArea name="Yaw 误差 (°)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#ff7f0e" name="/armor_solver/track/yaw/plan_err"/>
+        <curve color="#2ca02c" name="/armor_solver/track/yaw/track_err"/>
+        <curve color="#d62728" name="/armor_solver/track/yaw/err"/>
+       </plot>
+      </DockArea>
+      <DockArea name="单边容差 (°)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/debug/yaw_limit"/>
+        <curve color="#ff7f0e" name="/armor_solver/debug/pitch_limit"/>
+       </plot>
+      </DockArea>
+     </DockSplitter>
+     <DockSplitter count="3" sizes="0.333333;0.333334;0.333333" orientation="-">
+      <DockArea name="Pitch 角度 (°)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/track/pitch/ref"/>
+        <curve color="#ff7f0e" name="/armor_solver/track/pitch/plan"/>
+        <curve color="#2ca02c" name="/armor_solver/track/pitch/actual"/>
+       </plot>
+      </DockArea>
+      <DockArea name="Pitch 误差 (°)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#ff7f0e" name="/armor_solver/track/pitch/plan_err"/>
+        <curve color="#2ca02c" name="/armor_solver/track/pitch/track_err"/>
+        <curve color="#d62728" name="/armor_solver/track/pitch/err"/>
+       </plot>
+      </DockArea>
+      <DockArea name="总误差 RMSE (°)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/track/yaw/rmse"/>
+        <curve color="#ff7f0e" name="/armor_solver/track/pitch/rmse"/>
+       </plot>
+      </DockArea>
+     </DockSplitter>
+    </DockSplitter>
+   </Container>
+  </Tab>
+  <Tab tab_name="误差与弹道" containers="1">
+   <Container>
+    <DockSplitter count="2" sizes="0.5;0.5" orientation="|">
+     <DockSplitter count="3" sizes="0.333333;0.333334;0.333333" orientation="-">
+      <DockArea name="双轴等效偏差 (mm)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/debug/yaw_mm"/>
+        <curve color="#d62728" name="/armor_solver/debug/pitch_mm"/>
+       </plot>
+      </DockArea>
+      <DockArea name="合格率 (%)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#9467bd" name="/armor_solver/debug/accuracy"/>
+       </plot>
+      </DockArea>
+      <DockArea name="跟踪与开火建议">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/debug/tracking"/>
+        <curve color="#2ca02c" name="/armor_solver/debug/fire"/>
+       </plot>
+      </DockArea>
+     </DockSplitter>
+     <DockSplitter count="3" sizes="0.333333;0.333334;0.333333" orientation="-">
+      <DockArea name="弹速 (m/s)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/debug/bullet_speed"/>
+       </plot>
+      </DockArea>
+      <DockArea name="目标距离 (m)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/debug/distance"/>
+       </plot>
+      </DockArea>
+      <DockArea name="弹道与补偿 (°)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/debug/ballistic"/>
+        <curve color="#ff7f0e" name="/armor_solver/debug/offset"/>
+       </plot>
+      </DockArea>
+     </DockSplitter>
+    </DockSplitter>
+   </Container>
+  </Tab>
+  <Tab tab_name="视觉延迟" containers="1">
+   <Container>
+    <DockSplitter count="2" sizes="0.5;0.5" orientation="|">
+     <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
+      <DockArea name="检测入口至目标就绪 (ms，近 1 秒)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#9467bd" name="/armor_solver/vision_delay/vision"/>
+        <curve color="#1f77b4" name="/armor_solver/vision_delay/vision_avg"/>
+        <curve color="#ff7f0e" name="/armor_solver/vision_delay/vision_p95"/>
+       </plot>
+      </DockArea>
+      <DockArea name="帧交接、锁等待与坐标变换 (ms)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#9467bd" name="/armor_solver/vision_delay/queue"/>
+        <curve color="#1f77b4" name="/armor_solver/vision_delay/lock_wait"/>
+        <curve color="#ff7f0e" name="/armor_solver/vision_delay/tf"/>
+       </plot>
+      </DockArea>
+     </DockSplitter>
+     <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
+      <DockArea name="检测前图像年龄与检测耗时 (ms)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#9467bd" name="/armor_solver/vision_delay/input"/>
+        <curve color="#1f77b4" name="/armor_solver/vision_delay/detect"/>
+        <curve color="#ff7f0e" name="/armor_solver/vision_delay/pnp"/>
+       </plot>
+      </DockArea>
+      <DockArea name="跟踪处理明细 (ms)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#9467bd" name="/armor_solver/vision_delay/yaw_pnp"/>
+        <curve color="#1f77b4" name="/armor_solver/vision_delay/tracker"/>
+        <curve color="#ff7f0e" name="/armor_solver/vision_delay/other"/>
+       </plot>
+      </DockArea>
+     </DockSplitter>
+    </DockSplitter>
+   </Container>
+  </Tab>
+  <Tab tab_name="链路延时" containers="1">
+   <Container>
+    <DockSplitter count="2" sizes="0.5;0.5" orientation="|">
+     <DockSplitter count="3" sizes="0.333333;0.333334;0.333333" orientation="-">
+      <DockArea name="图像年龄、就绪等待与总延时 (ms)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/delay/image"/>
+        <curve color="#ff7f0e" name="/armor_solver/delay/wait"/>
+        <curve color="#2ca02c" name="/armor_solver/delay/total"/>
+       </plot>
+      </DockArea>
+      <DockArea name="解算与提交耗时 (ms，MPC 已计入解算)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/delay/solve"/>
+        <curve color="#2ca02c" name="/armor_solver/delay/mpc"/>
+        <curve color="#ff7f0e" name="/armor_solver/delay/send"/>
+       </plot>
+      </DockArea>
+      <DockArea name="解算完成到串口提交分段 (ms)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#9467bd" name="/armor_solver/delay/post"/>
+        <curve color="#1f77b4" name="/armor_solver/delay/dispatch"/>
+        <curve color="#ff7f0e" name="/armor_solver/delay/serial"/>
+       </plot>
+      </DockArea>
+     </DockSplitter>
+     <DockSplitter count="4" sizes="0.25;0.25;0.25;0.25" orientation="-">
+      <DockArea name="PC 检测入口至串口提交 (ms)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#9467bd" name="/armor_solver/delay/pc"/>
+        <curve color="#1f77b4" name="/armor_solver/delay/pc_avg"/>
+        <curve color="#ff7f0e" name="/armor_solver/delay/pc_p95"/>
+       </plot>
+      </DockArea>
+      <DockArea name="图像时间戳至串口提交 (ms)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#2ca02c" name="/armor_solver/delay/total_avg"/>
+        <curve color="#d62728" name="/armor_solver/delay/total_p95"/>
+       </plot>
+      </DockArea>
+      <DockArea name="解算到提交 (ms)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#9467bd" name="/armor_solver/delay/config"/>
+        <curve color="#ff7f0e" name="/armor_solver/delay/send_avg"/>
+        <curve color="#d62728" name="/armor_solver/delay/send_p95"/>
+       </plot>
+      </DockArea>
+      <DockArea name="发送偏差与手动外推量 (ms)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/delay/residual"/>
+        <curve color="#ff7f0e" name="/armor_solver/delay/extra"/>
+       </plot>
+      </DockArea>
+     </DockSplitter>
+    </DockSplitter>
+   </Container>
+  </Tab>
+  <Tab tab_name="整车 EKF" containers="1">
+   <Container>
+    <DockSplitter count="2" sizes="0.5;0.5" orientation="|">
+     <DockSplitter count="3" sizes="0.333333;0.333334;0.333333" orientation="-">
+      <DockArea name="观测与采用板数">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/ekf/seen"/>
+        <curve color="#2ca02c" name="/armor_solver/ekf/used"/>
+       </plot>
+      </DockArea>
+      <DockArea name="基准半径与半径差 (m)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/ekf/r"/>
+        <curve color="#ff7f0e" name="/armor_solver/ekf/dr"/>
+       </plot>
+      </DockArea>
+      <DockArea name="目标自转角速度 (°/s)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/ekf/wz"/>
+       </plot>
+      </DockArea>
+     </DockSplitter>
+     <DockSplitter count="3" sizes="0.333333;0.333334;0.333333" orientation="-">
+      <DockArea name="归一化新息平方">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#9467bd" name="/armor_solver/ekf/nis"/>
+       </plot>
+      </DockArea>
+      <DockArea name="方位与俯仰残差 (°)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/ekf/err_bearing"/>
+        <curve color="#ff7f0e" name="/armor_solver/ekf/err_pitch"/>
+       </plot>
+      </DockArea>
+      <DockArea name="距离残差 (m)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#d62728" name="/armor_solver/ekf/err_dist"/>
+       </plot>
+      </DockArea>
      </DockSplitter>
     </DockSplitter>
    </Container>
@@ -123,12 +312,11 @@
   <plugin ID="Foxglove ROS2 Bridge">
    <foxglove_client max_array_size="500" address="192.168.1.113" clamp_large_arrays="0" port="8765" use_timestamp="0">
     <topics>
-     <topic name="/armor_solver/armors"/>
-     <topic name="/armor_solver/cmd_gimbal"/>
-     <topic name="/armor_solver/heartbeat"/>
-     <topic name="/armor_solver/measurement"/>
-     <topic name="/armor_solver/target"/>
-     <topic name="/serial/receive"/>
+     <topic name="/armor_solver/debug"/>
+     <topic name="/armor_solver/track"/>
+     <topic name="/armor_solver/ekf"/>
+     <topic name="/armor_solver/delay"/>
+     <topic name="/armor_solver/vision_delay"/>
     </topics>
    </foxglove_client>
   </plugin>
@@ -136,8 +324,11 @@
   <plugin ID="PlotJuggler ROS2 Bridge">
    <websocket_client max_array_size="500" address="127.0.0.1" clamp_large_arrays="0" port="9090" use_timestamp="0">
     <topics>
-     <topic name="/armor_solver/measurement"/>
-     <topic name="/armor_solver/target"/>
+     <topic name="/armor_solver/debug"/>
+     <topic name="/armor_solver/track"/>
+     <topic name="/armor_solver/ekf"/>
+     <topic name="/armor_solver/delay"/>
+     <topic name="/armor_solver/vision_delay"/>
     </topics>
    </websocket_client>
   </plugin>

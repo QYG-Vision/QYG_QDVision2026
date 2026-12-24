@@ -592,7 +592,8 @@ void VisionStateMachine::publishArmorFrame(
     const std_msgs::msg::Header& header,
     std::vector<rm_interfaces::msg::Armor>&& armors,
     cv::Mat&& image,
-    sensor_msgs::msg::CameraInfo&& camera_info
+    sensor_msgs::msg::CameraInfo&& camera_info,
+    const DetectionTiming& timing
 ) {
     {
         std::lock_guard<std::mutex> lock(armor_frame_mutex_);
@@ -604,6 +605,8 @@ void VisionStateMachine::publishArmorFrame(
         slot.image = std::move(image);
         slot.camera_info = std::move(camera_info);
         slot.sequence = ++armor_frame_sequence_;
+        slot.timing = timing;
+        slot.timing.queued_ns = DetectionTiming::steady_now_ns();
     }
     armor_frame_cv_.notify_one();
 }

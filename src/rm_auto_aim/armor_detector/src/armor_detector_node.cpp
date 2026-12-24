@@ -38,9 +38,6 @@ ArmorDetectorNode::ArmorDetectorNode(const rclcpp::NodeOptions& options):
         std::bind(&ArmorDetectorNode::onSetParameters, this, std::placeholders::_1)
     );
 
-    // Tricks to make pose more accurate
-    // use_ba_ = this->declare_parameter("use_ba", true);
-
     max_yaw_angle_ = this->declare_parameter("max_yaw_angle", 1.0471975511965976);
 
     // Armors Publisher
@@ -201,10 +198,10 @@ ArmorDetectorNode::ArmorDetectorNode(const rclcpp::NodeOptions& options):
             state_machine_.initializeCamera(qd::utils::CameraType::CAMERA_FAR_RANGE);
         }
     } else {
-        // 话题订阅模式：订阅图像话题，使用 imageCallback
+        // 检测慢于采集时只保留最新的待处理帧，避免积压旧图像。
         img_sub_ = this->create_subscription<sensor_msgs::msg::Image>(
             "image_raw",
-            rclcpp::SensorDataQoS(),
+            rclcpp::SensorDataQoS().keep_last(1),
             std::bind(&ArmorDetectorNode::imageCallback, this, std::placeholders::_1)
         );
     }
@@ -350,9 +347,13 @@ void ArmorDetectorNode::processImageAndPublish(
     const std_msgs::msg::Header& header,
     sensor_msgs::msg::CameraInfo camera_info
 ) {
+    utils::DetectionTiming timing;
+    timing.input_ns = utils::DetectionTiming::steady_now_ns();
+    timing.input_ros_ns = this->now().nanoseconds();
+
     // 检测装甲板
     utils::AutoTimer detect_timer("armor_detector", "detectArmors");
-    auto armors = detectArmors(img, header);
+    auto armors = detectArmors(img, header, timing.detect_ns);
     detect_timer.stop();
 
     std::vector<rm_interfaces::msg::Armor> armors_msg;
@@ -360,7 +361,9 @@ void ArmorDetectorNode::processImageAndPublish(
     // 提取装甲板位姿，这里还会写入一些 armors_msg 信息
     if (armor_pose_estimator_ != nullptr) {
         utils::AutoTimer pnp_timer("armor_detector", "ArmorPoseEstimator::extractArmorPoses");
+        const auto pnp_start_ns = utils::DetectionTiming::steady_now_ns();
         armors_msg = armor_pose_estimator_->extractArmorPoses(armors, imu_to_camera_);
+        timing.pnp_ns = utils::DetectionTiming::steady_now_ns() - pnp_start_ns;
         pnp_timer.stop();
     } else {
         FYT_WARN("armor_detector", "PnP Failed!");
@@ -394,8 +397,9 @@ void ArmorDetectorNode::processImageAndPublish(
         image_queue_cv_.notify_one();
     }
 
-    state_machine_
-        .publishArmorFrame(header, std::move(armors_msg), std::move(img), std::move(camera_info));
+    state_machine_.publishArmorFrame(
+        header, std::move(armors_msg), std::move(img), std::move(camera_info), timing
+    );
 
     // 逻辑执行成功，发布心跳
     if (heartbeat_ != nullptr) {
@@ -496,14 +500,14 @@ std::unique_ptr<Yolov5Detector> ArmorDetectorNode::initYoloDetector() {
     return detector;
 }
 
-/**
- * @brief 装甲板识别并绘制可视化
- * 
- * @return std::vector<Armor> 
- */
-std::vector<Armor>
-ArmorDetectorNode::detectArmors(cv::Mat& img, const std_msgs::msg::Header& header) {
+std::vector<Armor> ArmorDetectorNode::detectArmors(
+    cv::Mat& img,
+    const std_msgs::msg::Header& header,
+    std::int64_t& detect_ns
+) {
+    const auto detect_start_ns = utils::DetectionTiming::steady_now_ns();
     auto armors = detector_->detect(img);
+    detect_ns = utils::DetectionTiming::steady_now_ns() - detect_start_ns;
 
     auto final_time = this->now();
     auto latency = (final_time - header.stamp).seconds() * 1000;
@@ -633,14 +637,15 @@ ArmorDetectorNode::onSetParameters(std::vector<rclcpp::Parameter> parameters) {
 }
 
 void ArmorDetectorNode::createDebugPublishers() noexcept {
-    lights_data_pub_ =
-        this->create_publisher<rm_interfaces::msg::DebugLights>("armor_detector/debug_lights", 10);
-    armors_data_pub_ =
-        this->create_publisher<rm_interfaces::msg::DebugArmors>("armor_detector/debug_armors", 10);
-    this->declare_parameter("armor_detector.result_img.jpeg_quality", 50);
-    this->declare_parameter("armor_detector.binary_img.jpeg_quality", 50);
-    binary_img_pub_ = image_transport::create_publisher(this, "armor_detector/binary_img");
-    number_img_pub_ = image_transport::create_publisher(this, "armor_detector/number_img");
+    // 以下诊断数据只有传统视觉分支能够生成，Yolo 模式不创建空话题。
+    if (detector_type_ == "tradition") {
+        lights_data_pub_ = this->create_publisher<rm_interfaces::msg::DebugLights>(
+            "armor_detector/debug_lights", 10);
+        armors_data_pub_ = this->create_publisher<rm_interfaces::msg::DebugArmors>(
+            "armor_detector/debug_armors", 10);
+        binary_img_pub_ = image_transport::create_publisher(this, "armor_detector/binary_img");
+        number_img_pub_ = image_transport::create_publisher(this, "armor_detector/number_img");
+    }
 }
 
 void ArmorDetectorNode::destroyDebugPublishers() noexcept {

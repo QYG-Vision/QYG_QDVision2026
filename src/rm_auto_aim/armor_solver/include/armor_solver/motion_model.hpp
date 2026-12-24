@@ -28,7 +28,6 @@ namespace qd::auto_aim {
 // dz1: z offset of armor 1 relative to zc (used in 3-armor and 2-armor)
 // dz2: z offset of armor 2 relative to zc (used in 3-armor)
 constexpr int X_N = 12, Z_N = 4;
-constexpr int X_N_ = 6, Z_N_ = 3;
 
 struct Predict {
     explicit Predict(double dt): dt(dt) {}
@@ -83,41 +82,6 @@ struct Measure {
 };
 
 using RobotStateEKF = ExtendedKalmanFilter<X_N, Z_N, Predict, Measure>;
-
-//平移运动模型
-class EkfPredict {
-public:
-    explicit EkfPredict(const double& delta_t): delta_t(delta_t) {}
-    template<typename T>
-    void operator()(const T x_pre[X_N_], T x_cur[X_N_]) const {
-        x_cur[0] = x_pre[0] + this->delta_t * x_pre[1];
-        x_cur[1] = x_pre[1];
-        x_cur[2] = x_pre[2] + this->delta_t * x_pre[3];
-        x_cur[3] = x_pre[3];
-        x_cur[4] = x_pre[4] + this->delta_t * x_pre[5];
-        x_cur[5] = x_pre[5];
-    }
-
-private:
-    double delta_t = 0.;
-};
-
-template<typename T>
-void ceres_xyz_to_ypd(const T xyz[Z_N_], T ypd[Z_N_]) {
-    ypd[0] = ceres::atan2(xyz[1], xyz[0]); // yaw
-    ypd[1] = ceres::atan2(xyz[2], ceres::sqrt(xyz[0] * xyz[0] + xyz[1] * xyz[1])); // pitch
-    ypd[2] = ceres::sqrt(xyz[0] * xyz[0] + xyz[1] * xyz[1] + xyz[2] * xyz[2]); // distance
-};
-class EkfMeasure {
-public:
-    template<typename T>
-    void operator()(const T x[X_N_], T y[Z_N_]) const {
-        T x0[3] { x[0], x[2], x[4] };
-        ceres_xyz_to_ypd(x0, y);
-    }
-};
-
-using ArmorStateEKF = ExtendedKalmanFilter<X_N_, Z_N_, EkfPredict, EkfMeasure>;
 
 } // namespace qd::auto_aim
 #endif

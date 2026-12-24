@@ -61,6 +61,27 @@ struct CameraConfig {
 };
 
 /**
+ * @brief 随检测结果传递的单帧计时，单位为纳秒。
+ * @note ROS 时间仅用于计算图像年龄，其余时间戳和耗时均来自本机单调时钟。
+ */
+struct DetectionTiming {
+    std::int64_t input_ns { 0 };     // 两种取帧方式进入公共处理函数的时刻
+    std::int64_t input_ros_ns { 0 }; // 同一入口处的 ROS 时间
+    std::int64_t detect_ns { 0 };    // 检测器调用耗时，含内部前后处理，不含调试绘图
+    std::int64_t pnp_ns { 0 };       // 位姿解算耗时，未调用时为零
+    std::int64_t queued_ns { 0 };    // 检测结果写入共享槽的时刻
+
+    /**
+     * @brief 读取本机单调时钟，用于同一帧的跨线程计时。
+     * @return 单调时钟起点至当前时刻的纳秒数。
+     */
+    static std::int64_t steady_now_ns() {
+        const auto elapsed = std::chrono::steady_clock::now().time_since_epoch();
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+    }
+};
+
+/**
  * @brief 自瞄检测链路共享帧，仅保留最新一帧。
  */
 struct ArmorFrame {
@@ -69,6 +90,7 @@ struct ArmorFrame {
     cv::Mat image;
     sensor_msgs::msg::CameraInfo camera_info;
     std::uint64_t sequence { 0 };
+    DetectionTiming timing;
 };
 
 /**
@@ -179,12 +201,14 @@ public:
      * @param armors 当前帧解算后的装甲板结果。
      * @param image 当前帧图像，调用后所有权移交给状态机。
      * @param camera_info 当前帧对应的相机内参。
+     * @param timing 当前帧的检测计时，写入共享槽时补充入槽时刻。
      */
     void publishArmorFrame(
         const std_msgs::msg::Header& header,
         std::vector<rm_interfaces::msg::Armor>&& armors,
         cv::Mat&& image,
-        sensor_msgs::msg::CameraInfo&& camera_info
+        sensor_msgs::msg::CameraInfo&& camera_info,
+        const DetectionTiming& timing
     );
 
     /**

@@ -19,6 +19,7 @@
 // std
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -38,6 +39,7 @@
 #include "rm_interfaces/srv/set_mode.hpp"
 #include "rm_utils/logger/log.hpp"
 #include "rm_serial_driver/fixed_packet.hpp"
+#include "rm_serial_driver/latency_monitor.hpp"
 #include "rm_serial_driver/v2_codec.hpp"
 #include "rm_serial_driver/fixed_packet_tool.hpp"
 #include "rm_serial_driver/uart_transporter.hpp"
@@ -94,6 +96,47 @@ public:
                                                          { "0", 0 } };
 
 protected:
+    /** @brief 在注册指令订阅前初始化本机延迟统计。 */
+    void init_latency_monitor(const rclcpp::Node::SharedPtr& node) {
+        clock_ = node->get_clock();
+        latency_pub_ = node->create_publisher<rm_interfaces::msg::LatencyDebug>(
+            "armor_solver/delay", rclcpp::SensorDataQoS()
+        );
+    }
+
+    /**
+     * @brief 按轮腿协议发送指令，仅统计成功提交且编码后有效的自瞄帧。
+     * @param data 带本机计时的指令，计时字段不参与编码。
+     * @param tool 已打开的串口收发器。
+     * @note 由同一互斥回调组串行调用。
+     */
+    void send_command(const rm_interfaces::msg::GimbalCmd& data, FixedPacketTool<32>& tool) {
+        using namespace std::chrono;
+        const auto start = steady_clock::now();
+        const auto encoded = encodeGimbalCommand(data);
+        FixedPacket<40> packet;
+        packet.copyFrom(encoded.data());
+        if (!tool.sendPacket(packet) || encoded[19] == 0 || !clock_) {
+            return;
+        }
+        const auto end = steady_clock::now();
+        const auto sent = clock_->now();
+        FYT_DEBUG(
+            "serial_driver",
+            "Reference lead(send to sample): {:.2f} ms",
+            (rclcpp::Time(data.header.stamp) - sent).seconds() * 1e3
+        );
+        if (latency_pub_->get_subscription_count() == 0) {
+            latency_monitor_.reset();
+            return;
+        }
+        const auto start_ns = duration_cast<nanoseconds>(start.time_since_epoch()).count();
+        const auto end_ns = duration_cast<nanoseconds>(end.time_since_epoch()).count();
+        if (const auto debug = latency_monitor_.record(data, sent, end_ns, start_ns)) {
+            latency_pub_->publish(*debug);
+        }
+    }
+
     /**
      * @brief 显式编码 V2 规划参考，完整规划未就绪时发送无目标帧。
      * @param data 绝对角（rad）、规划导数（rad/s、rad/s²），同一时刻且符号一致。
@@ -118,6 +161,9 @@ protected:
     }
 
 private:
+    rclcpp::Clock::SharedPtr clock_;
+    rclcpp::Publisher<rm_interfaces::msg::LatencyDebug>::SharedPtr latency_pub_;
+    LatencyMonitor latency_monitor_;
     std::atomic<uint8_t> feedback_mode_{0};
     std::atomic<uint8_t> pose_timing_byte_{0};
     std::set<std::string> warned_unknown_ids_;

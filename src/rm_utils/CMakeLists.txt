@@ -155,6 +155,9 @@ if(BUILD_TESTING)
   ament_add_gtest(test_trajectory_compensator test/test_trajectory_compensator.cpp)
   target_link_libraries(test_trajectory_compensator ${PROJECT_NAME} Eigen3::Eigen)
 
+  ament_add_gtest(test_manual_compensator test/test_manual_compensator.cpp)
+  target_link_libraries(test_manual_compensator ${PROJECT_NAME})
+
   ament_add_gtest(test_hik_camera test/test_hik_camera.cpp)
   target_link_libraries(test_hik_camera ${PROJECT_NAME})
 endif()

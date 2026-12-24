@@ -9,3 +9,7 @@ JudgeSystemData judge_system_data          # 电控转发的裁判系统与操�
 
 float32 yaw_actual_vel_rad_s               # 本帧 yaw 实际姿态角速度，单位 rad/s
 float32 pitch_actual_vel_rad_s             # 本帧 pitch 实际姿态角速度，单位 rad/s，向下为正
+
+bool pose_valid true       # 姿态年龄有效或旧协议未提供年龄
+bool pose_stamp_fallback   # 同步异常时使用接收时间，不参与误差统计
+bool mcu_stamp_valid       # 实车反馈提供采样序号，零也可为有效回绕值

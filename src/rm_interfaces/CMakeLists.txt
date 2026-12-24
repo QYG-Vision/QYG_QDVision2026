@@ -11,6 +11,7 @@ find_package(rosidl_default_generators REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(builtin_interfaces REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/Armor.msg"
@@ -19,7 +20,11 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/RuneTarget.msg"
   "msg/Point2d.msg"
   "msg/GimbalCmd.msg"
-  "msg/BallisticDebug.msg"
+  "msg/LatencyDebug.msg"
+  "msg/VisionDelay.msg"
+  "msg/SolverDebug.msg"
+  "msg/TrackingAxis.msg"
+  "msg/TrackingDebug.msg"
   "msg/ChassisCmd.msg"
   "msg/DebugLight.msg"
   "msg/DebugLights.msg"
@@ -28,13 +33,16 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/DebugYolo.msg"
   "msg/DebugYolos.msg"
   "msg/DebugRuneAngle.msg"
-  "msg/Measurement.msg"
+  "msg/BallisticDebug.msg"
   "msg/EkfUpdateDebug.msg"
+  "msg/EkfDebug.msg"
+  "msg/Measurement.msg"
   "msg/JudgeSystemData.msg"
   "msg/OperatorCommand.msg"
   "msg/SerialReceiveData.msg"
   "srv/SetMode.srv"
   DEPENDENCIES
+    builtin_interfaces
     std_msgs
     geometry_msgs
     sensor_msgs

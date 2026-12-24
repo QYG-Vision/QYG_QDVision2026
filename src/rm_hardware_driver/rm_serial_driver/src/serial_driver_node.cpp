@@ -153,6 +153,9 @@ void SerialDriverNode::listenLoop() {
                 (pc_now - real_gimbal_time).seconds() * 1e3
             );
 
+            receive_data.pose_valid = pose_age.valid;
+            receive_data.pose_stamp_fallback = timestamp_fallback_active_;
+            receive_data.mcu_stamp_valid = true;
             receive_data.header.stamp = real_gimbal_time;
             receive_data.header.frame_id = target_frame_;
 

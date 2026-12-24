@@ -25,6 +25,7 @@ DefaultProtocol::DefaultProtocol(std::string_view port_name, int speed, bool ena
 
 std::vector<rclcpp::SubscriptionBase::SharedPtr>
 DefaultProtocol::getSubscriptions(rclcpp::Node::SharedPtr node) {
+    init_latency_monitor(node);
     return { node->create_subscription<rm_interfaces::msg::GimbalCmd>(
         "armor_solver/cmd_gimbal",
         rclcpp::SensorDataQoS(),
@@ -43,21 +44,7 @@ DefaultProtocol::getClients(rclcpp::Node::SharedPtr node) const {
 }
 
 void DefaultProtocol::send(const rm_interfaces::msg::GimbalCmd& data) {
-    FixedPacket<40> packet;
-    const SendPacket pkt = encodeGimbalCommand(data);
-    packet.copyFrom(pkt.data());
-
-    packet_tool_->sendPacket(packet);
-
-    // 仅打印完整规划参考的前置时间，header.stamp 是 p/v/a 的共同参考时刻。
-    if (!data.reference_valid) {
-        return;
-    }
-    FYT_DEBUG(
-        "serial_driver",
-        "Reference lead(send to sample): {:.2f} ms",
-        (rclcpp::Time(data.header.stamp) - rclcpp::Clock(RCL_ROS_TIME).now()).seconds() * 1e3
-    );
+    send_command(data, *packet_tool_);
 }
 
 bool DefaultProtocol::receive(rm_interfaces::msg::SerialReceiveData& data) {

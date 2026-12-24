@@ -41,6 +41,7 @@
 #include <array>
 #include <atomic>
 #include <condition_variable>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <queue>
@@ -74,6 +75,12 @@ public:
 private:
     void imageCallback(const sensor_msgs::msg::Image::ConstSharedPtr img_msg);
     void image_callback();
+    /**
+     * @brief 处理已取出的图像，向求解器交付检测结果和同一帧的计时信息。
+     * @param img 待检测图像，处理后移交共享槽。
+     * @param header 图像原始时间戳和坐标系。
+     * @param camera_info 与当前图像匹配的相机内参。
+     */
     void processImageAndPublish(
         cv::Mat img,
         const std_msgs::msg::Header& header,
@@ -86,7 +93,18 @@ private:
     std::unique_ptr<TraditionalDetector> initTraditionalDetector();
     std::unique_ptr<Yolov5Detector> initYoloDetector();
 
-    std::vector<Armor> detectArmors(cv::Mat& img, const std_msgs::msg::Header& header);
+    /**
+     * @brief 检测装甲板并按调试开关绘制识别结果。
+     * @param img 待检测图像，调试绘图会修改像素。
+     * @param header 原始图像消息头。
+     * @param detect_ns 输出检测器调用耗时，单位纳秒，不含调试绘图与发布。
+     * @return 当前帧检测到的装甲板。
+     */
+    std::vector<Armor> detectArmors(
+        cv::Mat& img,
+        const std_msgs::msg::Header& header,
+        std::int64_t& detect_ns
+    );
 
     void createDebugPublishers() noexcept;
     void destroyDebugPublishers() noexcept;
@@ -112,7 +130,6 @@ private:
 
     // Pose Solver
     // 坐标估计器
-    bool use_ba_;
     std::unique_ptr<ArmorPoseEstimator> armor_pose_estimator_;
 
     rclcpp::Publisher<rm_interfaces::msg::Armors>::SharedPtr armors_pub_;

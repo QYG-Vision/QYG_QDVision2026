@@ -112,17 +112,9 @@ private:
     void image_callback();
 
     /**
-     * @brief 获得相机曝光时间戳
-     * 
-     * @return std::chrono::system_clock::time_point 
-     */
-    std::chrono::system_clock::time_point get_time();
-
-    /**
-     * @brief 获得相机曝光时间戳
-     * 
-     * @param nHostTimeStamp  SDK 获得的图像 frame 里的时间戳，单位 ms
-     * @return std::chrono::system_clock::time_point 
+     * @brief 使用 SDK 主机时间戳减去半曝光时长，估算图像曝光中点。
+     * @param nHostTimeStamp 海康主机系统时间戳，单位 ms，允许一个刻度的取整差。
+     * @return 系统时钟上的图像时刻，主机时间戳无效时返回零时刻。
      */
     std::chrono::system_clock::time_point get_time(const int64_t& nHostTimeStamp);
 
@@ -133,7 +125,7 @@ private:
     MV_CC_PIXEL_CONVERT_PARAM convert_param; // 像素格式转换参数结构体
 
     int nRet = MV_OK; // 函数返回值
-    std::chrono::system_clock::duration half_exposure_duration; // 相机曝光一半时间
+    std::atomic<double> exposure_us_ { 0.0 }; // 参数回调与采集线程共享的配置曝光时间
 
     std::thread daemon_thread_; // 守护线程
     std::atomic<bool> running_;

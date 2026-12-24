@@ -59,17 +59,33 @@ if(BUILD_TESTING)
   ament_lint_auto_find_test_dependencies()
 
   find_package(ament_cmake_gtest REQUIRED)
+
   ament_add_gtest(test_axis_mpc test/test_axis_mpc.cpp src/axis_mpc.cpp)
   target_include_directories(test_axis_mpc PRIVATE include)
   target_link_libraries(test_axis_mpc Eigen3::Eigen armor_tinympc)
   ament_add_gtest(test_bullet_speed_state test/test_bullet_speed_state.cpp)
   target_include_directories(test_bullet_speed_state PRIVATE include)
 
+  ament_add_gtest(test_debug_curves test/test_debug_curves.cpp)
+  target_link_libraries(test_debug_curves ${PROJECT_NAME})
+
+  ament_add_gtest(test_tracking_monitor test/test_tracking_monitor.cpp)
+  target_link_libraries(test_tracking_monitor ${PROJECT_NAME})
+
+  ament_add_gtest(test_vision_delay_monitor test/test_vision_delay_monitor.cpp)
+  target_link_libraries(test_vision_delay_monitor ${PROJECT_NAME})
+
+  ament_add_gtest(test_accuracy_manager test/test_accuracy_manager.cpp)
+  target_link_libraries(test_accuracy_manager ${PROJECT_NAME})
+
   ament_add_gtest(test_tracker_prediction test/test_tracker_prediction.cpp)
   target_link_libraries(test_tracker_prediction ${PROJECT_NAME})
 
   ament_add_gtest(test_solver_motion_switches test/test_solver_motion_switches.cpp)
   target_link_libraries(test_solver_motion_switches ${PROJECT_NAME})
+
+  ament_add_gtest(test_double_armor_yaw test/test_double_armor_yaw.cpp)
+  target_link_libraries(test_double_armor_yaw ${PROJECT_NAME})
 
   ament_add_gtest(test_yaw_timestamp_alignment test/test_yaw_timestamp_alignment.cpp)
   target_link_libraries(test_yaw_timestamp_alignment ${PROJECT_NAME})

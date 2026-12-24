@@ -22,35 +22,17 @@
 namespace qd::auto_aim {
 Solver::Solver(std::weak_ptr<rclcpp::Node> n): node_(n) {
     auto node = node_.lock();
-    // 装甲板大小
-    shooting_range_w_ = node->declare_parameter("solver.shooting_range_width", 0.135);
-    shooting_range_h_ = node->declare_parameter("solver.shooting_range_height", 0.135);
     // 延迟时间
     predict2send_delay_ = node->declare_parameter("solver.predict2send_delay", 0.0);
-    controller_delay_ = node->declare_parameter("solver.controller_delay", 0.0);
     additional_prediction_time = node->declare_parameter("solver.additional_prediction_time", 0.0);
-    gravity = node->declare_parameter("solver.gravity", 9.8);
-    // 空气阻力
-    resistance = node->declare_parameter("solver.resistance", 0.001);
-
-    use_armor_top_ = node->declare_parameter("solver.use_armor_top", false);
     use_ballistic_compensation_ =
         node->declare_parameter("solver.use_ballistic_compensation", true);
 
     // 补偿器
     std::string compenstator_type = node->declare_parameter("solver.compensator_type", "ideal");
     trajectory_compensator_ = CompensatorFactory::createCompensator(compenstator_type);
-    trajectory_compensator_->iteration_times =
-        node->declare_parameter("solver.iteration_times", 20);
     trajectory_compensator_->velocity = get_bullet_speed();
-    trajectory_compensator_->gravity = gravity;
-    trajectory_compensator_->resistance = resistance;
-    trajectory_compensator_->rk4_time_step =
-        node->declare_parameter("solver.rk4.time_step", 0.003);
-    trajectory_compensator_->rk4_max_steps =
-        static_cast<int>(node->declare_parameter("solver.rk4.max_steps", 8000));
-    trajectory_compensator_->rk4_hit_distance_threshold =
-        node->declare_parameter("solver.rk4.hit_distance_threshold", 0.02);
+    trajectory_compensator_->resistance = node->declare_parameter("solver.resistance", 0.001);
 
     // 角度补偿器
     manual_compensator_ = std::make_unique<ManualCompensator>();
@@ -59,17 +41,14 @@ Solver::Solver(std::weak_ptr<rclcpp::Node> n): node_(n) {
         FYT_WARN("armor_solver", "Manual compensator update failed!");
     }
 
-    mpc_enabled_ = node->declare_parameter("solver.mpc.enabled", true);
-    mpc_config_.horizon = node->declare_parameter("solver.mpc.horizon", 100);
-    mpc_config_.dt = node->declare_parameter("solver.mpc.dt", 0.01);
     mpc_config_.position_weight = node->declare_parameter("solver.mpc.position_weight", 9e6);
     mpc_config_.velocity_weight = node->declare_parameter("solver.mpc.velocity_weight", 0.0);
     mpc_config_.acceleration_weight =
         node->declare_parameter("solver.mpc.acceleration_weight", 1.0);
     mpc_config_.max_iterations = node->declare_parameter("solver.mpc.max_iterations", 10);
     fire_thresh_ = node->declare_parameter("solver.mpc.fire_thresh", 0.003);
-    feedback_timeout_ = node->declare_parameter("solver.mpc.feedback_timeout", 0.1);
-    target_timeout_ = node->declare_parameter("solver.mpc.target_timeout", 0.3);
+    armor_switch_guard_time_ =
+        node->declare_parameter("solver.mpc.armor_switch_guard_time", 0.05);
     mpc_config_.max_acceleration =
         node->declare_parameter("solver.mpc.yaw.max_acceleration", 50.0);
     yaw_mpc_ = std::make_unique<AxisMpc>(mpc_config_);
@@ -95,21 +74,27 @@ rm_interfaces::msg::GimbalCmd Solver::solve(
     std::shared_ptr<tf2_ros::Buffer> tf2_buffer_
 ) {
     ballistic_debug_.reset();
+    mpc_debug_ = MpcDebugData {};
+    mpc_debug_.generated_ns = current_time.nanoseconds();
+    mpc_debug_.image_ns = static_cast<std::int64_t>(target.header.stamp.sec) * 1'000'000'000
+        + target.header.stamp.nanosec;
+    mpc_debug_.frame_id = target.header.frame_id;
+    mpc_debug_.tracking = target.tracking;
+    mpc_debug_.id = target.id;
+    mpc_debug_.target_yaw = target.yaw;
+    mpc_debug_.target_wz = target.v_yaw;
+    mpc_debug_.status = "invalid_target";
     // Get newest parameters
     // 更新参数
     try {
         auto node = node_.lock();
         predict2send_delay_ = node->get_parameter("solver.predict2send_delay").as_double();
-        controller_delay_ = node->get_parameter("solver.controller_delay").as_double();
         additional_prediction_time =
             node->get_parameter("solver.additional_prediction_time").as_double();
-        use_armor_top_ = node->get_parameter("solver.use_armor_top").as_bool();
         use_ballistic_compensation_ =
             node->get_parameter("solver.use_ballistic_compensation").as_bool();
         gimble_frame_ = node->get_parameter("gimble_frame").as_string();
         node.reset();
-
-        prediction_delay_ = (current_time - target.header.stamp).seconds();
     } catch (const std::runtime_error& e) {
         FYT_ERROR("armor_solver", "{}", e.what());
     }
@@ -167,7 +152,13 @@ rm_interfaces::msg::GimbalCmd Solver::solve(
         gimbal_cmd.reference_valid = false;
         gimbal_cmd.fire_advice = false;
     }
+    mpc_debug_.valid = gimbal_cmd.reference_valid;
+    mpc_debug_.status = gimbal_cmd.reference_status;
     return gimbal_cmd;
+}
+
+const MpcDebugData& Solver::get_mpc_debug() const noexcept {
+    return mpc_debug_;
 }
 
 std::optional<BallisticDebugData> Solver::get_ballistic_debug() const noexcept {
@@ -369,36 +360,23 @@ YpdCoord Solver::xyz_to_ypd(const Eigen::Vector3d& xyz) {
     return ypd;
 }
 
-/**
-  @brief 将xyz转成ypd，带手动角度补偿
-*/
-YpdCoord Solver::aim_xyz_to_aim_ypd(const Eigen::Vector3d& xyz) {
-    YpdCoord aim_ypd = xyz_to_ypd(xyz);
-
-    auto angle_offset = manual_compensator_->angleHardCorrect(xyz.head(2).norm(), xyz.z());
-    double pitch_offset = angle_offset[0];
-    double yaw_offset = angle_offset[1];
-
-    // NEED DEBUG
-    return { reduced_angle(aim_ypd.yaw + yaw_offset),
-             aim_ypd.pitch + pitch_offset,
-             aim_ypd.distance };
-}
-
-/**
- * @brief 计算目标瞄准角及同一次解算的弹道角度。
- * @param xyz 目标在 odom 坐标系中的位置，单位 m。
- * @return 带手动角度补偿的瞄准角，以及手动补偿前的弹道角度。
- */
 AimResult Solver::target_pos_to_aim_ypd(const Eigen::Vector3d& xyz) {
     const ShootParam shoot_param = this->target_pos_to_shoot_param(xyz);
+    const auto& aim_xyz = shoot_param.aim_xyz;
+    const auto aim_ypd = xyz_to_ypd(aim_xyz);
+    const auto offset = manual_compensator_->angleHardCorrect(aim_xyz.head(2).norm(), aim_xyz.z());
+    const double pitch_offset_rad = offset[0];
+    const double yaw_offset_rad = offset[1];
     return {
-        this->aim_xyz_to_aim_ypd(shoot_param.aim_xyz),
+        { reduced_angle(aim_ypd.yaw + yaw_offset_rad),
+          aim_ypd.pitch + pitch_offset_rad,
+          aim_ypd.distance },
         BallisticDebugData {
             shoot_param.geometric_pitch_rad,
             shoot_param.pitch_angle,
             use_ballistic_compensation_,
-            shoot_param.ballistic_success
+            shoot_param.ballistic_success,
+            pitch_offset_rad
         }
     };
 }

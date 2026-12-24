@@ -170,11 +170,11 @@ public:
 class DoubleArmor {
 public:
     /**
-     * @brief 构造按图像从左到右排列的相邻装甲板联合重投影代价。
-     * @param armor_msg 同一帧两块相邻装甲板的观测。
-     * @param z_to_v_exp 首块装甲板相对云台的预测 yaw，单位 rad。
-     * @param converter 对应原图时刻的坐标变换与相机内参，共享所有权。
-     * @param angle_between_armors 相邻装甲板的 yaw 间隔，单位 rad。
+     * @brief 构造相邻两块装甲板的联合朝向代价。
+     * @param armor_msg 按图像从左到右排列的两块装甲板观测。
+     * @param z_to_v_exp 第一块板相对云台的预测 yaw，单位 rad。
+     * @param converter 共享的坐标变换和相机投影器。
+     * @param angle_between_armors 相邻板朝向夹角，单位 rad。
      */
     explicit DoubleArmor(
         const std::vector<ArmorData>& armor_msg,

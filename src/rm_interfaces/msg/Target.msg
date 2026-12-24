@@ -4,8 +4,8 @@ string id                                  # 被跟踪机器人的装甲板编�
 int32 armors_num                           # 目标机器人一圈的装甲板数量
 geometry_msgs/Point position               # EKF 估计的目标旋转中心位置，单位 m
 geometry_msgs/Vector3 velocity             # EKF 估计的目标旋转中心线速度，单位 m/s
-geometry_msgs/Point position_armor         # 独立装甲板模型估计的当前装甲板位置，单位 m
-geometry_msgs/Vector3 velocity_armor       # 独立装甲板模型估计的当前装甲板线速度，单位 m/s
+geometry_msgs/Point position_armor         # 兼容旧接口，整车跟踪模式下不更新
+geometry_msgs/Vector3 velocity_armor       # 兼容旧接口，整车跟踪模式下不更新
 float64 yaw                                # 目标旋转中心到当前装甲板的方位角，单位 rad
 float64 v_yaw                              # 目标自身旋转角速度，单位 rad/s
 int32 top_level                            # 旧版旋转分级兼容字段；当前固定为 0，不参与控制
