@@ -55,6 +55,9 @@ if(BUILD_TESTING)
   ament_add_gtest(test_tracker_prediction test/test_tracker_prediction.cpp)
   target_link_libraries(test_tracker_prediction ${PROJECT_NAME})
 
+  ament_add_gtest(test_yaw_timestamp_alignment test/test_yaw_timestamp_alignment.cpp)
+  target_link_libraries(test_yaw_timestamp_alignment ${PROJECT_NAME})
+
   ament_add_gtest(test_spin_imm test/test_spin_imm.cpp)
   target_link_libraries(test_spin_imm ${PROJECT_NAME})
 

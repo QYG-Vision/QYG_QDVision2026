@@ -456,7 +456,13 @@ void ArmorSolverNode::armorFrameWorkerLoop() {
         armors_msg->armors = std::move(armor_frame.armors);
 
         std::vector<rm_interfaces::msg::Armor> reprojected_armors;
-        if (!processArmors(armors_msg, armor_frame.camera_info, reprojected_armors)) {
+        try {
+            if (!processArmors(armors_msg, armor_frame.camera_info, reprojected_armors)) {
+                continue;
+            }
+        } catch (const tf2::TransformException& ex) {
+            // 历史 TF 尚未覆盖曝光时刻时丢弃本帧，保留工作线程处理下一帧。
+            RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000, "Skipping image: %s", ex.what());
             continue;
         }
 
@@ -633,6 +639,12 @@ bool ArmorSolverNode::processArmors(
     updateSolveYawPnPCameraIfChanged(camera_info);
 
     const auto source_header = armors_msg->header;
+    const rclcpp::Time time(source_header.stamp);
+    // 零时刻会被 TF 解释为“最新”。重复或倒序观测会导致跟踪器 dt 非正。
+    if (time.nanoseconds() == 0
+        || (tracker_->tracker_state != TrackerState::LOST && time <= last_time_)) {
+        return false;
+    }
 
     // Tranform armor position from image frame to world coordinate
     for (auto& armor: armors_msg->armors) {
@@ -674,7 +686,6 @@ bool ArmorSolverNode::processArmors(
     // Init message
     rm_interfaces::msg::Measurement measure_msg;
     rm_interfaces::msg::Target target_msg;
-    rclcpp::Time time = armors_msg->header.stamp;
     target_msg.header.stamp = time;
     target_msg.header.frame_id = target_frame_;
 
