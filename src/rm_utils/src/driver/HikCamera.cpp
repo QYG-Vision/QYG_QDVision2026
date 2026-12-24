@@ -80,8 +80,12 @@ void HikCamera::get_img(cv::Mat& img, std::chrono::system_clock::time_point& tim
     // SDK 主机戳精度为毫秒，允许一个刻度的取整误差。检查通过后再转换到纳秒。
     if (host_ms <= 0 || host_ms > now_ms.count() + 1 || !std::isfinite(exposure_us)
         || exposure_us <= 0.0 || milliseconds(host_ms) <= half_exposure) {
+        if (!bad_stamp_reported_.exchange(true)) {
+            FYT_WARN("hik_camera", "Invalid host stamp {} ms or exposure {} us", host_ms, exposure_us);
+        }
         return;
     }
+    bad_stamp_reported_.store(false);
     const auto midpoint = system_clock::time_point(milliseconds(host_ms))
         - duration_cast<system_clock::duration>(half_exposure);
     const size_t pixel_count = static_cast<size_t>(info.nWidth) * info.nHeight;

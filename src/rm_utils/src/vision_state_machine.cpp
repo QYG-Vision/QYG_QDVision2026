@@ -366,12 +366,12 @@ void VisionStateMachine::cameraCaptureThread(CameraType camera_type) {
                 continue;
             }
 
-            auto now = node_->now();
-
             // 将 cv::Mat 转换为 sensor_msgs::msg::Image
             // 使用 cv_bridge 进行转换
             std_msgs::msg::Header header;
-            header.stamp = now;
+            header.stamp = rclcpp::Time(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(timestamp.time_since_epoch())
+                    .count());
             header.frame_id = config.target_frame;
             cv_bridge::CvImage cv_bridge_img(header, "bgr8", cv_img);
             cv_bridge_img.toImageMsg(image_msg);

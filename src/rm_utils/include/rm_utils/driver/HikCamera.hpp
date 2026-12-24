@@ -118,6 +118,7 @@ private:
     MV_CC_PIXEL_CONVERT_PARAM convert_param; // 像素格式转换参数结构体
 
     int nRet = MV_OK; // 函数返回值
+    std::atomic<bool> bad_stamp_reported_ { false };
     std::atomic<double> exposure_us_ { 0.0 }; // 最近一次成功设置的曝光时长，单位 µs
 
     std::thread daemon_thread_; // 守护线程
