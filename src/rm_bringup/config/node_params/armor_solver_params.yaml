@@ -4,7 +4,7 @@
     target_frame: odom            # 跟踪与解算的参考坐标系
     gimble_frame: gimbal_link     # 云台坐标系
     max_armor_distance: 10.0      # 装甲板到目标坐标系原点的最大空间距离，m
-    enable_solveYawPnp: true      # 启用装甲板 yaw 优化
+    enable_solveYawPnp: false     # 保留原始 PnP 朝向，EKF 拟合框由 result_img_enabled 独立控制
 
     # 2. 整车 EKF：每帧先预测，再按匹配结果逐板更新。
     ekf:

@@ -50,6 +50,36 @@ protected:
     std::shared_ptr<tf2_ros::Buffer> buffer_;
 };
 
+TEST_F(YawTimestampAlignmentTest, projects_without_yaw_optimization_at_image_time) {
+    geometry_msgs::msg::TransformStamped camera;
+    camera.header.frame_id = "gimbal_link";
+    camera.child_frame_id = "camera_optical_frame";
+    camera.transform.translation.y = 0.1;
+    camera.transform.rotation.x = 0.5;
+    camera.transform.rotation.y = -0.5;
+    camera.transform.rotation.z = 0.5;
+    camera.transform.rotation.w = -0.5;
+    ASSERT_TRUE(buffer_->setTransform(camera, "test", true));
+    set_gimbal(11, -M_PI / 3.0);
+
+    std_msgs::msg::Header header;
+    header.frame_id = camera.child_frame_id;
+    header.stamp = rclcpp::Time(10, 0);
+    const cv::Mat k = (cv::Mat_<double>(3, 3) << 1000, 0, 800, 0, 1000, 600, 0, 0, 1);
+    SolveYawPnP preview(node_);
+    preview.set_camera_params(k, cv::Mat::zeros(1, 5, CV_64F));
+    preview.update_camera_transform(header, "odom", *buffer_);
+    const auto points = preview.projected_points(Eigen::Vector3d(2, 0, 0), 0.0, "3", "small");
+    ASSERT_EQ(points.size(), 4U);
+    // 图像时刻相机左移 0.1 m，正前方 2 m 的板心应在主点右侧约 50 px。
+    cv::Point2f center(0, 0);
+    for (const auto& point: points) {
+        center += point * 0.25F;
+    }
+    EXPECT_NEAR(center.x, 850.0, 1.0);
+    EXPECT_NEAR(center.y, 600.0, 1.0);
+}
+
 TEST_F(YawTimestampAlignmentTest, uses_image_pose_when_latest_gimbal_moves) {
     geometry_msgs::msg::TransformStamped optical;
     optical.header.frame_id = "gimbal_link";

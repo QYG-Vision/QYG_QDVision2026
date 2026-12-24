@@ -121,7 +121,7 @@ public:
     void update_projected_points(ArmorData& armor_data, double z_to_v_exp);
 
     /**
-     * @brief 在更新完 yaw 修复后利用残留的相机内参和旋转矩阵进行重投影使用
+     * @brief 使用相机内参和图像时刻的坐标变换投影装甲板四角。
      * 
      * @param pose 装甲板在 odom 下的位置
      * @param yaw 装甲板相对于 odom 的yaw
@@ -200,6 +200,19 @@ class SolveYawPnP {
 public:
     explicit SolveYawPnP(std::weak_ptr<rclcpp::Node> node);
     ~SolveYawPnP() = default;
+
+    /**
+     * @brief 仅更新重投影所需的坐标变换，不修改装甲板观测。
+     * @param source_header 原图的相机光学坐标系和采样时间。
+     * @param target_frame 整车状态所在坐标系。
+     * @param buffer 图像与跟踪共用的 TF 缓冲区。
+     * @note 查询最多等待 10 ms，失败时抛出 tf2::TransformException。
+     */
+    void update_camera_transform(
+        const std_msgs::msg::Header& source_header,
+        const std::string& target_frame,
+        tf2_ros::Buffer& buffer
+    );
 
     void solve(
         const rm_interfaces::msg::Armors::SharedPtr armors_msg,

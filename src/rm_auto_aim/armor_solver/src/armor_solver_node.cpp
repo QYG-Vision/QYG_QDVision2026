@@ -651,7 +651,7 @@ bool ArmorSolverNode::processArmors(
         solver_ = std::make_unique<Solver>(weak_from_this());
     }
 
-    if (solveYawPnP_ == nullptr && enable_YawPnP) {
+    if (!solveYawPnP_ && (enable_YawPnP || reprojected_armors != nullptr)) {
         FYT_INFO("armor_solver", "init solveYawPnP_");
         solveYawPnP_ = std::make_unique<SolveYawPnP>(weak_from_this());
         FYT_INFO("armor_solver", "init solveYawPnP_ success");
@@ -733,7 +733,7 @@ bool ArmorSolverNode::processArmors(
     // Update tracker
     if (tracker_->tracker_state == TrackerState::LOST) {
         //对所有装甲板进行三分法求yaw
-        if (solveYawPnP_) {
+        if (enable_YawPnP) {
             const auto start_ns = DetectionTiming::steady_now_ns();
             solveYawPnP_
                 ->solve(armors_msg, source_header, M_PI / 4., tracker_->tracked_id, tf2_buffer_);
@@ -769,7 +769,7 @@ bool ArmorSolverNode::processArmors(
         tracker_->ekf->setPredictFunc(Predict { dt_ });
 
         //三分法求yaw
-        if (solveYawPnP_) {
+        if (enable_YawPnP) {
             // 先验推进到当前图像时刻；跟踪器内部仍只执行一次完整 EKF 预测。
             const double image_time_yaw =
                 reduced_angle(tracker_->target_state(6) + tracker_->target_state(7) * dt_);
@@ -857,7 +857,19 @@ bool ArmorSolverNode::processArmors(
     target_pub_->publish(std::make_unique<rm_interfaces::msg::Target>(std::move(target_msg)));
 
     last_time_ = time;
-    if (reprojected_armors != nullptr) {
+    if (reprojected_armors != nullptr && armor_target_.tracking) {
+        // 关闭优化或纯预测时，solve 没有刷新相机位姿，不能沿用上一帧的 TF。
+        if (!enable_YawPnP || armors_msg->armors.empty()) {
+            try {
+                solveYawPnP_->update_camera_transform(source_header, target_frame_, *tf2_buffer_);
+            } catch (const tf2::TransformException& ex) {
+                RCLCPP_WARN_THROTTLE(
+                    get_logger(), *get_clock(), 2000, "Skipping preview overlay: %s", ex.what()
+                );
+                heartbeat_->publish();
+                return true;
+            }
+        }
         *reprojected_armors = getReprojectedArmors();
     }
 

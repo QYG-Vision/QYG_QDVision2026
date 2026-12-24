@@ -7,6 +7,23 @@ SolveYawPnP::SolveYawPnP(std::weak_ptr<rclcpp::Node> n): node_(n) {
     converter = std::make_shared<CoordConverter>();
 }
 
+void SolveYawPnP::update_camera_transform(
+    const std_msgs::msg::Header& source_header,
+    const std::string& target_frame,
+    tf2_ros::Buffer& buffer
+) {
+    const auto transform = buffer.lookupTransform(
+        source_header.frame_id, target_frame, source_header.stamp,
+        rclcpp::Duration::from_seconds(0.01)
+    );
+    const auto& q = transform.transform.rotation;
+    const auto& t = transform.transform.translation;
+    converter->set_world2camera(
+        Eigen::Quaterniond(q.w, q.x, q.y, q.z).toRotationMatrix(),
+        Eigen::Vector3d(t.x, t.y, t.z)
+    );
+}
+
 void SolveYawPnP::solve(
     const rm_interfaces::msg::Armors::SharedPtr armors_msg,
     const std_msgs::msg::Header& source_header,
@@ -42,40 +59,7 @@ void SolveYawPnP::solve(
             converter->set_gimbal_rpy(gimbal_rpy);
         }
 
-        {
-            // 获得旋转矩阵
-            geometry_msgs::msg::TransformStamped camera2odom = tf2_buffer->lookupTransform(
-                odom_frame_, // odom
-                source_header.frame_id, // camera_optical_frame
-                source_header.stamp,
-                rclcpp::Duration::from_seconds(0.01)
-            );
-            // 1. 提取 Camera -> World 的平移向量 (t_c2w)
-            Eigen::Vector3d t_c2w(
-                camera2odom.transform.translation.x,
-                camera2odom.transform.translation.y,
-                camera2odom.transform.translation.z
-            );
-
-            // 2. 提取 Camera -> World 的旋转矩阵 (R_c2w)
-            // 注意：Eigen Quaternion 构造函数参数顺序是 (w, x, y, z)
-            Eigen::Quaterniond q_c2w(
-                camera2odom.transform.rotation.w,
-                camera2odom.transform.rotation.x,
-                camera2odom.transform.rotation.y,
-                camera2odom.transform.rotation.z
-            );
-            Eigen::Matrix3d R_c2w = q_c2w.toRotationMatrix();
-
-            // 3. 计算 World -> Camera (求逆变换)
-            // 公式: P_camera = R_w2c * P_world + T_w2c
-            // 其中 R_w2c = R_c2w的转置
-            //      T_w2c = - (R_c2w的转置 * t_c2w)
-
-            Eigen::Matrix3d R_odom2camera = R_c2w.transpose();
-            Eigen::Vector3d T_odom2camera = -R_odom2camera * t_c2w;
-            converter->set_world2camera(R_odom2camera, T_odom2camera);
-        }
+        update_camera_transform(source_header, odom_frame_, *tf2_buffer);
         node.reset();
     } catch (tf2::TransformException& ex) {
         FYT_ERROR("armor_solver", "{}", ex.what());
