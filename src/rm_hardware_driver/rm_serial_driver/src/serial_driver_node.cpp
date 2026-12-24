@@ -145,7 +145,7 @@ void SerialDriverNode::listenLoop() {
                 }
                 continue;
             }
-            // 三轴共享同一采样时刻。仅在此处对反馈和 TF 加一次固定偏移。
+            // 三轴共享同一次解算的发布时间。仅在此处对反馈和 TF 加一次固定偏移。
             using State = utils::TimeSynchronizer::State;
             const auto pc_now = this->now();
             const auto mapped = time_sync_.map_pose(

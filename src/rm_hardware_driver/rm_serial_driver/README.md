@@ -20,7 +20,10 @@ FYT视觉24赛季串口通信模块
 
 ### 反馈时间戳
 
-步兵协议用同一个 `uint32` 毫秒计数标记整帧姿态。串口节点将非零计数交给
+2026-12-24 根据电控侧提供的 Fight 模式说明更新。云台板本地 BMI088 的三轴姿态来自
+同一次解算，`mcu_timestamp` 记录解算完成后的发布时间（uint32 ms），早于或等于 USB 发包。
+原始传感器采样到解算发布的固定时间差包含在待标定偏移中。yaw 无额外 CAN 链路。
+串口节点将非零计数交给
 [TimeSynchronizer](../../rm_utils/include/rm_utils/time_synchronizer.hpp)，
 以接收时刻估算 MCU 计数对应的 ROS 时间，再加上本机的 `timestamp_offset`（秒）。
 `/serial/receive` 和对应的 TF 使用同一时间戳。计数为 0 时仍使用接收时刻。

@@ -59,7 +59,7 @@
 | 7–10 | 6 | 4 | `pitch` | float32，实际俯仰角，rad，向下为正 |
 | 11–14 | 10 | 4 | `yaw` | float32，实际偏航角，rad，向左为正 |
 | 15–18 | 14 | 4 | `bullet_speed` | float32，电控提供的实际弹速，m/s |
-| 19–22 | 18 | 4 | `mcu_timestamp` | uint32，同一次姿态采样的 MCU 毫秒时间戳 |
+| 19–22 | 18 | 4 | `mcu_timestamp` | uint32，同一次姿态解算完成后的 MCU 发布时间（ms） |
 | 23 | 22 | 1 | `check_byte` | uint8，预留校验位，电控填 0，当前视觉不校验 |
 | 24 | 23 | 1 | `tail` | uint8，固定 `0x5A` |
 
@@ -76,7 +76,7 @@
 
 模式 0 表示识别红色装甲板。`infantry` 同时订阅自瞄与能量机关指令，两者使用相同编码。
 
-电控应锁存一次完整采样后再编码，角度、弹速和时间戳须属于同一快照。当前反馈不包含实际 yaw/pitch 角速度。
+2026-12-24 根据电控侧提供的 Fight 模式说明，云台板本地 BMI088 的 roll、pitch、yaw 来自同一次解算。时间戳取姿态解算完成后的发布时刻，原始 IMU 采样和 USB 发送各有自己的时刻。yaw 不经过 CAN，三轴共用一次时间补偿。当前反馈不包含实际 yaw/pitch 角速度。
 
 视觉收齐 24 字节、帧头尾正确、`mode∈[0,5]` 且四个浮点值均有限时，才更新 `/serial/receive`、模式与 TF。非法反馈不会提交部分字段；后续合法帧可直接恢复。负弹速等有限值不会被协议解码器拒绝，求解器仍按原有弹速有效性规则处理。
 
@@ -86,7 +86,7 @@
 - float32 大端示例：`0.5 → 3F 00 00 00`，`−0.25 → BE 80 00 00`，`1.0 → 3F 80 00 00`。MCU 不应直接发送小端 float 结构体，应复制位模式后按高字节到低字节输出。
 - 线路布局按字节紧凑排列，没有结构体对齐填充。部分 float 字段起始位置未按 4 字节对齐，电控应使用字节操作或 memcpy 编解码。
 - 收发使用相同参考系与正方向，默认对应 `odom → gimbal_link`。TF 直接使用反馈弧度。线路编码器不额外对 yaw 归一化，电控不能依赖它自动限制到 ±π。
-- 时间戳使用 uint32 毫秒计数，不转 float32。解码允许时间戳 0；串口节点沿用原逻辑：大于 0 时进行 MCU 到 PC 时钟映射并应用 `timestamp_offset`，等于 0 时使用 PC 接收时间。重复快照应保留原采样时间。
+- 时间戳使用 uint32 毫秒计数，不转 float32。解码允许时间戳 0；串口节点沿用原逻辑：大于 0 时进行 MCU 到 PC 时钟映射并应用 `timestamp_offset`，等于 0 时使用 PC 接收时间。重复快照应保留原姿态发布时间。
 - 按 **24 字节定长**解析；载荷内出现 `0xA5` 或 `0x5A` 不作为分隔符，短读保留半帧。当前无 CRC/BCC，有限值与模式检查不能替代载荷校验。
 - 帧头尾不匹配时逐字节滑动寻找下一处 `A5 … 5A`，候选帧的帧头和帧尾必须恰好相隔 23 字节。长度合法且帧头尾匹配后，再按上述反馈有效性条件校验载荷。
 - 命令随话题回调发送，协议没有固定发送频率、序号、分片类型、确认、重传或分组超时。电控在收齐完整命令帧后应用指令，并按本地接收时间实现控制超时失效。
@@ -124,6 +124,6 @@ A5 01 BE 00 00 00 3E 80 00 00 3F 80 00 00 41 80 00 00 12 34 56 78 00 5A
 - [protocol.hpp](../src/rm_hardware_driver/rm_serial_driver/include/rm_serial_driver/protocol.hpp)：目标编号与 ROS 数据接口。
 - [infantry_protocol.cpp](../src/rm_hardware_driver/rm_serial_driver/src/protocol/infantry_protocol.cpp)：步兵实际收发与话题订阅。
 - [fixed_packet_tool.hpp](../src/rm_hardware_driver/rm_serial_driver/include/rm_serial_driver/fixed_packet_tool.hpp)：定长帧提取与短读缓存。
-- [serial_driver_node.cpp](../src/rm_hardware_driver/rm_serial_driver/src/serial_driver_node.cpp)：采样时间映射和姿态 TF。
+- [serial_driver_node.cpp](../src/rm_hardware_driver/rm_serial_driver/src/serial_driver_node.cpp)：姿态发布时间映射和 TF。
 - [serial_driver_params.yaml](../src/rm_bringup/config/node_params/serial_driver_params.yaml)：串口参数。
 - [test_protocol_encoding.cpp](../src/rm_hardware_driver/rm_serial_driver/test/test_protocol_encoding.cpp)：完整帧字节与校验回归测试。
