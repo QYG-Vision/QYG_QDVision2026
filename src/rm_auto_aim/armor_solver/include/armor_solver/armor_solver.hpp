@@ -165,6 +165,7 @@ public:
 
     int get_top_level() const;
     bool usesPointModel() const noexcept { return top_level == 0 && use_armor_top_; }
+    const builtin_interfaces::msg::Time& gimbalStamp() const noexcept { return gimbal_stamp_; }
 
 private:
     std::unique_ptr<TrajectoryCompensator> trajectory_compensator_;
@@ -255,6 +256,7 @@ private:
 
 private:
     Eigen::Vector3d gimbal_rpy_ = Eigen::Vector3d::Zero(); // 当前云台姿态
+    builtin_interfaces::msg::Time gimbal_stamp_;
 
     int top_level; // 运动状态
 

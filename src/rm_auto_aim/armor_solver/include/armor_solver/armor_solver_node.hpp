@@ -47,6 +47,7 @@
 // project
 #include "armor_solver/armor_solver.hpp"
 #include "armor_solver/armor_tracker.hpp"
+#include "armor_solver/fire_advice_guard.hpp"
 // #include "armor_solver/solveYawPnP.hpp"
 #include "armor_solver/armor_yaw_solver.hpp"
 #include "rm_interfaces/msg/armors.hpp"
@@ -114,6 +115,8 @@ private:
     double dt_;
     double filter_reset_dt_thres_;
     double input_timeout_;
+    double feedback_timeout_;
+    FireAdviceGuard fire_guard_;
     // 由 solver_state_mutex_ 保护；使用单调时钟检测断流，不受 ROS 时间跳变影响。
     std::optional<std::chrono::steady_clock::time_point> last_input_time_;
 

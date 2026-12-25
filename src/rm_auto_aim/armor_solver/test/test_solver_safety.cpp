@@ -1,9 +1,98 @@
 #include "armor_solver/armor_solver.hpp"
+#include "armor_solver/fire_advice_guard.hpp"
+#include "rm_interfaces/msg/tracking_debug.hpp"
 
 #include <gtest/gtest.h>
+#include <limits>
 
 namespace qd::auto_aim {
 namespace {
+
+using Debug = rm_interfaces::msg::TrackingDebug;
+using Clock = FireAdviceGuard::Clock;
+
+class AdviceGuardTest: public ::testing::Test {
+protected:
+    FireAdviceGuard guard;
+    rm_interfaces::msg::SerialReceiveData feedback;
+    rm_interfaces::msg::GimbalCmd cmd;
+    const Clock::time_point received = Clock::now();
+    const rclcpp::Time now{10, 0, RCL_ROS_TIME};
+    builtin_interfaces::msg::Time image = now;
+    builtin_interfaces::msg::Time pose = now;
+
+    void SetUp() override {
+        cmd.distance = 2.0;
+        cmd.bullet_speed = 15.0;
+        feedback.header.stamp = now;
+        feedback.bullet_speed = cmd.bullet_speed;
+        guard.observe(feedback, received);
+    }
+
+    bool apply(uint8_t events = Debug::NORMAL, TrackerState state = TrackerState::TRACKING,
+               int elapsed_ms = 1, bool original = true) {
+        cmd.fire_advice = original;
+        guard.apply(cmd, state, events, image, pose, now,
+                    received + std::chrono::milliseconds(elapsed_ms), 0.5, 0.2);
+        return cmd.fire_advice;
+    }
+};
+
+TEST_F(AdviceGuardTest, never_promotes_a_negative_advice_and_blocks_repeated_transition_ticks) {
+    EXPECT_FALSE(apply(Debug::NORMAL, TrackerState::TRACKING, 1, false));
+    EXPECT_TRUE(apply());
+    for (auto flag : {Debug::ARMOR_SWITCH, Debug::MODEL_CHANGE, Debug::TARGET_CHANGE,
+                      Debug::RESET, Debug::DISTANCE_RESET, Debug::TEMP_LOST, Debug::INVALID_STATE}) {
+        EXPECT_FALSE(apply(flag));
+        EXPECT_FALSE(apply(flag, TrackerState::TRACKING, 5));
+    }
+    for (auto state : {TrackerState::TEMP_LOST, TrackerState::DETECTING, TrackerState::LOST}) {
+        EXPECT_FALSE(apply(Debug::NORMAL, state));
+    }
+}
+
+TEST_F(AdviceGuardTest, rejects_missing_invalid_or_stale_feedback_and_nonfinite_commands) {
+    guard = FireAdviceGuard{};
+    EXPECT_FALSE(apply());
+    guard.observe(feedback, received);
+    EXPECT_FALSE(apply(Debug::NORMAL, TrackerState::TRACKING, 201));
+    feedback.bullet_speed = 0;
+    guard.observe(feedback, received);
+    EXPECT_FALSE(apply());
+    feedback.bullet_speed = 15;
+    feedback.header.stamp.sec = 9;
+    guard.observe(feedback, received);
+    EXPECT_FALSE(apply());
+    feedback.header.stamp = now;
+    guard.observe(feedback, received);
+    pose.sec = 9;
+    EXPECT_FALSE(apply());
+    pose.sec = 11;
+    EXPECT_FALSE(apply());
+    pose = now;
+    image.sec = 9;
+    EXPECT_FALSE(apply());
+    image = now;
+    cmd.yaw = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_FALSE(apply());
+}
+
+TEST_F(AdviceGuardTest, invalid_samples_cancel_previous_feedback_and_reject_bad_time) {
+    feedback.roll = std::numeric_limits<double>::infinity();
+    guard.observe(feedback, received);
+    EXPECT_FALSE(apply());
+    feedback.roll = 0.0;
+    guard.observe(feedback, received);
+    EXPECT_TRUE(apply());
+    image = builtin_interfaces::msg::Time{};
+    EXPECT_FALSE(apply());
+    image = now;
+    pose.nanosec = 1000000000u;
+    EXPECT_FALSE(apply());
+    pose = now;
+    cmd.pitch_vel = std::numeric_limits<double>::infinity();
+    EXPECT_FALSE(apply());
+}
 
 TEST(SolverSafety, stationary_target_keeps_level_zero_and_disabled_ballistics_veto_advice) {
     rclcpp::init(0, nullptr);
@@ -28,6 +117,7 @@ TEST(SolverSafety, stationary_target_keeps_level_zero_and_disabled_ballistics_ve
     for (int i = 0; i < 3; ++i) {
         const auto cmd = solver.solve(target, node->now(), buffer);
         EXPECT_EQ(solver.get_top_level(), 0);
+        EXPECT_EQ(solver.gimbalStamp(), pose.header.stamp);
         EXPECT_DOUBLE_EQ(cmd.target_v_yaw, 0.0);
         EXPECT_FALSE(cmd.fire_advice);
     }

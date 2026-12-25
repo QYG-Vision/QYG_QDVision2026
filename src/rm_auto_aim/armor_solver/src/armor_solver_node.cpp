@@ -87,6 +87,10 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
     if (!std::isfinite(input_timeout_) || input_timeout_ <= 0) {
         throw std::invalid_argument("tracker.input_timeout must be finite and positive");
     }
+    feedback_timeout_ = this->declare_parameter("solver.feedback_timeout", 0.2);
+    if (!std::isfinite(feedback_timeout_) || feedback_timeout_ <= 0) {
+        throw std::invalid_argument("solver.feedback_timeout must be finite and positive");
+    }
 
     // tf2 relevant
     tf2_buffer_ = std::make_shared<tf2_ros::Buffer>(this->get_clock());
@@ -286,6 +290,10 @@ void ArmorSolverNode::timerCallback() {
         }
     }
 
+    fire_guard_.apply(
+        control_msg, tracker_->tracker_state, tracker_->events, armor_target_.header.stamp,
+        solver_->gimbalStamp(), this->now(), FireAdviceGuard::Clock::now(), input_timeout_,
+        feedback_timeout_);
     publishMarkers(armor_target_, control_msg);
 
     gimbal_pub_->publish(std::make_unique<rm_interfaces::msg::GimbalCmd>(std::move(control_msg)));
@@ -1077,12 +1085,14 @@ void ArmorSolverNode::setModeCallback(
 void ArmorSolverNode::serialCallback(
     const rm_interfaces::msg::SerialReceiveData::ConstSharedPtr serial_data
 ) {
+    const auto received = FireAdviceGuard::Clock::now();
+    std::lock_guard<std::mutex> lock(solver_state_mutex_);
+    fire_guard_.observe(*serial_data, received);
     const double bullet_speed = serial_data->bullet_speed;
     if (!BulletSpeedState::is_valid_sample(bullet_speed)) {
         return;
     }
 
-    std::lock_guard<std::mutex> lock(solver_state_mutex_);
     if (solver_ == nullptr) {
         solver_ = std::make_unique<Solver>(weak_from_this());
     }

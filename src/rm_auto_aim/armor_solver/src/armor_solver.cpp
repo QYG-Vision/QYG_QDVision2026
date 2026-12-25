@@ -123,6 +123,7 @@ rm_interfaces::msg::GimbalCmd Solver::solve(
     try {
         auto gimbal_tf =
             tf2_buffer_->lookupTransform(target.header.frame_id, gimble_frame_, tf2::TimePointZero);
+        gimbal_stamp_ = gimbal_tf.header.stamp;
         auto msg_q = gimbal_tf.transform.rotation;
 
         tf2::Quaternion tf_q;
