@@ -190,10 +190,12 @@ ArmorSolverNode::~ArmorSolverNode() {
     }
 }
 
-void ArmorSolverNode::publishTrackingDebug() {
+void ArmorSolverNode::publishTrackingDebug(uint8_t aim_mode) {
+    last_debug_aim_mode_ = aim_mode;
     if (debug_mode_ && tracking_debug_pub_->get_subscription_count() > 0) {
-        tracking_debug_pub_->publish(
-            tracker_->trackingDebug(armor_target_.header, solver_->get_top_level()));
+        auto msg = tracker_->trackingDebug(armor_target_.header, solver_->get_top_level());
+        msg.aim_mode = aim_mode;
+        tracking_debug_pub_->publish(msg);
     }
 }
 
@@ -255,11 +257,15 @@ void ArmorSolverNode::timerCallback() {
             const int previous_level = solver_->get_top_level();
             const bool previous_point_model = solver_->usesPointModel();
             control_msg = solver_->solve(armor_target_, solve_start_time, tf2_buffer_);
-            if (solver_->get_top_level() != previous_level
-                || solver_->usesPointModel() != previous_point_model) {
+            const bool model_changed = solver_->get_top_level() != previous_level
+                || solver_->usesPointModel() != previous_point_model;
+            if (model_changed) {
                 // 同一张图可能被定时器重复解算，切换事件保留到下一张图。
                 tracker_->events |= Tracker::TrackingDebug::MODEL_CHANGE;
-                publishTrackingDebug();
+            }
+            const auto aim_mode = solver_->debugAimMode();
+            if (model_changed || aim_mode != last_debug_aim_mode_) {
+                publishTrackingDebug(aim_mode);
             }
             // 延迟计算
             FYT_DEBUG(

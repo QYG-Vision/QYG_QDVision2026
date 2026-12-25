@@ -112,6 +112,7 @@ TEST(SolverSafety, stationary_target_keeps_level_zero_and_disabled_ballistics_ve
     auto node = std::make_shared<rclcpp::Node>("solver_safety_test");
     node->declare_parameter("gimble_frame", "gimbal_link");
     Solver solver(node);
+    EXPECT_EQ(solver.debugAimMode(), Debug::NO_SOLUTION);
     node->set_parameter(rclcpp::Parameter("solver.use_armor_top", true));
     node->set_parameter(rclcpp::Parameter("solver.use_ballistic_compensation", false));
     solver.update_bullet_speed(15.0);
@@ -129,6 +130,7 @@ TEST(SolverSafety, stationary_target_keeps_level_zero_and_disabled_ballistics_ve
     for (int i = 0; i < 3; ++i) {
         const auto cmd = solver.solve(target, node->now(), buffer);
         EXPECT_EQ(solver.get_top_level(), 0);
+        EXPECT_EQ(solver.debugAimMode(), Debug::POINT_MODEL);
         EXPECT_EQ(solver.gimbalStamp(), pose.header.stamp);
         EXPECT_DOUBLE_EQ(cmd.target_v_yaw, 0.0);
         EXPECT_FALSE(cmd.fire_advice);

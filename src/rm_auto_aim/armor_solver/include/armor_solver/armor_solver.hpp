@@ -35,6 +35,7 @@
 #include "armor_solver/bullet_speed_state.hpp"
 #include "rm_interfaces/msg/gimbal_cmd.hpp"
 #include "rm_interfaces/msg/target.hpp"
+#include "rm_interfaces/msg/tracking_debug.hpp"
 #include "rm_utils/logger/log.hpp"
 #include "rm_utils/math/manual_compensator.hpp"
 #include "rm_utils/math/math.hpp"
@@ -52,6 +53,7 @@ struct BallisticDebugData {
     double compensated_pitch_rad = 0.0;
     bool ballistic_enabled = true;
     bool ballistic_success = false;
+    bool waiting_for_armor = false;
 };
 
 struct ShootState {
@@ -165,6 +167,16 @@ public:
 
     int get_top_level() const;
     bool usesPointModel() const noexcept { return top_level == 0 && use_armor_top_; }
+    uint8_t debugAimMode() const noexcept {
+        using Debug = rm_interfaces::msg::TrackingDebug;
+        if (!ballistic_debug_) {
+            return Debug::NO_SOLUTION;
+        }
+        if (usesPointModel()) {
+            return Debug::POINT_MODEL;
+        }
+        return ballistic_debug_->waiting_for_armor ? Debug::WAITING : Debug::DIRECT;
+    }
     const builtin_interfaces::msg::Time& gimbalStamp() const noexcept { return gimbal_stamp_; }
 
 private:

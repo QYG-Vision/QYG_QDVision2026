@@ -694,6 +694,10 @@ ShootState Solver::state_vec_to_aim(
     target_aim.state = target_aim_result_and_state.second;
     target_aim.aim_ypd = target_aim_result_and_state.first.aim_ypd;
     target_aim.ballistic_debug = target_aim_result_and_state.first.ballistic_debug;
+    if (target_aim.ballistic_debug) {
+        // 随选中的解算结果返回，避免第二次校验覆盖云台实际使用的分支。
+        target_aim.ballistic_debug->waiting_for_armor = direct_vec.empty();
+    }
     auto target_pos = state_to_armor_pos(target_aim_result_and_state.second);
     auto armor_v = state_to_armor_v(target_aim_result_and_state.second);
     target_aim.aim_ypd_v = get_gimbal_ypd_v(target_pos, armor_v, gimbal_rpy); // 计算ypd_v

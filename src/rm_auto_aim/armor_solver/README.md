@@ -40,7 +40,9 @@
 
 ### 切板诊断和异常保护
 
-开启 `debug` 后，Foxglove 可订阅 `/armor_solver/tracking_debug`。按 `header.stamp` 与同帧的 `/armor_solver/target` 对照。解算时若等级或模型变化，会用同一图像时间戳补发更新。断流超时的重置记录使用超时处理时刻。
+开启 `debug` 后，Foxglove 可订阅 `/armor_solver/tracking_debug`。按 `header.stamp` 与同帧的 `/armor_solver/target` 对照。断流超时的重置记录使用超时处理时刻。
+
+* 每帧先发跟踪快照，`aim_mode=0` 表示尚未解算或没有结果。解算出结果、等级或分支变化时，以相同图像时间戳补发。按时间戳分组看最后一条，1 为单板，2 为整车直接跟随，3 为整车旋转等待。分支记录仅用于诊断。
 
 * `events` 是可组合的标志位。0 表示无事件，1 表示面积判据触发切板，2 表示重新初始化时编号改变，4 表示等级或模型发生变化，8 表示暂时丢失，16 表示重置，32 表示匹配距离超限，64 表示状态或解算异常。常见的 17 表示切板并重置，48 表示距离超限并重置。
 * `has_prediction` 为真时，可比较单板 EKF 同帧的 `predicted_position`、`predicted_velocity` 和更新后的 `position`、`velocity`。`match_distance` 是预测位置到同编号最近板的距离，单位为米。`covariance` 以行优先存储单板 EKF 的 6×6 协方差。完全丢失时位置、速度和协方差字段无效。

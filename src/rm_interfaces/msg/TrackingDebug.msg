@@ -4,6 +4,12 @@ string id
 # 0 LOST, 1 DETECTING, 2 TRACKING, 3 TEMP_LOST
 uint8 tracker_state
 int32 top_level
+# 本图像用于生成云台命令的分支。未解算或无有效结果时为 0。
+uint8 NO_SOLUTION=0
+uint8 POINT_MODEL=1
+uint8 DIRECT=2
+uint8 WAITING=3
+uint8 aim_mode
 # 同一帧可以有多个事件，按位组合
 uint8 NORMAL=0
 uint8 ARMOR_SWITCH=1
