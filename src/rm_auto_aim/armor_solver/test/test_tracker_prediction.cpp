@@ -67,6 +67,49 @@ namespace {
         EXPECT_NEAR(tracker_->armor_state(2), initial_armor(2) - 0.5 * dt_, 1e-10);
         EXPECT_TRUE(tracker_->measurement.isApprox(initial_measurement));
         EXPECT_EQ(tracker_->tracker_state, TrackerState::TEMP_LOST);
+        EXPECT_EQ(tracker_->events, Tracker::TrackingDebug::TEMP_LOST);
+    }
+
+    TEST_F(TrackerPredictionTest, switch_snapshot_preserves_prediction_and_same_frame_timestamp) {
+        using Debug = Tracker::TrackingDebug;
+        auto& near = initial_frame_->armors.front();
+        near.area = 60;
+        auto other = near;
+        other.area = 100;
+        other.pose.position.y = 0.35;
+        initial_frame_->armors.push_back(other);
+        initial_frame_->header.stamp.sec = 10;
+        initial_frame_->header.stamp.nanosec = 1234;
+        initial_frame_->header.frame_id = "odom";
+        tracker_->update(initial_frame_);
+        const auto msg = tracker_->trackingDebug(initial_frame_->header, 0);
+        EXPECT_EQ(msg.header, initial_frame_->header);
+        EXPECT_EQ(msg.events, Debug::ARMOR_SWITCH | Debug::RESET);
+        EXPECT_EQ(msg.tracker_state, static_cast<uint8_t>(TrackerState::TRACKING));
+        EXPECT_TRUE(msg.has_prediction);
+        EXPECT_DOUBLE_EQ(msg.predicted_velocity.x, 1.0);
+        EXPECT_DOUBLE_EQ(msg.predicted_velocity.y, -0.5);
+        EXPECT_DOUBLE_EQ(msg.position.y, 0.35);
+        EXPECT_DOUBLE_EQ(msg.velocity.y, 0.0);
+        EXPECT_NEAR(msg.match_distance, std::hypot(dt_, 0.5 * dt_), 1e-10);
+        EXPECT_GT(msg.covariance[0], 0.0);
+        EXPECT_EQ(tracker_->trackingDebug(initial_frame_->header, 0).events, msg.events);
+        tracker_->update(initial_frame_);
+        EXPECT_EQ(tracker_->events, Debug::NORMAL);
+    }
+
+    TEST_F(TrackerPredictionTest, distance_reset_and_id_change_have_distinct_events) {
+        using Debug = Tracker::TrackingDebug;
+        initial_frame_->armors.front().pose.position.y = 1.0;
+        tracker_->update(initial_frame_);
+        EXPECT_EQ(tracker_->events, Debug::DISTANCE_RESET | Debug::RESET);
+        initial_frame_->armors.front().number = "4";
+        tracker_->init(initial_frame_);
+        EXPECT_EQ(tracker_->events, Debug::TARGET_CHANGE | Debug::RESET);
+        EXPECT_FALSE(tracker_->trackingDebug(initial_frame_->header, 0).has_prediction);
+        EXPECT_TRUE(tracker_->stateIsFinite());
+        tracker_->target_state(2) = std::numeric_limits<double>::quiet_NaN();
+        EXPECT_FALSE(tracker_->stateIsFinite());
     }
 
     TEST_F(TrackerPredictionTest, advances_state_across_consecutive_missing_frames) {

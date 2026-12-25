@@ -22,6 +22,7 @@
 // std
 #include <deque>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 // ros2
@@ -38,6 +39,7 @@
 #include "armor_solver/motion_model.hpp"
 #include "rm_interfaces/msg/armors.hpp"
 #include "rm_interfaces/msg/target.hpp"
+#include "rm_interfaces/msg/tracking_debug.hpp"
 #include "rm_utils/math/extended_kalman_filter.hpp"
 #include "rm_utils/math/utils.hpp"
 #include "rm_utils/vision_state_machine.hpp"
@@ -72,6 +74,12 @@ public:
      * @note 调用前须将两个 EKF 的预测时间间隔设为相邻图像的实际时间差。
      */
     void update(const Armors::SharedPtr& armors_msg) noexcept;
+
+    using TrackingDebug = rm_interfaces::msg::TrackingDebug;
+    // 事件属于当前图像，直到下一帧到来前均保留，供定时器重复读取。
+    uint8_t events = TrackingDebug::NORMAL;
+    TrackingDebug trackingDebug(const std_msgs::msg::Header& header, int top_level) const;
+    bool stateIsFinite() const noexcept;
 
     TrackerState tracker_state;
 
@@ -111,6 +119,7 @@ private:
 
     int detect_count_;
     int lost_count_;
+    std::optional<ArmorStateEKF::MatrixX1> point_prediction_;
 
     // 状态机
     qd::utils::VisionStateMachine& state_machine_;

@@ -34,6 +34,9 @@ Tracker::Tracker(double max_match_distance, double max_match_yaw_diff):
     state_machine_(qd::utils::VisionStateMachine::getInstance()) {}
 
 void Tracker::reset() noexcept {
+    events = TrackingDebug::RESET;
+    point_prediction_.reset();
+    choose_position_diff = DBL_MAX;
     tracker_state = TrackerState::LOST;
     detect_count_ = 0;
     lost_count_ = 0;
@@ -42,6 +45,9 @@ void Tracker::reset() noexcept {
 }
 
 void Tracker::init(const Armors::SharedPtr& armors_msg) noexcept {
+    events = TrackingDebug::NORMAL;
+    point_prediction_.reset();
+    choose_position_diff = DBL_MAX;
     if (armors_msg->armors.empty()) {
         if (tracker_state != TrackerState::LOST) {
             reset();
@@ -61,6 +67,10 @@ void Tracker::init(const Armors::SharedPtr& armors_msg) noexcept {
     initEKF(tracked_armor);
     FYT_INFO("armor_solver", "Init EKF!");
 
+    events = TrackingDebug::RESET;
+    if (!tracked_id.empty() && tracked_id != tracked_armor.number) {
+        events |= TrackingDebug::TARGET_CHANGE;
+    }
     tracked_id = tracked_armor.number;
     // 首次发现也算一帧。重新初始化时丢弃上一轮确认和丢失计数。
     detect_count_ = 1;
@@ -82,6 +92,7 @@ void Tracker::init(const Armors::SharedPtr& armors_msg) noexcept {
 
 void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
     utils::AutoTimer timer("armor_solver", "Tracker::update");
+    events = TrackingDebug::NORMAL;
     // 丢检帧也要推进两个运动模型，避免旧状态配上新时间戳后形成指令平台。
     updateArmorStateEKF(armors_msg);
 
@@ -161,6 +172,9 @@ void Tracker::update(const Armors::SharedPtr& armors_msg) noexcept {
     }
 
     updateTracker(matched);
+    if (tracker_state == TrackerState::TEMP_LOST) {
+        events |= TrackingDebug::TEMP_LOST;
+    }
     if (!matched) {
         computeArmorParams();
         return;
@@ -264,6 +278,7 @@ void Tracker::computeArmorParams() noexcept {
 // 平移运动模型更新
 void Tracker::updateArmorStateEKF(const Armors::SharedPtr& armors_msg) noexcept {
     armor_state = ekf_point->predict();
+    point_prediction_ = armor_state;
     auto predicted_position =
         Eigen::Vector3d(armor_state(0), armor_state(2), armor_state(4));
 
@@ -323,7 +338,14 @@ void Tracker::updateArmorStateEKF(const Armors::SharedPtr& armors_msg) noexcept 
         // 如果没有发生切板，并且匹配距离小于阈值，就进行平滑更新
         armor_state = ekf_point->update(measurement_point);
     } else {
-        // 发生切板或匹配距离过大，强制重置滤波器参数
+        // 仅面积判据能明确标识此次主动换板。距离异常单独记录。
+        events |= TrackingDebug::RESET;
+        if (is_jumped) {
+            events |= TrackingDebug::ARMOR_SWITCH;
+        }
+        if (min_distance >= max_match_distance_) {
+            events |= TrackingDebug::DISTANCE_RESET;
+        }
         armor_state(0) = p.x;
         armor_state(1) = 0;
         armor_state(2) = p.y;
@@ -332,6 +354,44 @@ void Tracker::updateArmorStateEKF(const Armors::SharedPtr& armors_msg) noexcept 
         armor_state(5) = 0;
         ekf_point->setState(armor_state);
     }
+}
+
+bool Tracker::stateIsFinite() const noexcept {
+    return target_state.allFinite() && armor_state.allFinite()
+        && ekf->currentCovariance().allFinite() && ekf_point->currentCovariance().allFinite()
+        && std::isfinite(ekf->getNIS());
+}
+
+Tracker::TrackingDebug Tracker::trackingDebug(
+    const std_msgs::msg::Header& header, int top_level
+) const {
+    TrackingDebug msg;
+    msg.header = header;
+    msg.tracker_state = static_cast<uint8_t>(tracker_state);
+    msg.top_level = top_level;
+    msg.events = events;
+    msg.match_distance = choose_position_diff == DBL_MAX ? -1.0 : choose_position_diff;
+    if (tracker_state == TrackerState::LOST) {
+        return msg;
+    }
+    msg.id = tracked_id;
+    const auto copy_state = [](const auto& state, auto& position, auto& velocity) {
+        position.x = state(0);
+        position.y = state(2);
+        position.z = state(4);
+        velocity.x = state(1);
+        velocity.y = state(3);
+        velocity.z = state(5);
+    };
+    if (point_prediction_) {
+        msg.has_prediction = true;
+        copy_state(*point_prediction_, msg.predicted_position, msg.predicted_velocity);
+    }
+    copy_state(armor_state, msg.position, msg.velocity);
+    using RowMajorCovariance = Eigen::Matrix<double, X_N_, X_N_, Eigen::RowMajor>;
+    Eigen::Map<RowMajorCovariance> covariance(msg.covariance.data());
+    covariance = ekf_point->currentCovariance();
+    return msg;
 }
 
 double Tracker::orientationToYaw(const geometry_msgs::msg::Quaternion& q) noexcept {

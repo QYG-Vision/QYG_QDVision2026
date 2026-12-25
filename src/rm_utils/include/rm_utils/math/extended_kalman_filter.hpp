@@ -143,6 +143,9 @@ public:
 
   double getNIS() const noexcept { return nis_; }
 
+  // predict() 后是先验，update() 后已替换为后验。
+  const MatrixXX &currentCovariance() const noexcept { return P_pri; }
+
   // Evaluate measurement association quality under the current priori state.
   double calculateMahalanobisDistance(const MatrixZ1 &z) noexcept {
     ceres::Jet<double, N_X> x_p_jet[N_X];
