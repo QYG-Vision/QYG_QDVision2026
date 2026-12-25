@@ -116,6 +116,8 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
         "armor_solver/target",
         rclcpp::SensorDataQoS()
     );
+    tracking_debug_pub_ = this->create_publisher<Tracker::TrackingDebug>(
+        "armor_solver/tracking_debug", rclcpp::SensorDataQoS());
     gimbal_pub_ = this->create_publisher<rm_interfaces::msg::GimbalCmd>(
         "armor_solver/cmd_gimbal",
         rclcpp::SensorDataQoS()
@@ -184,6 +186,13 @@ ArmorSolverNode::~ArmorSolverNode() {
     }
 }
 
+void ArmorSolverNode::publishTrackingDebug() {
+    if (debug_mode_ && tracking_debug_pub_->get_subscription_count() > 0) {
+        tracking_debug_pub_->publish(
+            tracker_->trackingDebug(armor_target_.header, solver_->get_top_level()));
+    }
+}
+
 /**
  * @brief 定时回调，保证发给电控的消息连贯
  * 
@@ -219,6 +228,7 @@ void ArmorSolverNode::timerCallback() {
         armor_target_.header.frame_id = target_frame_;
         armor_target_.header.stamp = this->now();
         target_pub_->publish(armor_target_);
+        publishTrackingDebug();
         last_input_time_.reset();
         FYT_WARN("armor_solver", "Input timed out after {:.3f}s; target invalidated", input_timeout_);
     }
@@ -238,7 +248,15 @@ void ArmorSolverNode::timerCallback() {
                 "Latency(img to predict): {:.2f} ms",
                 (solve_start_time - armor_target_.header.stamp).seconds() * 1e3
             );
+            const int previous_level = solver_->get_top_level();
+            const bool previous_point_model = solver_->usesPointModel();
             control_msg = solver_->solve(armor_target_, solve_start_time, tf2_buffer_);
+            if (solver_->get_top_level() != previous_level
+                || solver_->usesPointModel() != previous_point_model) {
+                // 同一张图可能被定时器重复解算，切换事件保留到下一张图。
+                tracker_->events |= Tracker::TrackingDebug::MODEL_CHANGE;
+                publishTrackingDebug();
+            }
             // 延迟计算
             FYT_DEBUG(
                 "armor_solver",
@@ -723,6 +741,7 @@ bool ArmorSolverNode::processArmors(
             tracker_->init(armors_msg);
             target_msg.tracking = false;
             armor_target_ = target_msg;
+            publishTrackingDebug();
             target_pub_->publish(std::make_unique<rm_interfaces::msg::Target>(std::move(target_msg))
             );
             last_time_ = time;
@@ -822,6 +841,7 @@ bool ArmorSolverNode::processArmors(
         target_msg.nis = tracker_->ekf->getNIS();
     }
     armor_target_ = target_msg;
+    publishTrackingDebug();
     target_pub_->publish(std::make_unique<rm_interfaces::msg::Target>(std::move(target_msg)));
 
     last_time_ = time;

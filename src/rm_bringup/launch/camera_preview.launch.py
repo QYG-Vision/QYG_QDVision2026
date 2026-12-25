@@ -80,6 +80,7 @@ def start_preview(context, config_dir, preview_params, settings):
             '^/armor_solver/result_img/compressed$',
             '^/armor_solver/cmd_gimbal$',
             '^/armor_solver/target$',
+            '^/armor_solver/tracking_debug$',
             '^/armor_solver/ballistic_debug$',
             '^/armor_solver/measurement$',
             '^/armor_solver/marker$',

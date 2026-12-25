@@ -164,6 +164,7 @@ public:
     ShootState get_aim_positon(const RosTarget& target_msg, const Eigen::Vector3d& gimbal_rpy);
 
     int get_top_level() const;
+    bool usesPointModel() const noexcept { return top_level == 0 && use_armor_top_; }
 
 private:
     std::unique_ptr<TrajectoryCompensator> trajectory_compensator_;

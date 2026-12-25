@@ -80,6 +80,7 @@ private:
     );
     void serialCallback(const rm_interfaces::msg::SerialReceiveData::ConstSharedPtr serial_data);
     void publishArmors(rm_interfaces::msg::Armors&& armors_msg);
+    void publishTrackingDebug();
     std::vector<rm_interfaces::msg::Armor> getReprojectedArmors();
     void drawArmors(
         cv::Mat& img,
@@ -143,6 +144,7 @@ private:
     // Publisher
     rclcpp::Publisher<rm_interfaces::msg::Armors>::SharedPtr armors_pub_;
     rclcpp::Publisher<rm_interfaces::msg::Target>::SharedPtr target_pub_;
+    rclcpp::Publisher<Tracker::TrackingDebug>::SharedPtr tracking_debug_pub_;
     rclcpp::Publisher<rm_interfaces::msg::GimbalCmd>::SharedPtr gimbal_pub_;
     rclcpp::Publisher<rm_interfaces::msg::BallisticDebug>::SharedPtr ballistic_debug_pub_;
     image_transport::Publisher result_img_pub_;
