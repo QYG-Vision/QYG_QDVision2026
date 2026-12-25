@@ -663,6 +663,9 @@ bool ArmorSolverNode::processArmors(
 ) {
     std::lock_guard<std::mutex> lock(solver_state_mutex_);
 
+    // 本帧若提前返回或 TF 查询抛出异常，定时器不得复用上一帧的开火建议。
+    fire_guard_.setObservationValid(false);
+
     // Lazy initialize solver owing to weak_from_this() can't be called in constructor
     if (solver_ == nullptr) {
         solver_ = std::make_unique<Solver>(weak_from_this());
@@ -678,6 +681,9 @@ bool ArmorSolverNode::processArmors(
     updateSolveYawPnPCameraIfChanged(camera_info);
 
     const auto source_header = armors_msg->header;
+    if (source_header.stamp.sec < 0 || source_header.stamp.nanosec >= 1000000000u) {
+        return false;
+    }
     const rclcpp::Time time(source_header.stamp);
     // 零时刻会被 TF 解释为“最新”。重复或倒序观测会导致跟踪器 dt 非正。
     if (time.nanoseconds() == 0
@@ -857,6 +863,7 @@ bool ArmorSolverNode::processArmors(
         target_msg.nis = tracker_->ekf->getNIS();
     }
     armor_target_ = target_msg;
+    fire_guard_.setObservationValid(target_msg.tracking);
     publishTrackingDebug();
     target_pub_->publish(std::make_unique<rm_interfaces::msg::Target>(std::move(target_msg)));
 

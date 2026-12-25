@@ -26,6 +26,7 @@ protected:
         cmd.bullet_speed = 15.0;
         feedback.header.stamp = now;
         feedback.bullet_speed = cmd.bullet_speed;
+        guard.setObservationValid(true);
         guard.observe(feedback, received);
     }
 
@@ -53,6 +54,7 @@ TEST_F(AdviceGuardTest, never_promotes_a_negative_advice_and_blocks_repeated_tra
 
 TEST_F(AdviceGuardTest, rejects_missing_invalid_or_stale_feedback_and_nonfinite_commands) {
     guard = FireAdviceGuard{};
+    guard.setObservationValid(true);
     EXPECT_FALSE(apply());
     guard.observe(feedback, received);
     EXPECT_FALSE(apply(Debug::NORMAL, TrackerState::TRACKING, 201));
@@ -75,6 +77,16 @@ TEST_F(AdviceGuardTest, rejects_missing_invalid_or_stale_feedback_and_nonfinite_
     image = now;
     cmd.yaw = std::numeric_limits<double>::quiet_NaN();
     EXPECT_FALSE(apply());
+}
+
+TEST_F(AdviceGuardTest, rejected_image_blocks_repeated_ticks_even_with_new_feedback) {
+    ASSERT_TRUE(apply());
+    guard.setObservationValid(false);
+    EXPECT_FALSE(apply());
+    guard.observe(feedback, received);
+    EXPECT_FALSE(apply());
+    guard.setObservationValid(true);
+    EXPECT_TRUE(apply());
 }
 
 TEST_F(AdviceGuardTest, invalid_samples_cancel_previous_feedback_and_reject_bad_time) {

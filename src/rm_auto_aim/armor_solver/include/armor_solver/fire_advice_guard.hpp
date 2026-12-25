@@ -17,6 +17,8 @@ class FireAdviceGuard {
 public:
     using Clock = std::chrono::steady_clock;
 
+    void setObservationValid(bool valid) noexcept { observation_valid_ = valid; }
+
     void observe(const rm_interfaces::msg::SerialReceiveData& data, Clock::time_point received) {
         if (!BulletSpeedState::is_valid_sample(data.bullet_speed)
             || !std::isfinite(data.roll) || !std::isfinite(data.pitch) || !std::isfinite(data.yaw)) {
@@ -46,7 +48,7 @@ public:
                 - rclcpp::Time(stamp, now.get_clock_type()).nanoseconds();
             return age >= 0 && age * 1e-9 <= timeout;
         };
-        if (state != TrackerState::TRACKING || events != 0 || !received_
+        if (!observation_valid_ || state != TrackerState::TRACKING || events != 0 || !received_
             || steady_now < *received_
             || steady_now - *received_ > std::chrono::duration<double>(feedback_timeout)
             || !fresh(image, image_timeout) || !fresh(stamp_, feedback_timeout)
@@ -62,6 +64,7 @@ public:
     }
 
 private:
+    bool observation_valid_ = false;
     std::optional<Clock::time_point> received_;
     builtin_interfaces::msg::Time stamp_;
 };
