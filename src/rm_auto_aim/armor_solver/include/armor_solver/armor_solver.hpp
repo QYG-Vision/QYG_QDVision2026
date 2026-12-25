@@ -61,7 +61,7 @@ struct ShootState {
     // 上面几个不起主要作用
 
     ShootMode shoot; // 开火建议
-    State state; // 目标装甲板，整车模型才有
+    State state = State::Zero(); // 仅整车模型填充，单板模型没有旋转状态
     YpdCoord aim_ypd; // 电控要瞄准的位置
     YpdCoord aim_ypd_v; // 目标在云台下的球坐标变化率
     std::optional<BallisticDebugData> ballistic_debug;
@@ -253,7 +253,7 @@ private:
     bool aim_cmp(const ShootState& aim_a, const ShootState& aim_b);
 
 private:
-    Eigen::Vector3d gimbal_rpy_; // 当前云台姿态
+    Eigen::Vector3d gimbal_rpy_ = Eigen::Vector3d::Zero(); // 当前云台姿态
 
     int top_level; // 运动状态
 

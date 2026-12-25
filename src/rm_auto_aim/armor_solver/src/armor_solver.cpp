@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace qd::auto_aim {
 Solver::Solver(std::weak_ptr<rclcpp::Node> n): node_(n) {
@@ -210,20 +211,13 @@ std::vector<std::pair<double, double>> Solver::getTrajectory() const noexcept {
 */
 void Solver::update_top_level(const double angular_velocity) {
     const double credible_abs_w = std::abs(angular_velocity);
-    // 最大 top 等级是 2 写死了
-    // 是这样的
-    // 0 级：基本上直接跟随就行
-    // 1 级：引入 indirect
-    // 2 级：转得太快跟不上，改成往中间打
-    const double next_level_activate_w =
-        this->top_level == 2 ? DBL_MAX : activate_threshold[this->top_level + 1];
-    const double deactivate_w =
-        this->top_level == 0 ? DBL_MIN : deactivate_threshold[this->top_level];
-
-    if (credible_abs_w >= next_level_activate_w) {
-        this->top_level += 1;
-    } else if (credible_abs_w < deactivate_w) {
-        this->top_level -= 1;
+    if (!std::isfinite(credible_abs_w)) {
+        throw std::invalid_argument("Non-finite target angular velocity");
+    }
+    if (top_level < 2 && credible_abs_w >= activate_threshold[top_level + 1]) {
+        ++top_level;
+    } else if (top_level > 0 && credible_abs_w < deactivate_threshold[top_level]) {
+        --top_level;
     }
 }
 
@@ -675,7 +669,7 @@ ShootState Solver::state_vec_to_aim(
         if (!allow_indirect) {
             //debug
             FYT_DEBUG("armor_solver", "no direct armor, no indirect allowed, idle");
-            return ShootState { 0.0, 0.0, -1.0, ShootMode::IDLE, State {} };
+            return ShootState { 0.0, 0.0, -1.0, ShootMode::IDLE };
         }
 
         target_aim_result_and_state =
