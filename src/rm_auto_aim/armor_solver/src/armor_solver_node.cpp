@@ -279,6 +279,9 @@ void ArmorSolverNode::timerCallback() {
             }
 
         } catch (...) {
+            control_msg.fire_advice = false;
+            tracker_->events |= Tracker::TrackingDebug::INVALID_STATE;
+            publishTrackingDebug();
             FYT_ERROR("armor_solver", "Something went wrong in solver!");
         }
     }
@@ -780,6 +783,11 @@ bool ArmorSolverNode::processArmors(
         }
     }
 
+    if (target_msg.tracking && !tracker_->stateIsFinite()) {
+        tracker_->reset();
+        tracker_->events |= Tracker::TrackingDebug::INVALID_STATE;
+        target_msg.tracking = false;
+    }
     if (target_msg.tracking) {
         const auto& tracked_pose = tracker_->tracked_armor.pose;
         tf2::Quaternion tracked_q;

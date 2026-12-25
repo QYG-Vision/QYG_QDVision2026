@@ -115,6 +115,7 @@ rm_interfaces::msg::GimbalCmd Solver::solve(
         prediction_delay_ = (current_time - target.header.stamp).seconds();
     } catch (const std::runtime_error& e) {
         FYT_ERROR("armor_solver", "{}", e.what());
+        throw;
     }
 
     // Get current roll, yaw and pitch of gimbal
@@ -169,6 +170,7 @@ rm_interfaces::msg::GimbalCmd Solver::solve(
     gimbal_cmd.pitch_diff = -reduced_angle(send_ypd.pitch - gimbal_rpy_[1]);
     gimbal_cmd.distance = send_ypd.distance;
     gimbal_cmd.fire_advice = get_bullet_speed() > 0.0
+                             && ballistic_debug_ && ballistic_debug_->ballistic_success
                              && target_aim.shoot == ShootMode::SHOOT_NOW;
     // 以下信息主要用于调试和可视化
     gimbal_cmd.bullet_speed = get_bullet_speed();
@@ -356,6 +358,13 @@ ShootState Solver::get_aim(const RosTarget& target_msg, const Eigen::Vector3d& g
         true,
         gimbal_rpy
     );
+
+    // 两次解算中任一次缺少有效弹道时，禁止建议开火。
+    if (!command_target_aim.ballistic_debug || !command_target_aim.ballistic_debug->ballistic_success
+        || !target_aim.ballistic_debug || !target_aim.ballistic_debug->ballistic_success) {
+        target_aim.shoot = ShootMode::TRACKING;
+        return target_aim;
+    }
 
     // 火控
     target_aim.shoot = isSuggestFire(

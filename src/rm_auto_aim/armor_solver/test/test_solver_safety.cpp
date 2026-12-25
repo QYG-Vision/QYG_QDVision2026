@@ -5,7 +5,7 @@
 namespace qd::auto_aim {
 namespace {
 
-TEST(SolverSafety, stationary_target_keeps_level_zero) {
+TEST(SolverSafety, stationary_target_keeps_level_zero_and_disabled_ballistics_veto_advice) {
     rclcpp::init(0, nullptr);
     FYT_REGISTER_LOGGER("armor_solver", "/tmp/qd_solver_safety_test", ERROR);
     auto node = std::make_shared<rclcpp::Node>("solver_safety_test");
@@ -29,6 +29,7 @@ TEST(SolverSafety, stationary_target_keeps_level_zero) {
         const auto cmd = solver.solve(target, node->now(), buffer);
         EXPECT_EQ(solver.get_top_level(), 0);
         EXPECT_DOUBLE_EQ(cmd.target_v_yaw, 0.0);
+        EXPECT_FALSE(cmd.fire_advice);
     }
     rclcpp::shutdown();
 }
