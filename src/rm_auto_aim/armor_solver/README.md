@@ -26,8 +26,8 @@
 * `r_yaw_factor` (`double`, default: 1.0) - 位置观测噪声方差系数 (yaw)
 * `tracker.max_match_distance` (`double`, default: 0.5) - 两帧间目标可匹配的最大距离
 * `tracker.max_match_yaw_diff` (`double`, default: 0.5) - 两帧间目标同一块装甲板可匹配的最大yaw角差（大于这个值则认为装甲板发生跳变）
-* `tracker.tracking_thres` (`int`, default: 2) - `DETECTING` 状态进入 `TRACKING` 状态需要连续识别到的帧数
-* `tracker.lost_thres` (`double`, default: 1.0) - `TRACKING` 状态进入 `LOST` 状态需要连续丢失的时间（s）
+* `tracker.confirmation_frames`（整数，默认 4，最小 2）含首次发现的有效图像帧。仅配置旧参数时，按 `tracker.tracking_thres + 2` 换算。
+* `tracker.lost_time_thres`（秒，默认 0.3）根据相邻帧间隔换算为允许连续丢失的帧数。
 * `solver.prediction_delay` (`double`, default: 0.0) - 预测延迟时间（s），会影响选版
 * `solver.controller_delay` (`double`, default: 0.0) - 控制延迟时间（s），不会影响选版
 * `solver.max_tracking_v_yaw` (`double`, default: 60.0) - 转速大于这个值时，瞄准中心
@@ -54,8 +54,8 @@
 参数：
 - 跟踪器参数 tracker
   - 两帧间目标可匹配的最大距离 max_match_distance
-  - `DETECTING` 状态进入 `TRACKING` 状态的阈值 tracking_threshold
-  - `TRACKING` 状态进入 `LOST` 状态的阈值 lost_threshold
+  - `DETECTING` 状态进入 `TRACKING` 状态的连续确认帧数 confirmation_frames
+  - `TEMP_LOST` 状态进入 `LOST` 状态的时间阈值 lost_time_thres
 
 ## ExtendedKalmanFilter
 
@@ -102,7 +102,7 @@ $$ P_{k|k} = (I - K * H) * P_{k|k-1} $$
 - `DETECTING` ：短暂识别到目标，需要更多帧识别信息才能进入跟踪状态
 - `TRACKING` ：跟踪器正常跟踪目标中
 - `TEMP_LOST` ：跟踪器短暂丢失目标，通过卡尔曼滤波器预测目标
-- `LOST` ：跟踪器完全丢失目标
+- `LOST` ：在装甲板模式下继续检测新图像。重新发现目标进入 `DETECTING`，连续 4 帧匹配同一编号后恢复跟踪。确认中断时回到 `LOST`，重新计数。
 
 工作流程：
 

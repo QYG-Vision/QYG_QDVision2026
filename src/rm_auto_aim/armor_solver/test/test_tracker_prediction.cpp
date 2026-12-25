@@ -11,7 +11,7 @@ namespace {
         void SetUp() override {
             FYT_REGISTER_LOGGER("armor_solver", "/tmp/qd_tracker_prediction_test", INFO);
             tracker_ = std::make_unique<Tracker>(0.5, 0.7);
-            tracker_->tracking_thres = 2;
+            tracker_->confirmation_frames = 4;
             tracker_->lost_thres = 5;
             tracker_->ekf = std::make_unique<RobotStateEKF>(
                 Predict { dt_ },
@@ -128,7 +128,7 @@ namespace {
         EXPECT_EQ(tracker_->tracker_state, TrackerState::LOST);
         EXPECT_TRUE(tracker_->tracked_id.empty());
         tracker_->init(initial_frame_);
-        for (int i = 0; i < tracker_->tracking_thres; ++i) {
+        for (int frame = 2; frame < tracker_->confirmation_frames; ++frame) {
             tracker_->update(initial_frame_);
         }
         ASSERT_EQ(tracker_->tracker_state, TrackerState::DETECTING);
@@ -136,12 +136,67 @@ namespace {
         // 中断前已经积累的连续检测次数不能用于中断后的确认。
         tracker_->reset();
         tracker_->init(initial_frame_);
-        for (int i = 0; i < tracker_->tracking_thres; ++i) {
+        for (int frame = 2; frame < tracker_->confirmation_frames; ++frame) {
             tracker_->update(initial_frame_);
             EXPECT_EQ(tracker_->tracker_state, TrackerState::DETECTING);
         }
         tracker_->update(initial_frame_);
         EXPECT_EQ(tracker_->tracker_state, TrackerState::TRACKING);
+    }
+
+    TEST_F(TrackerPredictionTest, lost_keeps_searching_and_requires_four_consecutive_frames) {
+        const auto empty = std::make_shared<Tracker::Armors>();
+        for (int i = 0; i <= tracker_->lost_thres; ++i) {
+            tracker_->update(empty);
+        }
+        ASSERT_EQ(tracker_->tracker_state, TrackerState::LOST);
+        for (int i = 0; i < 100; ++i) {
+            tracker_->init(empty);
+            ASSERT_EQ(tracker_->tracker_state, TrackerState::LOST);
+        }
+
+        // 第一次出现只持续三帧，随后空帧使确认中断。
+        tracker_->init(initial_frame_);
+        tracker_->update(initial_frame_);
+        tracker_->update(initial_frame_);
+        ASSERT_EQ(tracker_->tracker_state, TrackerState::DETECTING);
+        tracker_->update(empty);
+        ASSERT_EQ(tracker_->tracker_state, TrackerState::LOST);
+
+        tracker_->init(initial_frame_);
+        ASSERT_EQ(tracker_->tracker_state, TrackerState::DETECTING);
+        for (int frame = 2; frame <= 3; ++frame) {
+            tracker_->update(initial_frame_);
+            ASSERT_EQ(tracker_->tracker_state, TrackerState::DETECTING);
+        }
+        tracker_->update(initial_frame_);
+        EXPECT_EQ(tracker_->tracker_state, TrackerState::TRACKING);
+    }
+
+    TEST_F(TrackerPredictionTest, different_id_cannot_complete_confirmation) {
+        tracker_->init(initial_frame_);
+        tracker_->update(initial_frame_);
+        tracker_->update(initial_frame_);
+        initial_frame_->armors.front().number = "4";
+        tracker_->update(initial_frame_);
+        ASSERT_EQ(tracker_->tracker_state, TrackerState::LOST);
+        tracker_->init(initial_frame_);
+        ASSERT_EQ(tracker_->tracker_state, TrackerState::DETECTING);
+        EXPECT_EQ(tracker_->tracked_id, "4");
+    }
+
+    TEST_F(TrackerPredictionTest, reinitialization_restarts_confirmation_even_after_a_gap) {
+        tracker_->init(initial_frame_);
+        tracker_->update(initial_frame_);
+        tracker_->update(initial_frame_);
+        ASSERT_EQ(tracker_->tracker_state, TrackerState::DETECTING);
+        tracker_->init(initial_frame_);
+        tracker_->update(initial_frame_);
+        EXPECT_EQ(tracker_->tracker_state, TrackerState::DETECTING);
+
+        tracker_->init(std::make_shared<Tracker::Armors>());
+        EXPECT_EQ(tracker_->tracker_state, TrackerState::LOST);
+        EXPECT_TRUE(tracker_->tracked_id.empty());
     }
 
     TEST_F(TrackerPredictionTest, reset_discards_previous_missing_frame_count) {
@@ -152,7 +207,7 @@ namespace {
         ASSERT_EQ(tracker_->tracker_state, TrackerState::TEMP_LOST);
         tracker_->reset();
         tracker_->init(initial_frame_);
-        for (int i = 0; i <= tracker_->tracking_thres; ++i) {
+        for (int frame = 2; frame <= tracker_->confirmation_frames; ++frame) {
             tracker_->update(initial_frame_);
         }
         ASSERT_EQ(tracker_->tracker_state, TrackerState::TRACKING);

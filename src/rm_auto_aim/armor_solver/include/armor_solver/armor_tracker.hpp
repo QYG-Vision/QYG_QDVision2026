@@ -78,8 +78,8 @@ public:
     std::unique_ptr<RobotStateEKF> ekf;
     std::unique_ptr<ArmorStateEKF> ekf_point;
 
-    int tracking_thres; // frame
-    int lost_thres; // second
+    int confirmation_frames = 4; // 含首次发现的连续匹配帧数
+    int lost_thres; // 按当前图像间隔换算的丢失帧数阈值
 
     Armor tracked_armor;
     std::string tracked_id;

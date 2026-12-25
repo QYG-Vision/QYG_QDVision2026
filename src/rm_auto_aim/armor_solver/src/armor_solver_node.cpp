@@ -19,6 +19,7 @@
 #include "armor_solver/armor_solver_node.hpp"
 
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <cv_bridge/cv_bridge.h>
 #include <image_transport/image_transport.hpp>
@@ -70,7 +71,16 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
     double max_match_distance = this->declare_parameter("tracker.max_match_distance", 0.2);
     double max_match_yaw_diff = this->declare_parameter("tracker.max_match_yaw_diff", 1.0);
     tracker_ = std::make_unique<Tracker>(max_match_distance, max_match_yaw_diff);
-    tracker_->tracking_thres = this->declare_parameter("tracker.tracking_thres", 5);
+    // 旧配置从首帧之后计数且使用严格大于，tracking_thres=2 等价于连续 4 帧。
+    const int legacy_threshold = this->declare_parameter("tracker.tracking_thres", 2);
+    if (legacy_threshold < 0 || legacy_threshold > std::numeric_limits<int>::max() - 2) {
+        throw std::invalid_argument("tracker.tracking_thres is out of range");
+    }
+    tracker_->confirmation_frames =
+        this->declare_parameter("tracker.confirmation_frames", legacy_threshold + 2);
+    if (tracker_->confirmation_frames < 2) {
+        throw std::invalid_argument("tracker.confirmation_frames must be at least 2");
+    }
     lost_time_thres_ = this->declare_parameter("tracker.lost_time_thres", 0.3);
     filter_reset_dt_thres_ = this->declare_parameter("tracker.filter_reset_dt_thres", 1.0);
     input_timeout_ = this->declare_parameter("tracker.input_timeout", 0.5);

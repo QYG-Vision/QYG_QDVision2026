@@ -25,7 +25,7 @@
       max_match_distance: 0.5
       max_match_yaw_diff: 0.7
 
-      tracking_thres: 2
+      confirmation_frames: 4  # 首次发现或完全丢失后，含首帧连续匹配 4 帧再跟踪
       lost_time_thres: 0.3
       input_timeout: 0.5  # 完全断流时撤销旧目标，按单调时钟计算秒数
           

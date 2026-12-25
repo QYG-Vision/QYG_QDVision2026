@@ -43,6 +43,9 @@ void Tracker::reset() noexcept {
 
 void Tracker::init(const Armors::SharedPtr& armors_msg) noexcept {
     if (armors_msg->armors.empty()) {
+        if (tracker_state != TrackerState::LOST) {
+            reset();
+        }
         return;
     }
 
@@ -59,6 +62,9 @@ void Tracker::init(const Armors::SharedPtr& armors_msg) noexcept {
     FYT_INFO("armor_solver", "Init EKF!");
 
     tracked_id = tracked_armor.number;
+    // 首次发现也算一帧。重新初始化时丢弃上一轮确认和丢失计数。
+    detect_count_ = 1;
+    lost_count_ = 0;
     tracker_state = TrackerState::DETECTING;
     state_machine_.setTrackerState(tracker_state);
 
@@ -346,7 +352,7 @@ void Tracker::updateTracker(bool matched) noexcept {
     if (tracker_state == TrackerState::DETECTING) {
         if (matched) {
             detect_count_++;
-            if (detect_count_ > tracking_thres) {
+            if (detect_count_ >= confirmation_frames) {
                 detect_count_ = 0;
                 tracker_state = TrackerState::TRACKING;
                 FYT_INFO("armor_solver", "Tracker state: TRACKING {}", tracked_id);
