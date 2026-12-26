@@ -8,10 +8,11 @@
 
 | 要做什么 | 文档 |
 | --- | --- |
+| 查最新进度、已知问题和待办，补充本次交接 | [主 README 的进度与问题记录](../README.md#进度与问题记录) |
 | 了解本机版本、路径、默认配置和未保存项 | [当前环境总览 - Lonesome George](Jetson当前环境总览-Lonesome-George.md) |
 | 创建容器、生成模型、编译与软件测试 | [部署与软件验收 - Lonesome George](Jetson部署与软件验收-Lonesome-George.md) |
-| 查代码改动、测试数据和验证边界 | [改动与验证记录 - Lonesome George](Jetson改动与验证记录-Lonesome-George.md) |
-| 接相机、电控、标定与上车验收 | [自瞄上车验收流程 - Lonesome George](自瞄上车验收流程-Lonesome-George.md) |
+| 查 2026 年 11 月 Jetson 移植与性能测试数据 | [改动与验证记录 - Lonesome George](Jetson改动与验证记录-Lonesome-George.md) |
+| 接相机、电控、标定与上车验收 | [自瞄上车调试流程 - Lonesome George](自瞄上车调试流程-Lonesome-George.md) |
 | 根据故障现象定位问题 | [自瞄故障排查速查 - Lonesome George](自瞄故障排查速查-Lonesome-George.md) |
 
 本分支面向 Jetson Orin Nano Super（ARM64）。默认使用 TensorRT FP16，保留 OpenVINO CPU 后端和模型转换工具。
@@ -184,12 +185,7 @@ limitations under the License.
 
 ## 更新日志
 
-- 移植上交提出的三分法求YAW
-- 加入录包功能
-- 加入双头功能
-- 制作了docker容器
-- 加入平移模型
-- 改成同济的 EKF 并适配新前哨
+项目更新统一记录在[主 README](../README.md#进度与问题记录)。原有六项功能记录已归入 2026-08-13 的源码导入条目。后续交接可复制[交接模板](../README.md#交接模板)。
 
 ## 未来计划
 

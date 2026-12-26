@@ -21,6 +21,7 @@
 
 // std
 #include <atomic>
+#include <cerrno>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -101,11 +102,14 @@ bool FixedPacketTool<capacity>::simpleSendPacket(const FixedPacket<capacity> &pa
   if (!isOpen()) {
     return false;
   }
-  if (transporter_->write(packet.buffer(), capacity) == capacity) {
+  const int written = transporter_->write(packet.buffer(), capacity);
+  if (written == capacity) {
     return true;
   }
+  const int write_errno = written < 0 ? errno : 0;
   if (!faulted_.exchange(true)) {
-    FYT_ERROR("serial_driver", "Serial write failed or incomplete, I/O disabled until restart");
+    FYT_ERROR("serial_driver", "Serial write failed or incomplete, I/O disabled until restart "
+              "(written={} expected={} errno={})", written, capacity, write_errno);
   }
   return false;
 }

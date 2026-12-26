@@ -17,10 +17,13 @@
 
 #include <tf2/LinearMath/Matrix3x3.h>
 // std
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <thread>
 // ros2
 #include <Eigen/Geometry>
@@ -31,6 +34,41 @@
 #include "rm_utils/math/utils.hpp"
 
 namespace qd::serial_driver {
+namespace {
+using SteadyClock = std::chrono::steady_clock;
+
+/** @brief 仅由串口接收线程写入，按单调时钟分窗统计，避免逐包输出。 */
+struct FeedbackStats {
+    size_t decoded = 0;
+    size_t same_tick = 0;
+    size_t changed_pose = 0;
+    size_t zero = 0;
+    size_t reordered = 0;
+    size_t restarted = 0;
+    size_t fallback = 0;
+    size_t repeated_stamp = 0;
+    size_t backward_stamp = 0;
+    double max_gap_ms = 0;
+    double max_abs_age_ms = 0;
+    double max_rx_to_tf_ms = 0;
+
+    void report(double elapsed_ms) const {
+        FYT_INFO(
+            "serial_driver",
+            "Feedback {:.0f} ms: decoded={} same_tick={} changed_pose={} "
+            "zero={} reordered={} restarted={} fallback={} stamp_equal={} stamp_back={} "
+            "max_ms(gap={:.2f} abs_rx_stamp={:.2f} rx_to_gimbal_tf={:.2f})",
+            elapsed_ms, decoded, same_tick, changed_pose, zero, reordered, restarted,
+            fallback, repeated_stamp, backward_stamp, max_gap_ms, max_abs_age_ms, max_rx_to_tf_ms
+        );
+    }
+};
+
+double milliseconds(SteadyClock::duration duration) {
+    return std::chrono::duration<double, std::milli>(duration).count();
+}
+} // namespace
+
 SerialDriverNode::SerialDriverNode(const rclcpp::NodeOptions& options):
     Node("serial_driver", options),
     state_machine_(qd::utils::VisionStateMachine::getInstance()) {
@@ -136,7 +174,19 @@ void SerialDriverNode::listenLoop() {
     auto next_warning = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     size_t misses = 0;
     size_t valid_frames = 0;
+    FeedbackStats stats;
+    auto window_start = SteadyClock::now();
+    SteadyClock::time_point previous_rx {};
+    uint32_t previous_tick = 0;
+    std::array<float, 3> previous_pose {};
+    std::optional<int64_t> previous_stamp;
     while (rclcpp::ok() && protocol_->isOpen()) {
+        const auto start = SteadyClock::now();
+        if (!monitor_only_ && start - window_start >= std::chrono::seconds(5)) {
+            stats.report(milliseconds(start - window_start));
+            stats = {};
+            window_start = start;
+        }
         rm_interfaces::msg::SerialReceiveData receive_data;
         if (protocol_->receive(receive_data)) {
             if (monitor_only_) {
@@ -148,11 +198,30 @@ void SerialDriverNode::listenLoop() {
             // 三轴共享同一次解算的发布时间。仅在此处对反馈和 TF 加一次固定偏移。
             using State = utils::TimeSynchronizer::State;
             const auto pc_now = this->now();
+            const auto rx = SteadyClock::now();
+            ++stats.decoded;
+            const auto tick = receive_data.mcu_timestamp;
+            const std::array<float, 3> pose {
+                receive_data.roll, receive_data.pitch, receive_data.yaw
+            };
+            if (previous_rx != SteadyClock::time_point {}) {
+                stats.max_gap_ms = std::max(stats.max_gap_ms, milliseconds(rx - previous_rx));
+                if (tick == previous_tick) {
+                    ++stats.same_tick;
+                    stats.changed_pose += pose != previous_pose;
+                }
+            }
+            previous_rx = rx;
+            previous_tick = tick;
+            previous_pose = pose;
+            stats.zero += tick == 0;
             const auto mapped = time_sync_.map_pose(
                 receive_data.mcu_timestamp, pc_now.seconds(), max_timestamp_age_);
             if (mapped.state == State::Reordered) {
+                ++stats.reordered;
                 continue;
             }
+            stats.restarted += mapped.state == State::Restart;
             const double offset = this->get_parameter("timestamp_offset").as_double();
             const double corrected = mapped.seconds + offset;
             auto real_gimbal_time = pc_now;
@@ -161,16 +230,25 @@ void SerialDriverNode::listenLoop() {
                 real_gimbal_time = rclcpp::Time(
                     static_cast<int64_t>(std::llround(corrected * 1e9)), pc_now.get_clock_type());
             } else {
+                ++stats.fallback;
                 RCLCPP_WARN_THROTTLE(
                     get_logger(), *get_clock(), 5000,
                     "Pose timestamp fallback to receive time (tick=%u, offset=%.6f s)",
                     receive_data.mcu_timestamp, offset);
             }
 
+            const auto stamp_ns = real_gimbal_time.nanoseconds();
+            if (previous_stamp) {
+                stats.repeated_stamp += stamp_ns == *previous_stamp;
+                stats.backward_stamp += stamp_ns < *previous_stamp;
+            }
+            previous_stamp = stamp_ns;
+            const double age_ms = (pc_now - real_gimbal_time).seconds() * 1e3;
+            stats.max_abs_age_ms = std::max(stats.max_abs_age_ms, std::abs(age_ms));
             FYT_DEBUG(
                 "serial_driver",
                 " Serial communication delay: {:.2f} ms",
-                (pc_now - real_gimbal_time).seconds() * 1e3
+                age_ms
             );
 
             receive_data.header.stamp = real_gimbal_time;
@@ -197,6 +275,8 @@ void SerialDriverNode::listenLoop() {
             q.setRPY(roll, pitch, yaw);
             t.transform.rotation = tf2::toMsg(q);
             tf_broadcaster_->sendTransform(t);
+            stats.max_rx_to_tf_ms =
+                std::max(stats.max_rx_to_tf_ms, milliseconds(SteadyClock::now() - rx));
 
             // odom_rectify: 转了roll角后的坐标系
             Eigen::Quaterniond q_eigen(q.w(), q.x(), q.y(), q.z());
@@ -215,13 +295,13 @@ void SerialDriverNode::listenLoop() {
             if (!protocol_->isOpen()) {
                 return;
             }
+            // 半帧已缓存，立即继续接收。无数据时由 UartTransporter::read 的 poll 等待。
             ++misses;
             const auto now = std::chrono::steady_clock::now();
             if (now >= next_warning) {
                 FYT_WARN("serial_driver", "No complete valid feedback, unsuccessful reads: {}", misses);
                 next_warning = now + std::chrono::seconds(5);
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
     }
     if (monitor_only_) {
