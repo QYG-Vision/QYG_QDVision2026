@@ -1,6 +1,5 @@
 #include "rm_utils/driver/HikCamera.hpp"
-
-#include <cmath>
+#include "rm_utils/driver/hik_sdk_timestamp.hpp"
 
 namespace qd::Device {
 
@@ -48,27 +47,39 @@ void HikCamera::image_callback() {
 }
 
 void HikCamera::get_img(cv::Mat& img, std::chrono::system_clock::time_point& timestamp) {
+    img.release();
+    timestamp = {};
     if (this->camera_handle_ == nullptr) {
         std::cout << " camera_handle_ is null!!!" << std::endl;
         return;
     }
 
-    // 获得图像缓存
-    nRet = MV_CC_GetImageBuffer(camera_handle_, &out_frame_buffer_, 1000);
-    if (nRet != MV_OK) {
-        img = cv::Mat();
-        timestamp = std::chrono::system_clock::time_point();
-        printf("No image data! nRet [0x%x]\n", nRet);
+    // 每帧重新初始化，避免 SDK 没填主机戳时沿用上一帧的值。
+    out_frame_buffer_ = {};
+    const auto result = MV_CC_GetImageBuffer(camera_handle_, &out_frame_buffer_, 1000);
+    if (result != MV_OK) {
+        printf("No image data! nRet [0x%x]\n", result);
         return;
     }
 
-    const auto img_time = get_time(out_frame_buffer_.stFrameInfo.nHostTimeStamp);
-    if (img_time == std::chrono::system_clock::time_point {}) {
+    const auto host_ms = out_frame_buffer_.stFrameInfo.nHostTimeStamp;
+    const auto exposure_us = exposure_us_.load();
+    const auto img_time =
+        hik_exposure_midpoint(host_ms, exposure_us, std::chrono::system_clock::now());
+    if (!img_time) {
+        if (!warned_bad_stamp_) {
+            FYT_WARN(
+                "hik_camera",
+                "Invalid HIK timestamp or exposure, skipping frame: host_ms={}, exposure_us={}",
+                host_ms,
+                exposure_us
+            );
+            warned_bad_stamp_ = true;
+        }
         MV_CC_FreeImageBuffer(camera_handle_, &out_frame_buffer_);
-        img.release();
-        timestamp = img_time;
         return;
     }
+    warned_bad_stamp_ = false;
 
     // 存储数据进队列
     cv::Mat dst_img(
@@ -113,7 +124,7 @@ void HikCamera::get_img(cv::Mat& img, std::chrono::system_clock::time_point& tim
     FYT_DEBUG("hik_camera", "Latecy(ConvertPixel) : {:.2f} ms", elapsed.count());
     
     img = dst_img;
-    timestamp = img_time;
+    timestamp = *img_time;
 
     // 释放图像缓存
     MV_CC_FreeImageBuffer(camera_handle_, &out_frame_buffer_);
@@ -268,21 +279,6 @@ void HikCamera::set_hik_param(void* handle, const Parameters& params) {
 
 void HikCamera::update_camera_setting() {
     set_hik_param(this->camera_handle_, this->params_);
-}
-
-std::chrono::system_clock::time_point HikCamera::get_time(const int64_t& nHostTimeStamp) {
-    using namespace std::chrono;
-    const auto now_ms = duration_cast<milliseconds>(system_clock::now().time_since_epoch());
-    const auto exposure_us = exposure_us_.load();
-    const duration<double, std::micro> half_exposure(exposure_us / 2.0);
-    if (nHostTimeStamp <= 0 || nHostTimeStamp > now_ms.count() + 1
-        || !std::isfinite(exposure_us) || exposure_us <= 0.0
-        || milliseconds(nHostTimeStamp) <= half_exposure) {
-        return {};
-    }
-    // 只转换半曝光时长，避免将整个系统时间戳转成浮点数后丢失精度。
-    return system_clock::time_point(milliseconds(nHostTimeStamp))
-        - duration_cast<system_clock::duration>(half_exposure);
 }
 
 } // namespace qd::Device
