@@ -8,8 +8,10 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 #include "rm_serial_driver/fixed_packet_tool.hpp"
+#include "rm_serial_driver/protocol/sentry_protocol.hpp"
 #include "rm_serial_driver/uart_transporter.hpp"
 #include "gtest/gtest.h"
 
@@ -95,6 +97,37 @@ TEST_F(UartTransporterTest, receives_first_packet_without_failed_read_to_open_de
     qd::serial_driver::FixedPacket<32> received;
     ASSERT_TRUE(packet_tool.recvPacket(received));
     EXPECT_TRUE(std::equal(frame.begin(), frame.end(), received.buffer()));
+}
+
+TEST_F(UartTransporterTest, decodes_one_batch_with_per_frame_age_and_skips_bad_mode) {
+    using namespace qd::serial_driver::protocol;
+    const char* path = ptsname(master_fd_);
+    ASSERT_NE(path, nullptr);
+    ProtocolSentry protocol(path, 921600, false);
+    constexpr size_t FRAME_SIZE = 45;
+    constexpr size_t TICK_LOW = 25;
+    constexpr size_t AGE = 34;
+    std::array<uint8_t, 3 * FRAME_SIZE> bytes{};
+    for (size_t i = 0; i < 3; ++i) {
+        const auto offset = i * FRAME_SIZE;
+        bytes[offset] = 0xfe;
+        bytes[offset + 1] = i == 1 ? 6 : 1;
+        bytes[offset + TICK_LOW] = static_cast<uint8_t>(i + 1);
+        bytes[offset + AGE] = i == 0 ? 0x85 : 0xff;
+        bytes[offset + FRAME_SIZE - 1] = 0x0d;
+    }
+    ASSERT_EQ(::write(master_fd_, bytes.data(), bytes.size()), static_cast<ssize_t>(bytes.size()));
+    struct pollfd readable {slave_fd_, POLLIN, 0};
+    ASSERT_EQ(::poll(&readable, 1, 1000), 1);
+    std::vector<FeedbackSample> batch(1);
+    ASSERT_TRUE(protocol.receive_batch(batch));
+    ASSERT_EQ(batch.size(), 2U);
+    EXPECT_EQ(batch[0].data.mcu_timestamp, 1U);
+    EXPECT_EQ(batch[0].timing_byte, 0x85);
+    EXPECT_EQ(batch[1].data.mcu_timestamp, 3U);
+    EXPECT_EQ(batch[1].timing_byte, 0xff);
+    EXPECT_TRUE(batch[0].data.pose_valid);
+    EXPECT_FALSE(batch[1].data.pose_valid);
 }
 
 } // namespace

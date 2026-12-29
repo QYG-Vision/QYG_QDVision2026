@@ -75,6 +75,13 @@ public:
     void update_camera_setting();
 
     /**
+     * @brief 在线设置手动曝光并更新打戳使用的相机回读值。
+     * @param exposure_us 请求的曝光时长（微秒）。
+     * @return 相机接受曝光设置时为 true。
+     */
+    bool set_exposure_time(double exposure_us);
+
+    /**
     * @brief 检查相机是否有效（句柄非空）
     * 
     * @return true 相机有效
@@ -117,7 +124,7 @@ private:
     MV_CC_PIXEL_CONVERT_PARAM convert_param; // 像素格式转换参数结构体
 
     int nRet = MV_OK; // 函数返回值
-    std::atomic<double> exposure_us_ { 0.0 }; // 参数回调与采集线程共享的配置曝光时间
+    std::atomic<double> exposure_us_ { 0.0 }; // 手动曝光回读值，0 表示必须使用帧内曝光
     bool warned_bad_stamp_ { false }; // 连续无效帧只告警一次
 
     std::thread daemon_thread_; // 守护线程

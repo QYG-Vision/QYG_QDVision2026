@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "rm_utils/driver/HikCamera.hpp"
@@ -16,6 +17,13 @@ struct FakeSdkState {
     std::function<void()> on_start;
     std::int64_t host_ms = 0;
     bool omit_host_stamp = false;
+    float frame_exposure_us = 0;
+    float exposure_register_us = 0;
+    float exposure_limit_us = 100000;
+    int exposure_write = MV_OK;
+    int exposure_read = MV_OK;
+    int exposure_manual = MV_OK;
+    bool already_manual = false;
     unsigned int released_frames = 0;
     unsigned char pixels[16] {};
 };
@@ -77,6 +85,59 @@ TEST_F(HikCameraTest, releases_frame_without_substituting_a_missing_host_timesta
     EXPECT_TRUE(image.empty());
     EXPECT_EQ(stamp, std::chrono::system_clock::time_point {});
     EXPECT_EQ(sdk.released_frames, 1U);
+}
+
+TEST_F(HikCameraTest, prefers_frame_exposure_then_camera_readback_after_clamping) {
+    using namespace std::chrono;
+    params_.enable_opencv = true;
+    params_.exposure_time = 5000.0;
+    sdk.exposure_limit_us = 4800.0f;
+    sdk.host_ms = 1'700'000'000'000;
+    qd::Device::HikCamera camera(params_);
+    const system_clock::time_point host { milliseconds(sdk.host_ms) };
+    system_clock::time_point stamp;
+    cv::Mat image;
+    sdk.frame_exposure_us = 3100.0f;
+    camera.get_img(image, stamp);
+    EXPECT_EQ(stamp, host - microseconds(1550));
+    sdk.frame_exposure_us = 0.0f;
+    camera.get_img(image, stamp);
+    EXPECT_EQ(stamp, host - microseconds(2400));
+
+    sdk.exposure_write = MV_E_HANDLE;
+    EXPECT_FALSE(camera.set_exposure_time(35000.0));
+    EXPECT_DOUBLE_EQ(camera.params_.exposure_time, 5000.0);
+    camera.get_img(image, stamp);
+    EXPECT_EQ(stamp, host - microseconds(2400));
+
+    sdk.exposure_write = MV_OK;
+    sdk.already_manual = true;
+    sdk.exposure_manual = MV_E_HANDLE;
+    ASSERT_TRUE(camera.set_exposure_time(2500.0));
+    camera.get_img(image, stamp);
+    EXPECT_EQ(stamp, host - microseconds(1250));
+}
+
+TEST_F(HikCameraTest, rejects_unverified_exposure_and_recovers_with_frame_metadata) {
+    using namespace std::chrono;
+    params_.enable_opencv = true;
+    sdk.host_ms = 1'700'000'000'000;
+    sdk.exposure_read = MV_E_HANDLE;
+    qd::Device::HikCamera camera(params_);
+    system_clock::time_point stamp;
+    cv::Mat image;
+    camera.get_img(image, stamp);
+    EXPECT_TRUE(image.empty());
+    sdk.exposure_read = MV_OK;
+    sdk.exposure_manual = MV_E_HANDLE;
+    EXPECT_FALSE(camera.set_exposure_time(6000.0));
+    camera.get_img(image, stamp);
+    EXPECT_TRUE(image.empty());
+    sdk.frame_exposure_us = 3600.0f;
+    camera.get_img(image, stamp);
+    EXPECT_FALSE(image.empty());
+    EXPECT_EQ(stamp, system_clock::time_point(milliseconds(sdk.host_ms)) - microseconds(1800));
+    EXPECT_EQ(sdk.released_frames, 3U);
 }
 
 TEST_F(HikCameraTest, never_reuses_the_previous_stamp_and_recovers_on_next_valid_frame) {
@@ -215,6 +276,7 @@ int MV_CC_GetImageBuffer(void*, MV_FRAME_OUT* frame, unsigned int) {
     frame->stFrameInfo.nHeight = 4;
     frame->stFrameInfo.enPixelType = PixelType_Gvsp_BayerRG8;
     frame->stFrameInfo.nFrameLen = sizeof(sdk.pixels);
+    frame->stFrameInfo.fExposureTime = sdk.frame_exposure_us;
     if (!sdk.omit_host_stamp) {
         frame->stFrameInfo.nHostTimeStamp = sdk.host_ms;
     }
@@ -230,12 +292,29 @@ int MV_CC_SetBoolValue(void*, const char*, bool) {
     return MV_OK;
 }
 
-int MV_CC_SetFloatValue(void*, const char*, float) {
+int MV_CC_SetFloatValue(void*, const char* key, float value) {
+    if (std::string(key) == "ExposureTime") {
+        if (sdk.exposure_write == MV_OK) {
+            sdk.exposure_register_us = std::min(value, sdk.exposure_limit_us);
+        }
+        return sdk.exposure_write;
+    }
     return MV_OK;
 }
 
-int MV_CC_SetEnumValueByString(void*, const char*, const char*) {
+int MV_CC_GetFloatValue(void*, const char*, MVCC_FLOATVALUE* value) {
+    value->fCurValue = sdk.exposure_register_us;
+    return sdk.exposure_read;
+}
+
+int MV_CC_GetEnumValue(void*, const char*, MVCC_ENUMVALUE* value) {
+    value->nCurValue = sdk.already_manual
+        ? MV_EXPOSURE_AUTO_MODE_OFF : MV_EXPOSURE_AUTO_MODE_CONTINUOUS;
     return MV_OK;
+}
+
+int MV_CC_SetEnumValueByString(void*, const char* key, const char*) {
+    return std::string(key) == "ExposureAuto" ? sdk.exposure_manual : MV_OK;
 }
 
 int MV_CC_SetBayerCvtQuality(void*, unsigned int) {

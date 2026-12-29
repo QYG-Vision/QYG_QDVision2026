@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 namespace {
 using qd::serial_driver::protocol::ProtocolSentry;
@@ -197,6 +198,22 @@ bool ProtocolSentry::receive(rm_interfaces::msg::SerialReceiveData &data) {
   }
   feedback_mode_.store(data.mode);
   return true;
+}
+
+bool ProtocolSentry::receive_batch(std::vector<FeedbackSample>& batch) {
+  batch.clear();
+  return packet_tool_->recv_batch([&](const uint8_t* bytes) {
+    ReceivePacket packet;
+    std::memcpy(&packet, bytes, sizeof(packet));
+    FeedbackSample sample;
+    if (!decode(packet, sample.data)) {
+      return false;
+    }
+    sample.timing_byte = packet.pose_age_byte;
+    feedback_mode_.store(sample.data.mode);
+    batch.push_back(std::move(sample));
+    return true;
+  });
 }
 
 std::vector<rclcpp::SubscriptionBase::SharedPtr> ProtocolSentry::getSubscriptions(

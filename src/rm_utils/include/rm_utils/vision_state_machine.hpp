@@ -228,10 +228,12 @@ public:
     bool shouldDetect() const;
 
     /**
-     * @brief 更新当前相机的曝光时间
-     * @param exposure_time 曝光时间（微秒）
+     * @brief 更新指定相机的手动曝光。
+     * @param exposure_time 曝光时间（微秒）。
+     * @param camera_type 参数名对应的相机。
+     * @return 相机已打开且接受设置时为 true。
      */
-    void updateExposureTime(double exposure_time);
+    bool updateExposureTime(double exposure_time, CameraType camera_type);
 
     /**
      * @brief 更新当前相机的增益

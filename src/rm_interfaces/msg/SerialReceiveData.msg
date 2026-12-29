@@ -15,7 +15,16 @@ bool dual_yaw_feedback                     # 是否收到哨兵协议的双 yaw 
 float32 yaw_large                          # 大 yaw 轴的实际绝对姿态角，单位 rad
 float32 yaw_small                          # 小 yaw 轴的实际绝对姿态角，单位 rad；与 yaw 字段保持一致
 
-bool pose_valid true                       # 姿态未被标记无效，兼容旧协议和虚拟反馈
+bool pose_valid true       # 可用于时间对齐的新姿态，兼容虚拟反馈
 bool pose_age_supported                    # 本帧包含 IMU 姿态年龄扩展
 uint16 pose_age_ms                         # 组包时姿态年龄，仅支持且有效时可用，不重复扣减时间戳
 bool pose_stamp_fallback                  # 同步异常时使用 PC 接收时间，不能用于对齐统计
+
+# 与 TimeSynchronizer::Status 对应。重复、乱序仅更新非姿态信息，重置即新时间段。
+uint8 POSE_NORMAL=0
+uint8 POSE_DUPLICATE=1
+uint8 POSE_OUT_OF_ORDER=2
+uint8 POSE_RESET=3
+uint8 POSE_STALE=4
+uint8 POSE_INVALID=5
+uint8 pose_sync_status

@@ -117,6 +117,7 @@ public:
   void send(const rm_interfaces::msg::GimbalCmd &data) override;
 
   bool receive(rm_interfaces::msg::SerialReceiveData &data) override;
+  bool receive_batch(std::vector<FeedbackSample>& batch) override;
 
   /**
    * @brief 将 ROS 控制消息编码为字段明确的 40 字节线路帧。

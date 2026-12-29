@@ -205,6 +205,34 @@ TEST_F(SolverMotionSwitches, usesWholeTargetForYaw) {
     EXPECT_NEAR(command.yaw, 0, 1e-8);
 }
 
+TEST_F(SolverMotionSwitches, PreservesGoodFeedbackOnlyForDuplicateAndOutOfOrder) {
+    using Feedback = rm_interfaces::msg::SerialReceiveData;
+    feedback_.yaw = 0.25;
+    solver_->update_feedback(feedback_);
+    feedback_.yaw = 0.50;
+    feedback_.pose_valid = false;
+    for (auto status: { Feedback::POSE_DUPLICATE, Feedback::POSE_OUT_OF_ORDER }) {
+        feedback_.pose_sync_status = status;
+        solver_->update_feedback(feedback_);
+        const auto command = solve();
+        ASSERT_TRUE(command.reference_valid);
+        EXPECT_NEAR(command.yaw_diff, command.yaw - 0.25, 1e-6);
+    }
+    feedback_.pose_sync_status = Feedback::POSE_INVALID;
+    solver_->update_feedback(feedback_);
+    EXPECT_DOUBLE_EQ(solve().yaw_diff, 0.0);
+    feedback_.header.stamp.sec -= 1;
+    feedback_.pose_valid = true;
+    feedback_.pose_sync_status = Feedback::POSE_RESET;
+    solver_->update_feedback(feedback_);
+    const auto restored = solve();
+    EXPECT_NEAR(restored.yaw_diff, restored.yaw - 0.5, 1e-6);
+    feedback_.pose_sync_status = Feedback::POSE_NORMAL;
+    feedback_.pose_stamp_fallback = true;
+    solver_->update_feedback(feedback_);
+    EXPECT_DOUBLE_EQ(solve().yaw_diff, 0.0);
+}
+
 TEST_F(SolverMotionSwitches, feedbackAgeModeAndFrameDoNotGatePlanner) {
     feedback_.mode = 2;
     feedback_.header.frame_id = "other_frame";

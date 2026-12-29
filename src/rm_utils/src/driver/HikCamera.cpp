@@ -1,7 +1,49 @@
 #include "rm_utils/driver/HikCamera.hpp"
 #include "rm_utils/driver/hik_sdk_timestamp.hpp"
 
+#include <cmath>
+
 namespace qd::Device {
+namespace {
+
+/**
+ * @brief 设置手动曝光，只有相机回读的时长可在帧内曝光缺失时用于打戳。
+ * @param handle 已打开的相机。
+ * @param requested_us 请求曝光（微秒）。
+ * @param[out] actual_us 与采集线程共享的回读值，更新期间或无法确认时为零。
+ * @return 相机是否接受了曝光设置。
+ */
+bool apply_exposure(void* handle, double requested_us, std::atomic<double>& actual_us) {
+    if (!handle || !std::isfinite(requested_us) || requested_us <= 0.0) {
+        return false;
+    }
+    actual_us.store(0.0);
+    // 取流时部分设备不允许再次设置已关闭的自动曝光。
+    MVCC_ENUMVALUE mode {};
+    const bool fixed = MV_CC_GetEnumValue(handle, "ExposureAuto", &mode) == MV_OK
+        && mode.nCurValue == MV_EXPOSURE_AUTO_MODE_OFF;
+    const int manual = fixed ? MV_OK : MV_CC_SetEnumValueByString(handle, "ExposureAuto", "Off");
+    const int write = manual == MV_OK
+        ? MV_CC_SetFloatValue(handle, "ExposureTime", static_cast<float>(requested_us))
+        : manual;
+    MVCC_FLOATVALUE exposure {};
+    const auto read = MV_CC_GetFloatValue(handle, "ExposureTime", &exposure);
+    const bool verified = manual == MV_OK && read == MV_OK && std::isfinite(exposure.fCurValue)
+        && exposure.fCurValue > 0.0f;
+    if (verified) {
+        actual_us.store(exposure.fCurValue);
+    }
+    if (write != MV_OK || !verified || std::abs(exposure.fCurValue - requested_us) > 1.0) {
+        FYT_WARN(
+            "hik_camera",
+            "HIK exposure: requested={} us, readback={} us, manual={}, write={}, read={}",
+            requested_us, exposure.fCurValue, manual, write, read
+        );
+    }
+    return write == MV_OK && manual == MV_OK;
+}
+
+} // namespace
 
 HikCamera::HikCamera(const Parameters& params): queue_(1), camera_handle_(nullptr), running_(true) {
     FYT_REGISTER_LOGGER("hik_camera", "qd2026-log", INFO);
@@ -56,6 +98,7 @@ void HikCamera::get_img(cv::Mat& img, std::chrono::system_clock::time_point& tim
 
     // 每帧重新初始化，避免 SDK 没填主机戳时沿用上一帧的值。
     out_frame_buffer_ = {};
+    const double before_us = exposure_us_.load();
     const auto result = MV_CC_GetImageBuffer(camera_handle_, &out_frame_buffer_, 1000);
     if (result != MV_OK) {
         printf("No image data! nRet [0x%x]\n", result);
@@ -63,7 +106,11 @@ void HikCamera::get_img(cv::Mat& img, std::chrono::system_clock::time_point& tim
     }
 
     const auto host_ms = out_frame_buffer_.stFrameInfo.nHostTimeStamp;
-    const auto exposure_us = exposure_us_.load();
+    // 帧内曝光对应当前图像。取帧期间若调整了参数，不能把新值套到旧帧上。
+    const double frame_us = out_frame_buffer_.stFrameInfo.fExposureTime;
+    const double exposure_us = std::isfinite(frame_us) && frame_us > 0.0
+        ? frame_us
+        : (before_us == exposure_us_.load() ? before_us : 0.0);
     const auto img_time =
         hik_exposure_midpoint(host_ms, exposure_us, std::chrono::system_clock::now());
     if (!img_time) {
@@ -253,9 +300,6 @@ void HikCamera::set_hik_param(void* handle, const Parameters& params) {
     // 帧率限制
     nRet = MV_CC_SetFloatValue(handle, "AcquisitionFrameRate", params.frame_rate);
     printf("Set AcquisitionFrameRate! nRet [0x%x]\n", nRet);
-    // 曝光
-    nRet = MV_CC_SetFloatValue(handle, "ExposureTime", params.exposure_time);
-    printf("Set ExposureTime! nRet [0x%x]\n", nRet);
     // 增益
     nRet = MV_CC_SetFloatValue(handle, "Gain", params.gain);
     printf("Set Gain! nRet [0x%x]\n", nRet);
@@ -274,7 +318,15 @@ void HikCamera::set_hik_param(void* handle, const Parameters& params) {
     nRet = MV_CC_SetBoolValue(handle, "ReverseY", params.reverseXY);
     printf("Set ReverseY! nRet [0x%x]\n", nRet);
 
-    exposure_us_.store(params.exposure_time);
+    apply_exposure(handle, params.exposure_time, exposure_us_);
+}
+
+bool HikCamera::set_exposure_time(double exposure_us) {
+    if (!apply_exposure(camera_handle_, exposure_us, exposure_us_)) {
+        return false;
+    }
+    params_.exposure_time = exposure_us;
+    return true;
 }
 
 void HikCamera::update_camera_setting() {

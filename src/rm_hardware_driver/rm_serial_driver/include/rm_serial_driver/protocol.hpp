@@ -24,6 +24,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 // ros2
 #include <rclcpp/rclcpp.hpp>
 // project
@@ -33,6 +34,12 @@
 #include "rm_utils/logger/log.hpp"
 
 namespace qd::serial_driver::protocol {
+/** @brief 一条反馈及其原始年龄字节，批量解码时保留每帧自己的有效状态。 */
+struct FeedbackSample {
+    rm_interfaces::msg::SerialReceiveData data;
+    uint8_t timing_byte = 0;
+};
+
 // Protocol interface
 class Protocol {
 public:
@@ -43,6 +50,13 @@ public:
 
     // Receive data from serial port
     virtual bool receive(rm_interfaces::msg::SerialReceiveData& data) = 0;
+
+    /**
+     * @brief 读取一批串口反馈，共用本次读取的主机时间。
+     * @param[out] batch 清空后按线路顺序写入本次通过校验的帧。
+     * @return 本批是否包含合法反馈。
+     */
+    virtual bool receive_batch(std::vector<FeedbackSample>& batch) = 0;
 
     // Create subscriptions for SerialDriverNode
     virtual std::vector<rclcpp::SubscriptionBase::SharedPtr>

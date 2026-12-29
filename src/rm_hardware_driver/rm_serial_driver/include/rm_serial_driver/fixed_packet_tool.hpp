@@ -20,6 +20,7 @@
 #define SERIAL_DRIVER_FIXED_PACKET_TOOL_HPP_
 
 // std
+#include <array>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -70,16 +71,33 @@ public:
   }
   bool recvPacket(FixedPacket<capacity> &packet);
 
+  /**
+   * @brief 一次读取最多 256 字节，按到达顺序解析其中的所有完整反馈。
+   * @param accept 接收候选帧起始指针；通过载荷校验并消费后返回 true。
+   * @return 本次是否至少接受一帧。
+   * @note 回调期间指针有效。校验失败时仅略过当前帧头，未收齐的尾部保留到下次。
+   */
+  template <typename Accept>
+  bool recv_batch(Accept accept) {
+    return read_packets<256>(accept);
+  }
+
   std::string getErrorMessage() { return transporter_->errorMessage(); }
 
 private:
+  /**
+   * @brief 只执行一次串口读取，单帧接口将读取上限限制为一个帧长。
+   * @param accept 校验并接收候选帧的回调。
+   * @return 本次是否至少接受一帧。
+   */
+  template <size_t ReadSize, typename Accept>
+  bool read_packets(Accept accept);
   bool checkPacket(uint8_t *tmp_buffer, int recv_len);
   bool simpleSendPacket(const FixedPacket<capacity> &packet);
 
 private:
   std::shared_ptr<TransporterInterface> transporter_;
   // data
-  uint8_t tmp_buffer_[capacity];       // NOLINT
   std::vector<uint8_t> recv_buffer_;
   // for realtime sending
   bool use_realtime_send_{false};
@@ -162,31 +180,39 @@ bool FixedPacketTool<capacity>::sendPacket(const FixedPacket<capacity> &packet) 
 
 template <int capacity>
 bool FixedPacketTool<capacity>::recvPacket(FixedPacket<capacity>& packet) {
-  // 缓存中的完整帧必须先消费，避免在下一次 read 阻塞或跳过残留数据。
-  const auto extract = [&]() {
-    while (recv_buffer_.size() >= static_cast<size_t>(capacity)) {
-      if (checkPacket(recv_buffer_.data(), capacity)) {
-        packet.copyFrom(recv_buffer_.data());
-        recv_buffer_.erase(recv_buffer_.begin(), recv_buffer_.begin() + capacity);
-        return true;
-      }
-      recv_buffer_.erase(recv_buffer_.begin());
-    }
-    return false;
-  };
-  if (extract()) {
+  // 每次扫描后只可能留下不足一帧的尾部，所以此处最多得到一帧。
+  return read_packets<capacity>([&](const uint8_t* bytes) {
+    packet.copyFrom(bytes);
     return true;
-  }
-  const int recv_len = transporter_->read(tmp_buffer_, capacity);
+  });
+}
+
+template <int capacity>
+template <size_t ReadSize, typename Accept>
+bool FixedPacketTool<capacity>::read_packets(Accept accept) {
+  std::array<uint8_t, ReadSize> buffer;
+  const int recv_len = transporter_->read(buffer.data(), buffer.size());
   if (recv_len > 0) {
     if (use_data_print_) {
       for (int i = 0; i < recv_len; ++i) {
-        std::cout << std::hex << static_cast<int>(tmp_buffer_[i]) << " ";
+        std::cout << std::hex << static_cast<int>(buffer[i]) << " ";
       }
       std::cout << "\n";
     }
-    recv_buffer_.insert(recv_buffer_.end(), tmp_buffer_, tmp_buffer_ + recv_len);
-    return extract();
+    recv_buffer_.insert(recv_buffer_.end(), buffer.begin(), buffer.begin() + recv_len);
+    size_t offset = 0;
+    bool accepted = false;
+    while (offset + capacity <= recv_buffer_.size()) {
+      auto* bytes = recv_buffer_.data() + offset;
+      if (checkPacket(bytes, capacity) && accept(bytes)) {
+        offset += capacity;
+        accepted = true;
+      } else {
+        ++offset;
+      }
+    }
+    recv_buffer_.erase(recv_buffer_.begin(), recv_buffer_.begin() + offset);
+    return accepted;
   }
   if (recv_len < 0) {
     FYT_ERROR("serial_driver", "transporter_->read() failed");

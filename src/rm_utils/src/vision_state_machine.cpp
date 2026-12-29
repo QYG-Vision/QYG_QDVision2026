@@ -493,26 +493,20 @@ bool VisionStateMachine::shouldDetect() const {
     return (mode == VisionMode::AUTO_AIM_RED || mode == VisionMode::AUTO_AIM_BLUE);
 }
 
-void VisionStateMachine::updateExposureTime(double exposure_time) {
-    CameraType current_type = current_camera_type_.get();
-
-    // 检查相机是否存在
-    if (hik_camera_.find(current_type) == hik_camera_.end()) {
+bool VisionStateMachine::updateExposureTime(double exposure_time, CameraType camera_type) {
+    const auto camera = hik_camera_.find(camera_type);
+    if (camera == hik_camera_.end()) {
         FYT_WARN(
             "vision_state_machine",
             "Camera {} does not exist, cannot update exposure time",
             "6mm"
         );
-        return;
+        return false;
     }
-
-    // 更新相机参数
-    auto& hik_camera = hik_camera_.at(current_type);
-    hik_camera.params_.exposure_time = exposure_time;
-    hik_camera.update_camera_setting();
-
-    // 同步更新配置
-    camera_configs_[current_type].hik_params.exposure_time = exposure_time;
+    if (!camera->second.set_exposure_time(exposure_time)) {
+        return false;
+    }
+    camera_configs_.at(camera_type).hik_params.exposure_time = exposure_time;
 
     FYT_INFO(
         "vision_state_machine",
@@ -520,6 +514,7 @@ void VisionStateMachine::updateExposureTime(double exposure_time) {
         "6mm",
         exposure_time
     );
+    return true;
 }
 
 void VisionStateMachine::updateGain(double gain) {

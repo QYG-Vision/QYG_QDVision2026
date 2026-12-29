@@ -88,7 +88,6 @@ private:
   qd::utils::VisionStateMachine& state_machine_;
 
   // 软同步时间戳
-  std::deque<double> offset_window_;
   utils::TimeSynchronizer time_sync_;
 };
 

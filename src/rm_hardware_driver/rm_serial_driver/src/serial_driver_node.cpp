@@ -22,7 +22,9 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <thread>
+#include <vector>
 // ros2
 #include <Eigen/Geometry>
 #include <rclcpp/rclcpp.hpp>
@@ -106,63 +108,98 @@ void SerialDriverNode::listenLoop() {
 
     auto last_receive_time = std::chrono::steady_clock::now();
     auto last_warning_time = last_receive_time - std::chrono::seconds(1);
+    using Sync = utils::TimeSynchronizer;
+    using Status = Sync::Status;
+    using namespace std::chrono;
     TimestampUnitCheck unit_check;
+    std::vector<protocol::FeedbackSample> batch;
+    batch.reserve(8);
+    const int64_t max_age_ns = std::isfinite(max_timestamp_age_) && max_timestamp_age_ > 0
+        && max_timestamp_age_ < 1e9 ? std::llround(max_timestamp_age_ * 1e9) : 0;
+    std::optional<int64_t> last_tf_ns;
     while (rclcpp::ok()) {
-        rm_interfaces::msg::SerialReceiveData receive_data;
-        if (protocol_->receive(receive_data)) {
-            last_receive_time = std::chrono::steady_clock::now();
-            const rclcpp::Time pc_now = this->now();
-            rclcpp::Time real_gimbal_time = pc_now; // 默认使用 PC 时间，后续会通过 PLL 同步调整
-            if (receive_data.pose_valid) {
+        if (!protocol_->receive_batch(batch)) {
+            const auto now = std::chrono::steady_clock::now();
+            const auto error_message = protocol_->getErrorMessage();
+            // 分段数据尚未拼成完整帧时继续接收，避免固定休眠造成串口积压。
+            if ((!error_message.empty() || now - last_receive_time >= std::chrono::seconds(1))
+                && now - last_warning_time >= std::chrono::seconds(1)) {
+                FYT_WARN(
+                    "serial_driver", "No valid serial feedback for {:.3f}s; transport status: {}",
+                    std::chrono::duration<double>(now - last_receive_time).count(),
+                    error_message.empty() ? "no transport error reported" : error_message);
+                last_warning_time = now;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
+        }
+
+        // 同一次 read 只取一对主机时钟。有效快照参与回推，模式和裁判信息逐帧处理。
+        const auto before = steady_clock::now();
+        const auto pc_now = this->now();
+        last_receive_time = before + (steady_clock::now() - before) / 2;
+        Sync::Batch timing {
+            pc_now.nanoseconds(),
+            duration_cast<nanoseconds>(last_receive_time.time_since_epoch()).count(),
+            true,
+            max_age_ns
+        };
+        for (const auto& sample: batch) {
+            if (decode_pose_data_age(sample.timing_byte).valid) {
+                timing.include(sample.data.mcu_timestamp);
+            }
+        }
+        timestamp_offset_ = this->get_parameter("timestamp_offset").as_double();
+        for (auto& sample: batch) {
+            auto& receive_data = sample.data;
+            const auto pose_age = decode_pose_data_age(sample.timing_byte);
+            auto status = Status::INVALID;
+            auto stamp = pc_now;
+            if (pose_age.valid) {
                 if (unit_check.looks_like_ms(receive_data.mcu_timestamp, last_receive_time)) {
                     FYT_WARN(
                         "serial_driver",
                         "MCU timestamp rate looks like ms. Expected us, check firmware "
-                        "and send the low 32 bits of imu.timestamp_us without dividing by 1000."
+                        "and send the low 32 bits of the sample time without dividing by 1000."
                     );
                 }
-                // 微秒计数回绕到 0 时仍是合法快照，保留原始值供解算去重。
-                real_gimbal_time = rclcpp::Time(
-                    time_sync_.sync_us_to_ns(receive_data.mcu_timestamp, pc_now.nanoseconds()),
-                    pc_now.get_clock_type()
-                );
-                timestamp_offset_ = this->get_parameter("timestamp_offset").as_double();
-                real_gimbal_time += rclcpp::Duration::from_seconds(timestamp_offset_);
-
-                // 异常的 MCU 时间戳不能阻塞 TF。正常串口延迟应远小于该阈值；超出时使用
-                // 当前 PC 时刻发布本次姿态，避免 armor_solver 查询图像时刻而触发未来外推。
-                const double timestamp_age = (pc_now - real_gimbal_time).seconds();
-                if (!std::isfinite(timestamp_age) || timestamp_age > max_timestamp_age_
-                    || timestamp_age < -max_timestamp_age_) {
-                    if (!timestamp_fallback_active_) {
-                        FYT_WARN(
-                            "serial_driver",
-                            "Invalid synchronized timestamp age {:.3f}s; using PC receive time",
-                            timestamp_age
-                        );
-                        time_sync_.reset();
-                        timestamp_fallback_active_ = true;
+                const auto result = time_sync_.observe(receive_data.mcu_timestamp, timing);
+                status = result.status;
+                if (result.accepted()) {
+                    const double age = (timing.wall_ns - result.stamp_ns) * 1e-9 - timestamp_offset_;
+                    if (!std::isfinite(age) || std::abs(age) > max_timestamp_age_) {
+                        status = Status::STALE;
+                    } else {
+                        const int64_t corrected =
+                            result.stamp_ns + std::llround(timestamp_offset_ * 1e9);
+                        if (corrected < 0) {
+                            status = Status::STALE;
+                        } else if (last_tf_ns && corrected <= *last_tf_ns
+                                   && status != Status::RESET) {
+                            status = Status::OUT_OF_ORDER;
+                        } else {
+                            stamp = rclcpp::Time(corrected, pc_now.get_clock_type());
+                            last_tf_ns = corrected;
+                        }
                     }
-                    receive_data.pose_stamp_fallback = true;
-                    real_gimbal_time = pc_now;
-                } else {
-                    timestamp_fallback_active_ = false;
                 }
             }
-
-            FYT_DEBUG(
-                "serial_driver",
-                " Serial communication delay: {:.2f} ms",
-                (pc_now - real_gimbal_time).seconds() * 1e3
-            );
-
-            receive_data.header.stamp = real_gimbal_time;
+            if (status == Status::STALE && !timestamp_fallback_active_) {
+                FYT_WARN("serial_driver", "Stale MCU pose, waiting for a fresh timestamp");
+                timestamp_fallback_active_ = true;
+            }
+            receive_data.pose_sync_status = static_cast<uint8_t>(status);
+            receive_data.pose_valid = status == Status::NORMAL || status == Status::RESET;
+            receive_data.pose_stamp_fallback = status == Status::STALE;
+            if (receive_data.pose_valid) {
+                timestamp_fallback_active_ = false;
+            }
+            receive_data.header.stamp = stamp;
             receive_data.header.frame_id = target_frame_;
 
             std_msgs::msg::Float64 pose_age_msg;
-            // NaN 表示旧电控未启用扩展；127 表示新电控报告姿态无效或年龄超限。
-            pose_age_msg.data = receive_data.pose_age_supported
-                ? static_cast<double>(receive_data.pose_age_ms)
+            pose_age_msg.data = pose_age.supported
+                ? static_cast<double>(pose_age.milliseconds)
                 : std::numeric_limits<double>::quiet_NaN();
             pose_data_age_pub_->publish(pose_age_msg);
 
@@ -175,7 +212,7 @@ void SerialDriverNode::listenLoop() {
                 }
             }
 
-            if (receive_data.pose_valid) {
+            if (receive_data.pose_valid && !receive_data.pose_stamp_fallback) {
                 geometry_msgs::msg::TransformStamped t;
                 // 反馈和两路 TF 共用同一份校正后的采样时间，不再减姿态年龄。
                 t.header = receive_data.header;
@@ -202,19 +239,6 @@ void SerialDriverNode::listenLoop() {
             );
 
             heartbeat_->publish();
-        } else {
-            const auto now = std::chrono::steady_clock::now();
-            const auto error_message = protocol_->getErrorMessage();
-            // 分段数据尚未拼成完整帧时继续接收，避免固定休眠造成串口积压。
-            if ((!error_message.empty() || now - last_receive_time >= std::chrono::seconds(1))
-                && now - last_warning_time >= std::chrono::seconds(1)) {
-                FYT_WARN(
-                    "serial_driver", "No valid serial feedback for {:.3f}s; transport status: {}",
-                    std::chrono::duration<double>(now - last_receive_time).count(),
-                    error_message.empty() ? "no transport error reported" : error_message);
-                last_warning_time = now;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }
 }

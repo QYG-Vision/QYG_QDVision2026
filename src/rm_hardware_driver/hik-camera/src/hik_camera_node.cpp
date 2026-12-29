@@ -131,8 +131,14 @@ private:
     rcl_interfaces::msg::SetParametersResult result;
     result.successful = true;
     for (const auto & param : parameters) {
-      if (param.get_name() == "exposure_time") {
-        state_machine_.updateExposureTime(param.as_double());
+      using qd::utils::CameraType;
+      if (param.get_name() == "camera_6mm.exposure_time") {
+        const auto camera = CameraType::CAMERA_NEAR_RANGE;
+        if (!state_machine_.updateExposureTime(param.as_double(), camera)) {
+          result.successful = false;
+          result.reason = "Cannot set " + param.get_name();
+          break;
+        }
       } else if (param.get_name() == "gain") {
         state_machine_.updateGain(param.as_double());
       } else {
