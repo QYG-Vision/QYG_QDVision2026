@@ -1140,18 +1140,7 @@ void ArmorSolverNode::init_accuracy_monitor() {
     declare_parameter("accuracy_manager.enable", true);
     declare_parameter("accuracy_manager.debug", true);
     const auto& defaults = accuracy_config_;
-    declare_bounded(
-        "accuracy_manager.horizontal_tolerance_mm",
-        defaults.horizontal_tolerance_mm,
-        0.01,
-        10000.0
-    );
-    declare_bounded(
-        "accuracy_manager.vertical_tolerance_mm",
-        defaults.vertical_tolerance_mm,
-        0.01,
-        10000.0
-    );
+    declare_bounded("accuracy_manager.rms_limit_deg", defaults.rms_limit_deg, 0.0, 180.0);
     declare_bounded(
         "accuracy_manager.statistics_window_ms",
         defaults.statistics_window_ms,
@@ -1179,15 +1168,13 @@ void ArmorSolverNode::refresh_accuracy_monitor() {
     const auto params = get_parameters(
         { "accuracy_manager.enable",
           "accuracy_manager.debug",
-          "accuracy_manager.horizontal_tolerance_mm",
-          "accuracy_manager.vertical_tolerance_mm",
+          "accuracy_manager.rms_limit_deg",
           "accuracy_manager.statistics_window_ms",
           "accuracy_manager.feedback_timeout_ms" }
     );
-    const AccuracyConfig config { params[2].as_double(),
-                                  params[3].as_double(),
-                                  params[4].as_double(),
-                                  params[5].as_double() };
+    const AccuracyConfig config {
+        params[2].as_double(), params[3].as_double(), params[4].as_double()
+    };
     std::lock_guard<std::mutex> lock(solver_state_mutex_);
     accuracy_debug_ = params[1].as_bool() && debug_pub_->get_subscription_count() > 0;
     accuracy_active_ = params[0].as_bool()
@@ -1210,7 +1197,11 @@ void ArmorSolverNode::check_fire_advice(rm_interfaces::msg::GimbalCmd& cmd) {
     const auto* sample = accuracy_manager_.current(tracking_monitor_.armor_start_ns());
     const bool planned_fire = cmd.fire_advice;
     const char* reason = fire_block_reason(
-        armor_target_.tracking, cmd.reference_valid, planned_fire, sample,
+        armor_target_.tracking,
+        cmd.reference_valid,
+        planned_fire,
+        sample,
+        accuracy_config_.rms_limit_deg,
         accuracy_active_ ? accuracy_status_ : "accuracy_disabled"
     );
     cmd.fire_advice = reason == nullptr;
@@ -1232,6 +1223,7 @@ void ArmorSolverNode::check_fire_advice(rm_interfaces::msg::GimbalCmd& cmd) {
         : MISSING;
 
     fill_accuracy_debug(msg, accuracy_debug_ ? sample : nullptr);
+    msg.rms_limit = accuracy_active_ && accuracy_debug_ ? accuracy_config_.rms_limit_deg : MISSING;
     msg.bullet_speed = cmd.bullet_speed > 0.0 ? cmd.bullet_speed : MISSING;
     msg.ballistic = MISSING;
     msg.offset = MISSING;

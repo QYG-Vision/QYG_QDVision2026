@@ -52,7 +52,7 @@ public:
     struct Result {
         std_msgs::msg::Header header;
         std::string id;
-        int32_t plate = -1;
+        int32_t plate = -1; // 两条参考选板不一致时为 -1，仅供绘制跟踪曲线
         double distance_m = std::numeric_limits<double>::quiet_NaN();
         double gap_ms = 0.0;
         Axis yaw;
@@ -60,7 +60,6 @@ public:
         uint32_t rmse_count = 0;
         double rmse_span_ms = 0.0;
         bool new_segment = false;
-        bool evaluation_valid = true; // 两条参考同板且未跨越独立期望的切板时刻
         Time received {};
     };
 
@@ -77,7 +76,7 @@ public:
     bool record(const rm_interfaces::msg::GimbalCmd& command, const Reference& reference);
 
     /**
-     * @brief 获取 MPC 连续选板区间的起点，供原有开火联锁检查。
+     * @brief 获取最新规划和独立期望各自保持板位不变的连续区间起点。
      * @return ROS 时间，单位 ns，无规划时为 0。
      */
     int64_t armor_start_ns() const {

@@ -2,7 +2,7 @@
 
 ## 装甲板 V2 TinyMPC
 
-规划器使用与同济实现一致的双积分模型、10 ms 步长和 100 点参考窗口，yaw、pitch 分轴运行 TinyMPC，并输出窗口中点的绝对角度、角速度和角加速度。规划器用参考轨迹首点初始化。MPC 按规划误差和切板保护给出开火建议，节点再用对齐后的双轴误差检查开火建议。
+规划器使用与同济实现一致的双积分模型、10 ms 步长和 100 点参考窗口，yaw、pitch 分轴运行 TinyMPC，并输出窗口中点的绝对角度、角速度和角加速度。规划器用参考轨迹首点初始化。MPC 按规划误差和切板保护给出开火建议，节点再按当前板的双轴 RMS 与手动上限决定是否放行。
 
 参数位于 [armor_solver_params.yaml](../../rm_bringup/config/node_params/armor_solver_params.yaml)。修改 MPC 配置后重启节点。
 
@@ -17,7 +17,7 @@
 
 | 话题 | 消息类型 | 对应时刻 | 重点观察 |
 | --- | --- | --- | --- |
-| `/armor_solver/debug` | `SolverDebug` | 指令决策 | 联锁角差和毫米偏差、双轴 RMS、开火判定、弹道 |
+| `/armor_solver/debug` | `SolverDebug` | 指令决策 | 双轴 RMS 与开火上限、瞬时角差和毫米偏差、开火判定、弹道 |
 | `/armor_solver/track` | `TrackingDebug` | 姿态反馈采样 | 同一时刻的参考、规划、实测和误差分解 |
 | `/armor_solver/ekf` | `EkfDebug` | 图像采样 | 每块已采用板的观测、预测、新息及整车后验 |
 | `/armor_solver/vision_delay` | `VisionDelay` | 原始图像时间戳 | 每个取出帧的视觉处理耗时，独立于串口 |
@@ -25,32 +25,48 @@
 
 以上调试话题均使用 SensorDataQoS，按订阅发布。调试角度用度、角速度用 °/s、耗时用 ms。
 `target`、`measurement`、`cmd_gimbal`、`serial/receive` 的角度仍使用弧度制。
-更新后需要同步使用新消息定义和布局。旧包保留原话题、字段和单位，不能直接套用新布局。
+`SolverDebug` 已用 `rms_limit` 取代两条分轴容差。部署时先重新编译 `rm_interfaces`，再编译 `armor_solver` 和其他使用该消息的节点。回看旧包时使用对应版本的消息定义和布局。
 需要复盘时可参考[录包清单](../../../自瞄上车测试步骤.md)，默认自动录包未包含这些话题。
 
 ### 综合调试
 
-一条 `debug` 记录一次决策，联锁角差取当前连续选板区间内最近的有效对齐反馈。
+一条 `debug` 记录一次决策，双轴 RMS 取当前连续选板区间内最新的有效统计。
 同一反馈可供多次决策使用。要按反馈样本统计误差，应使用 `track`。
 画面中没有有效浮点数据时用 NaN 留空，以区分无数据和真实的零值。
 
 | 问题 | 同屏对照的字段 | 读法 |
 | --- | --- | --- |
 | 目标是否发生变化 | `id`、`tracking`、`plate`、`distance` | 板位未知为 −1。距离单位 m，有对齐样本时取插值距离，否则用本轮预测距离 |
-| 偏差是否超限 | `yaw_err`、`yaw_limit`、`pitch_err`、`pitch_limit` | 联锁使用含前移的 MPC 参考减实测，逐轴用绝对值与正容差比较 |
+| 误差是否放行 | `rms`、`rms_limit`、`rms_span_ms` | 上限为正且双轴 RMS 小于或等于上限时通过误差检查。有效时长以 ms 计 |
+| 哪一轴偏得多 | `yaw_err`、`pitch_err` | 同一采样时刻的独立期望角减实测角，保留符号 |
 | 对应多少毫米 | `yaw_mm`、`pitch_mm`、`distance` | 每轴按 1000 × 距离(m) × tan(该轴角差) 投影，角差绝对值达到 90° 时留空 |
 | 为什么没开火 | `mpc_fire`、`fire`、`reason` | 规划建议、最终建议和首个拦截原因 |
 | 补偿是否合理 | `bullet_speed`、`ballistic`、`offset` | 本轮使用的弹速(m/s)、弹道仰角增量和手动 pitch 补偿(°，向上为正) |
 
 `reason` 按决策顺序给出一个原因。失去目标为 `no_target`，规划无效为 `plan_failed`，
 规划未通过为 `mpc_hold`。轮腿沿用 40 字节发送、32 字节反馈，发送帧偏移 1 只反映最终开火建议。
-当前板最新对齐样本的 yaw 和 pitch 误差绝对值都不超过各自容差才放行，等于边界也合格。
-超差显示 yaw_error 或 pitch_error。首次等待、切板后等待新样本、超时或关闭误差系统均不放行。
-RMS 只用于观察跟随质量，窗口未满也可以检查联锁。轮腿协议没有拨弹速度字段。
+轮腿不计算或下发拨弹速度。首次等待、切板后等待新样本、反馈超时或关闭误差系统均不放行。
+
+### 手动设置 RMS 放行上限
+
+在 [armor_solver_params.yaml](../../rm_bringup/config/node_params/armor_solver_params.yaml) 中设置
+`accuracy_manager.rms_limit_deg`，单位为度。默认 `0.0` 只统计，已有有效样本且 MPC 允许时，
+`reason` 显示 `rms_limit_unset`。填入正值后，超限显示 `rms_error`，通过全部检查时显示 `normal`。
+首个同板有效样本即可判定，随后使用最近 50 ms 内的时间加权双轴 RMS。瞬时角差和毫米偏差只供诊断。
+
+在默认命名空间下，可在已加载工作区环境的终端手动输入上限并对照 Foxglove「误差与开火」页。
+
+```bash
+read -r -p "双轴 RMS 放行上限（度，请输入小数） " rms_limit_deg
+ros2 param set /armor_solver accuracy_manager.rms_limit_deg "$rms_limit_deg"
+```
+
+节点约每 50 ms 读取一次参数。只改上限会保留当前窗口，运行时设置不写回 YAML。
+更改统计窗口或反馈超时后，需要重新收到有效反馈。
 
 ### 云台跟随和双轴 RMS
 
-在「分轴跟踪」中看同一反馈采样时刻的四条角度曲线。Yaw 取最短角差，Pitch 向下为正。
+在 Foxglove「云台跟随」或 PlotJuggler「分轴跟踪」中看同一反馈采样时刻的四条角度曲线。Yaw 取最短角差，Pitch 向下为正。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -60,9 +76,8 @@ RMS 只用于观察跟随质量，窗口未满也可以检查联锁。轮腿协�
 | `actual` | 电控实测角 |
 
 `plan_err = mpc_ref − plan`，`track_err = plan − actual`，`err = ref − actual`。
-调整额外前移时观看 `ref` 和 `actual`。两条参考不同时，`debug.yaw_err`、`debug.pitch_err`
-仍对应原联锁的 `mpc_ref − actual`。两条参考选中不同板时暂停 RMS 统计。
-独立期望切板时不跨板插值。联锁仍按 MPC 板位判断，只有 MPC 切板才需要等待新板反馈。
+`debug.yaw_err`、`debug.pitch_err` 和双轴 RMS 都使用 `err`。额外前移只作用于 MPC 参考。
+两条参考选中不同板时只发布跟踪曲线。任一参考切板都需要等待新的同板反馈，切走再切回也会重置窗口。
 
 * 跟随曲线按反馈采样时刻插值，不外推、不跨板。切板、无效规划、时间倒退、间隔超过 20 ms 或更换目标时分段。
   无效姿态、使用接收时间代替采样时间、重复或乱序反馈不计入统计。
@@ -70,9 +85,7 @@ RMS 只用于观察跟随质量，窗口未满也可以检查联锁。轮腿协�
   内的有效时长加权。每个样本代表上次到本次采样的时间段，窗口左端只计重合部分，首个样本显示瞬时误差。
   以度为单位，`rms² = 平均(yaw.err² + pitch.err²) = bias² + jitter²`。两轴有符号均值为
   `yaw_mean`、`pitch_mean`，均值向量的长度为 `bias`，去掉均值后的波动为 `jitter`。实际覆盖时长见 `rms_span_ms`。
-* `accuracy_manager.horizontal_tolerance_mm` 和 `vertical_tolerance_mm` 仅用于原有单帧联锁。
-  角度上限按 `atan2(容差毫米值 × 0.001, distance)` 计算。修改容差或窗口后等待新反馈。
-  `feedback_timeout_ms` 同时限制采样年龄和接收间隔。超时后不沿用前一帧误差。
+* `accuracy_manager.feedback_timeout_ms` 同时限制采样年龄和接收间隔。超时后不沿用前一帧误差。
   `accuracy_manager.debug` 控制综合页的误差显示，不影响跟随曲线和开火判定。
 
 ### EKF 观测

@@ -5,11 +5,11 @@
    <Container>
     <DockSplitter count="2" sizes="0.5;0.5" orientation="|">
      <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
-      <DockArea name="联锁误差 (°)">
+      <DockArea name="双轴 RMS 与开火上限 (°)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
-        <curve color="#1f77b4" name="/armor_solver/debug/yaw_err"/>
-        <curve color="#ff7f0e" name="/armor_solver/debug/pitch_err"/>
+        <curve color="#2ca02c" name="/armor_solver/debug/rms"/>
+        <curve color="#d62728" name="/armor_solver/debug/rms_limit"/>
        </plot>
       </DockArea>
       <DockArea name="等效偏差 (mm)">
@@ -21,12 +21,11 @@
       </DockArea>
      </DockSplitter>
      <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
-      <DockArea name="独立期望角的双轴误差 (°)">
+      <DockArea name="分轴瞬时误差 (°)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
-        <curve color="#2ca02c" name="/armor_solver/debug/rms"/>
-        <curve color="#d62728" name="/armor_solver/debug/bias"/>
-        <curve color="#9467bd" name="/armor_solver/debug/jitter"/>
+        <curve color="#1f77b4" name="/armor_solver/debug/yaw_err"/>
+        <curve color="#ff7f0e" name="/armor_solver/debug/pitch_err"/>
        </plot>
       </DockArea>
       <DockArea name="规划与最终开火建议">
@@ -61,11 +60,12 @@
         <curve color="#d62728" name="/armor_solver/track/yaw/err"/>
        </plot>
       </DockArea>
-      <DockArea name="单边容差 (°)">
+      <DockArea name="双轴 RMS、持续偏差与波动 (°)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
-        <curve color="#1f77b4" name="/armor_solver/debug/yaw_limit"/>
-        <curve color="#ff7f0e" name="/armor_solver/debug/pitch_limit"/>
+        <curve color="#2ca02c" name="/armor_solver/debug/rms"/>
+        <curve color="#1f77b4" name="/armor_solver/debug/bias"/>
+        <curve color="#9467bd" name="/armor_solver/debug/jitter"/>
        </plot>
       </DockArea>
      </DockSplitter>
@@ -109,10 +109,11 @@
         <curve color="#d62728" name="/armor_solver/debug/pitch_mm"/>
        </plot>
       </DockArea>
-      <DockArea name="双轴 RMS 和有符号均值 (°)">
+      <DockArea name="双轴 RMS、开火上限与分轴均值 (°)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
         <curve color="#2ca02c" name="/armor_solver/debug/rms"/>
+        <curve color="#d62728" name="/armor_solver/debug/rms_limit"/>
         <curve color="#1f77b4" name="/armor_solver/debug/yaw_mean"/>
         <curve color="#ff7f0e" name="/armor_solver/debug/pitch_mean"/>
        </plot>
@@ -121,6 +122,7 @@
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
         <curve color="#1f77b4" name="/armor_solver/debug/tracking"/>
+        <curve color="#ff7f0e" name="/armor_solver/debug/mpc_fire"/>
         <curve color="#2ca02c" name="/armor_solver/debug/fire"/>
        </plot>
       </DockArea>

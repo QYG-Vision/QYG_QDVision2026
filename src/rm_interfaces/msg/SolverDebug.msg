@@ -5,18 +5,17 @@ bool tracking            # 已跟踪到目标
 int32 plate -1           # 选中的整车板位，未知为 -1
 float64 distance         # 对齐样本的三维距离，尚无样本时取本轮预测距离，m
 
-# 沿用轮腿原联锁，以下单帧误差按含额外前移的 MPC 参考减实测计算。
+# 独立期望角减实测角的瞬时误差和毫米投影，仅供诊断。
 float64 yaw_err          # 参考减实测，取最短角差
 float64 pitch_err        # 参考减实测，向下为正
-float64 yaw_limit        # 水平单边角度容差
-float64 pitch_limit      # 垂直单边角度容差
 float64 yaw_mm           # 水平等效偏差，mm，非实弹落点
 float64 pitch_mm         # 垂直等效偏差，mm
 
-# 独立期望角减实测角的时间加权统计，不参与开火联锁。
+# 当前连续选板区间内的时间加权统计。
 float64 yaw_mean         # 有符号水平平均误差
 float64 pitch_mean       # 有符号垂直平均误差
 float64 rms              # 双轴合成均方根误差
+float64 rms_limit        # 手动设置的双轴 RMS 放行上限，0 表示仅统计
 float64 bias             # 两轴均值组成的向量长度
 float64 jitter           # 扣除均值后的双轴均方根误差
 float64 rms_span_ms      # 当前有效统计时长，ms

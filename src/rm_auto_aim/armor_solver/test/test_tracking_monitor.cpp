@@ -87,49 +87,59 @@ namespace {
         EXPECT_NEAR(aligned->yaw.track_err, 0.05, 1e-6);
     }
 
-    TEST_F(MonitorTest, evaluation_switch_never_replaces_the_mpc_interlock) {
+    TEST_F(MonitorTest, requires_fresh_same_plate_feedback_after_either_reference_switches) {
         AccuracyManager manager;
         cmd.distance = 4.0;
         cmd.header.stamp = rclcpp::Time(100'000'000);
         EXPECT_FALSE(monitor.record(cmd, { 0.0, 0.0, 0, 0 }));
         const auto initial = observe(100);
         ASSERT_TRUE(initial && manager.observe(*initial));
+        ASSERT_NE(manager.current(monitor.armor_start_ns()), nullptr);
         cmd.header.stamp = rclcpp::Time(104'000'000);
         EXPECT_TRUE(monitor.record(cmd, { 0.0, 0.0, 1, 0 }));
-        // MPC 切板仍须等待新板反馈，禁止跨板插值。
+        // MPC 先切板，两条参考暂时异板，只允许发布跟踪曲线。
+        EXPECT_EQ(monitor.armor_start_ns(), 104'000'000);
         EXPECT_FALSE(manager.current(monitor.armor_start_ns()));
         EXPECT_FALSE(observe(102));
         const auto mismatch = observe(104);
-        ASSERT_TRUE(mismatch && manager.observe(*mismatch));
-        EXPECT_EQ(mismatch->plate, 1);
-        EXPECT_FALSE(mismatch->evaluation_valid);
+        ASSERT_TRUE(mismatch);
+        EXPECT_EQ(mismatch->plate, -1);
+        EXPECT_FALSE(manager.observe(*mismatch));
         EXPECT_TRUE(std::isnan(mismatch->yaw.rmse));
-        const auto* interlock = manager.current(monitor.armor_start_ns());
-        ASSERT_TRUE(interlock);
-        EXPECT_TRUE(std::isnan(interlock->rms));
-        EXPECT_EQ(fire_block_reason(true, true, true, interlock, "waiting"), nullptr);
+        EXPECT_EQ(manager.current(monitor.armor_start_ns()), nullptr);
 
         cmd.header.stamp = rclcpp::Time(108'000'000);
         EXPECT_TRUE(monitor.record(cmd, { 0.04, 0.0, 1, 1 }));
-        EXPECT_EQ(monitor.armor_start_ns(), 104'000'000);
-        // 只有独立期望切板时，MPC 仍能插值并按原容差拦截。
-        const auto crossing = observe(106);
-        ASSERT_TRUE(crossing && manager.observe(*crossing));
-        EXPECT_TRUE(std::isnan(crossing->yaw.ref));
-        EXPECT_NEAR(crossing->yaw.mpc_ref, 0.02, 1e-12);
-        interlock = manager.current(monitor.armor_start_ns());
-        ASSERT_TRUE(interlock);
-        EXPECT_TRUE(std::isnan(interlock->rms));
-        EXPECT_STREQ(fire_block_reason(true, true, true, interlock, "waiting"), "yaw_error");
+        // 独立期望切板同样禁止跨板插值，必须等到同板的新反馈。
+        EXPECT_EQ(monitor.armor_start_ns(), 108'000'000);
+        EXPECT_FALSE(observe(106));
+        EXPECT_EQ(manager.current(monitor.armor_start_ns()), nullptr);
         const auto aligned = observe(108);
         ASSERT_TRUE(aligned && manager.observe(*aligned));
         EXPECT_TRUE(aligned->new_segment);
-        EXPECT_TRUE(aligned->evaluation_valid);
+        EXPECT_EQ(aligned->plate, 1);
         EXPECT_EQ(aligned->rmse_count, 1U);
         const auto* current = manager.current(monitor.armor_start_ns());
         ASSERT_TRUE(current);
         EXPECT_DOUBLE_EQ(current->span_ms, 0.0);
         EXPECT_DOUBLE_EQ(current->rms, 0.0);
+        EXPECT_DOUBLE_EQ(current->yaw_err, 0.0);
+        EXPECT_EQ(fire_block_reason(true, true, true, current, 0.2, "waiting"), nullptr);
+
+        // 仅独立期望切走又切回，中途没有反馈，也不能沿用先前的合格样本。
+        cmd.header.stamp = rclcpp::Time(112'000'000);
+        EXPECT_TRUE(monitor.record(cmd, { 0.04, 0.0, 1, 2 }));
+        EXPECT_EQ(manager.current(monitor.armor_start_ns()), nullptr);
+        cmd.header.stamp = rclcpp::Time(116'000'000);
+        EXPECT_TRUE(monitor.record(cmd, { 0.04, 0.0, 1, 1 }));
+        EXPECT_EQ(monitor.armor_start_ns(), 116'000'000);
+        EXPECT_EQ(manager.current(monitor.armor_start_ns()), nullptr);
+        const auto returned = observe(116);
+        ASSERT_TRUE(returned && manager.observe(*returned));
+        EXPECT_TRUE(returned->new_segment);
+        current = manager.current(monitor.armor_start_ns());
+        ASSERT_TRUE(current);
+        EXPECT_DOUBLE_EQ(current->span_ms, 0.0);
     }
 
     TEST_F(MonitorTest, rejectsInvalidRepeatedAndUnbracketedSamples) {

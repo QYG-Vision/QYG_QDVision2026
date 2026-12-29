@@ -8,7 +8,7 @@ float64 exp_pitch                      # 独立评价 pitch，同上，向下为
 float64 yaw_diff                       # 当前 yaw 与期望 yaw 的角度误差
 float64 pitch_diff                     # 期望 pitch 与当前 pitch 的角度误差，向下为正
 float64 distance                       # 云台到预测瞄准点的空间距离，单位 m
-bool fire_advice                       # 自瞄最终建议，须同时通过规划保护和最新对齐双轴误差检查
+bool fire_advice                       # 自瞄最终建议，须同时通过规划保护和当前板双轴 RMS 检查
 float64 bullet_speed                   # 解算实际采用的电控弹速，单位 m/s；未收到有效值时为 0
 float64 yaw_vel                        # 几何瞄准角的 yaw 角速度，单位 rad/s
 float64 pitch_vel                      # 几何瞄准角的 pitch 角速度，单位 rad/s，向下为正

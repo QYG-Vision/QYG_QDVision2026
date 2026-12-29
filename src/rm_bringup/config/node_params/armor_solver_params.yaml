@@ -57,15 +57,14 @@
         fire_thresh: 0.03             # 开火采样点的两轴规划误差范数阈值，rad
         armor_switch_guard_time: 0.05  # 开火采样点前、后各自的切板保护时长，s
 
-    # 7. 联锁沿用含前移的 MPC 参考。独立期望角的 RMS 仅供调试。
-    # 约每 50 ms 读取参数。最新样本双轴合格且 MPC 允许才建议开火，不等待满窗。
+    # 7. 用独立期望角减实测角计算时间加权双轴 RMS。约每 50 ms 读取参数。
+    # MPC 允许且当前板 RMS 不超过手动上限才建议开火，首个有效反馈即可判定。
     accuracy_manager:
       enable: true                   # 关闭后无有效误差，禁止建议开火
       debug: true                    # 控制综合调试中的误差与 RMS 显示，判定无需订阅
-      horizontal_tolerance_mm: 80.0  # yaw 水平单边容差，mm
-      vertical_tolerance_mm: 60.0    # pitch 垂直单边容差，mm
-      statistics_window_ms: 50.0    # 双轴 RMS 统计窗口，ms
-      feedback_timeout_ms: 100.0      # 云台反馈超时时长，ms
+      rms_limit_deg: 0.0             # 手动填写放行上限（度），0 只统计、不建议开火
+      statistics_window_ms: 50.0     # 双轴 RMS 统计窗口，ms
+      feedback_timeout_ms: 100.0     # 云台反馈超时时长，ms
 
     # 8. 调试图像输出：修改开关后重启生效，关闭时录包也不含结果图。
     result_img_enabled: true  # true 开启结果图，false 不创建结果图话题和发布线程

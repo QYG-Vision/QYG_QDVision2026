@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <gtest/gtest.h>
+#include <limits>
 
 namespace qd::auto_aim {
 namespace {
@@ -34,19 +35,26 @@ namespace {
         EXPECT_TRUE(std::isnan(msg.yaw.rmse));
     }
 
-    TEST(FireAdvice, requires_both_axes_and_planner_without_waiting_for_window) {
+    TEST(FireAdvice, checks_target_plan_and_feedback_before_rms) {
         AccuracySample sample {};
-        sample.span_ms = 0.0;
-        sample.yaw_ok = true;
-        sample.pitch_ok = true;
-        EXPECT_EQ(fire_block_reason(true, true, true, &sample, "waiting"), nullptr);
-        EXPECT_STREQ(fire_block_reason(true, true, false, &sample, "waiting"), "mpc_hold");
-        EXPECT_STREQ(fire_block_reason(true, true, true, nullptr, "timeout"), "timeout");
-        sample.pitch_ok = false;
-        EXPECT_STREQ(fire_block_reason(true, true, true, &sample, "waiting"), "pitch_error");
-        sample.pitch_ok = true;
-        sample.yaw_ok = false;
-        EXPECT_STREQ(fire_block_reason(true, true, true, &sample, "waiting"), "yaw_error");
+        sample.rms = 0.0;
+        EXPECT_STREQ(fire_block_reason(false, false, false, nullptr, 0.0, "wait"), "no_target");
+        EXPECT_STREQ(fire_block_reason(true, false, false, nullptr, 0.0, "wait"), "plan_failed");
+        EXPECT_STREQ(fire_block_reason(true, true, false, &sample, 1.0, "wait"), "mpc_hold");
+        EXPECT_STREQ(fire_block_reason(true, true, true, nullptr, 0.0, "timeout"), "timeout");
+    }
+
+    TEST(FireAdvice, includes_the_limit_and_rejects_invalid_rms_or_limit) {
+        AccuracySample sample {};
+        EXPECT_STREQ(fire_block_reason(true, true, true, &sample, 1.0, "wait"), "rms_error");
+        sample.rms = M_PI / 180.0;
+        EXPECT_EQ(fire_block_reason(true, true, true, &sample, 1.0, "wait"), nullptr);
+        EXPECT_STREQ(fire_block_reason(true, true, true, &sample, 0.99, "wait"), "rms_error");
+        for (double limit: { 0.0, -1.0, 181.0, std::numeric_limits<double>::quiet_NaN() }) {
+            EXPECT_STREQ(
+                fire_block_reason(true, true, true, &sample, limit, "wait"), "rms_limit_unset"
+            );
+        }
     }
 } // namespace
 } // namespace qd::auto_aim

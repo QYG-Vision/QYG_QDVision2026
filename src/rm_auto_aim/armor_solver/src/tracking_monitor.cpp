@@ -44,8 +44,8 @@ bool TrackingMonitor::record(
     target_id_ = command.id;
     frame_id_ = command.header.frame_id;
     const bool continuous = !plans_.empty();
-    // 联锁只跟随 MPC 的连续板位，独立期望切板仅重置统计。
-    if (!continuous || plans_.back().mpc.plate != reference.plate) {
+    // 任意一条参考切板都要等待新段反馈，包括切走又切回的情况。
+    if (!continuous || !plans_.back().mpc.same_segment(reference)) {
         armor_start_ns_ = stamp;
     }
     plans_.push_back({ stamp,
@@ -131,7 +131,7 @@ std::optional<TrackingMonitor::Result> TrackingMonitor::observe(
     }
     const auto& a = plans_.front();
     const auto& b = a.stamp == stamp ? a : plans_[1];
-    if (a.mpc.plate != b.mpc.plate) {
+    if (!a.mpc.same_segment(b.mpc)) {
         return std::nullopt;
     }
     const auto gap = b.stamp - a.stamp;
@@ -141,10 +141,8 @@ std::optional<TrackingMonitor::Result> TrackingMonitor::observe(
         return std::remainder(x + u * std::remainder(y - x, TURN), TURN);
     };
     Result s;
-    s.plate = a.mpc.plate;
-    const bool same_eval_plate = a.mpc.eval_plate == b.mpc.eval_plate;
-    s.evaluation_valid = same_eval_plate && a.mpc.eval_plate == a.mpc.plate;
-    constexpr double MISSING = std::numeric_limits<double>::quiet_NaN();
+    // 两条参考暂时异板时仍发布曲线，异板样本不参与统计和开火判定。
+    s.plate = a.mpc.plate == a.mpc.eval_plate ? a.mpc.plate : -1;
     s.new_segment = new_segment_;
     new_segment_ = false;
     if (a.distance_m > 0.0 && b.distance_m > 0.0 && std::isfinite(a.distance_m)
@@ -155,14 +153,14 @@ std::optional<TrackingMonitor::Result> TrackingMonitor::observe(
     s.header = feedback.header;
     s.id = target_id_;
     s.gap_ms = gap * 1e-6;
-    s.yaw.ref = same_eval_plate ? yaw_at(a.ref_yaw, b.ref_yaw) : MISSING;
+    s.yaw.ref = yaw_at(a.ref_yaw, b.ref_yaw);
     s.yaw.mpc_ref = yaw_at(a.mpc.yaw, b.mpc.yaw);
     s.yaw.plan = yaw_at(a.yaw, b.yaw);
     s.yaw.actual = feedback.yaw;
     s.yaw.plan_err = std::remainder(s.yaw.mpc_ref - s.yaw.plan, TURN);
     s.yaw.track_err = std::remainder(s.yaw.plan - s.yaw.actual, TURN);
     s.yaw.err = std::remainder(s.yaw.ref - s.yaw.actual, TURN);
-    s.pitch.ref = same_eval_plate ? lerp(a.ref_pitch, b.ref_pitch) : MISSING;
+    s.pitch.ref = lerp(a.ref_pitch, b.ref_pitch);
     s.pitch.mpc_ref = lerp(a.mpc.pitch, b.mpc.pitch);
     s.pitch.plan = lerp(a.pitch, b.pitch);
     s.pitch.actual = feedback.pitch;
@@ -172,7 +170,7 @@ std::optional<TrackingMonitor::Result> TrackingMonitor::observe(
 
     last_stamp_ = stamp;
     last_mcu_ = feedback.mcu_timestamp;
-    if (!collect_tracking || !s.evaluation_valid) {
+    if (!collect_tracking || s.plate < 0) {
         errors_.clear();
         sums_.fill(0.0);
         return s;

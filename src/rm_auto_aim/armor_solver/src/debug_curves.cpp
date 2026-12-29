@@ -45,7 +45,6 @@ rm_interfaces::msg::TrackingDebug make_tracking_debug(const TrackingMonitor::Res
 void fill_accuracy_debug(rm_interfaces::msg::SolverDebug& msg, const AccuracySample* sample) {
     if (!sample) {
         msg.yaw_err = msg.pitch_err = MISSING;
-        msg.yaw_limit = msg.pitch_limit = MISSING;
         msg.yaw_mm = msg.pitch_mm = MISSING;
         msg.yaw_mean = msg.pitch_mean = MISSING;
         msg.rms = msg.bias = msg.jitter = msg.rms_span_ms = MISSING;
@@ -54,8 +53,6 @@ void fill_accuracy_debug(rm_interfaces::msg::SolverDebug& msg, const AccuracySam
     msg.distance = sample->distance_m;
     msg.yaw_err = angles::to_degrees(sample->yaw_err);
     msg.pitch_err = angles::to_degrees(sample->pitch_err);
-    msg.yaw_limit = angles::to_degrees(sample->yaw_limit);
-    msg.pitch_limit = angles::to_degrees(sample->pitch_limit);
     msg.yaw_mm = offset_mm(sample->yaw_err, sample->distance_m);
     msg.pitch_mm = offset_mm(sample->pitch_err, sample->distance_m);
     msg.yaw_mean = angles::to_degrees(sample->yaw_mean);
@@ -71,6 +68,7 @@ const char* fire_block_reason(
     bool valid,
     bool planned_fire,
     const AccuracySample* sample,
+    double rms_limit_deg,
     const char* missing
 ) {
     if (!tracking) {
@@ -85,10 +83,10 @@ const char* fire_block_reason(
     if (!sample) {
         return missing;
     }
-    if (!sample->yaw_ok) {
-        return "yaw_error";
+    if (!(rms_limit_deg > 0.0 && rms_limit_deg <= 180.0)) {
+        return "rms_limit_unset";
     }
-    return sample->pitch_ok ? nullptr : "pitch_error";
+    return sample->rms <= angles::from_degrees(rms_limit_deg) ? nullptr : "rms_error";
 }
 
 } // namespace qd::auto_aim

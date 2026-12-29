@@ -17,8 +17,8 @@
               "direction": "column",
               "first": {
                 "direction": "column",
-                "first": "Plot!qdyawlimit",
-                "second": "Plot!qdpitchlimit",
+                "first": "Plot!qdrmsoverview",
+                "second": "Plot!qdinstant",
                 "splitPercentage": 50
               },
               "second": {
@@ -76,8 +76,8 @@
             "direction": "row",
             "first": {
               "direction": "column",
-              "first": "Plot!qdreserve",
-              "second": "Plot!qdpitchlimit",
+              "first": "Plot!qdfirerms",
+              "second": "Plot!qdrmsspan",
               "splitPercentage": 50
             },
             "second": {
@@ -305,19 +305,19 @@
       "sidebarDimension": 142,
       "foxglovePanelTitle": "规划与最终开火建议"
     },
-    "Plot!qdyawlimit": {
+    "Plot!qdrmsoverview": {
       "paths": [
         {
-          "value": "/armor_solver/debug.yaw_err.@abs",
-          "label": "绝对误差",
-          "color": "#DB5269",
+          "value": "/armor_solver/debug.rms",
+          "label": "双轴 RMS",
+          "color": "#16A085",
           "enabled": true,
           "timestampMethod": "headerStamp"
         },
         {
-          "value": "/armor_solver/debug.yaw_limit",
-          "label": "容差",
-          "color": "#3788DD",
+          "value": "/armor_solver/debug.rms_limit",
+          "label": "开火上限",
+          "color": "#DB5269",
           "enabled": true,
           "timestampMethod": "headerStamp"
         }
@@ -330,21 +330,22 @@
       "isSynced": true,
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
-      "foxglovePanelTitle": "水平联锁误差与容差（°）"
+      "minYValue": "0",
+      "foxglovePanelTitle": "双轴 RMS 与开火上限（°）"
     },
-    "Plot!qdpitchlimit": {
+    "Plot!qdinstant": {
       "paths": [
         {
-          "value": "/armor_solver/debug.pitch_err.@abs",
-          "label": "绝对误差",
-          "color": "#DB5269",
+          "value": "/armor_solver/debug.yaw_err",
+          "label": "水平误差",
+          "color": "#3788DD",
           "enabled": true,
           "timestampMethod": "headerStamp"
         },
         {
-          "value": "/armor_solver/debug.pitch_limit",
-          "label": "容差",
-          "color": "#3788DD",
+          "value": "/armor_solver/debug.pitch_err",
+          "label": "俯仰误差",
+          "color": "#E88136",
           "enabled": true,
           "timestampMethod": "headerStamp"
         }
@@ -357,7 +358,7 @@
       "isSynced": true,
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
-      "foxglovePanelTitle": "垂直误差与容差（°）"
+      "foxglovePanelTitle": "分轴瞬时误差（°）"
     },
     "Plot!qdratio": {
       "paths": [
@@ -658,19 +659,19 @@
       "sidebarDimension": 142,
       "foxglovePanelTitle": "近 1 秒总误差 RMSE（°）"
     },
-    "Plot!qdreserve": {
+    "Plot!qdfirerms": {
       "paths": [
         {
-          "value": "/armor_solver/debug.yaw_err.@abs",
-          "label": "yaw_err.@abs",
-          "color": "#3788DD",
+          "value": "/armor_solver/debug.rms",
+          "label": "双轴 RMS",
+          "color": "#16A085",
           "enabled": true,
           "timestampMethod": "headerStamp"
         },
         {
-          "value": "/armor_solver/debug.yaw_limit",
-          "label": "yaw_limit",
-          "color": "#E88136",
+          "value": "/armor_solver/debug.rms_limit",
+          "label": "开火上限",
+          "color": "#DB5269",
           "enabled": true,
           "timestampMethod": "headerStamp"
         }
@@ -683,21 +684,15 @@
       "isSynced": true,
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
-      "foxglovePanelTitle": "Yaw 误差与容差（°）"
+      "minYValue": "0",
+      "foxglovePanelTitle": "双轴 RMS 与开火上限（°）"
     },
-    "Plot!qdpitchlimit": {
+    "Plot!qdrmsspan": {
       "paths": [
         {
-          "value": "/armor_solver/debug.pitch_err.@abs",
-          "label": "pitch_err.@abs",
+          "value": "/armor_solver/debug.rms_span_ms",
+          "label": "有效时长",
           "color": "#3788DD",
-          "enabled": true,
-          "timestampMethod": "headerStamp"
-        },
-        {
-          "value": "/armor_solver/debug.pitch_limit",
-          "label": "pitch_limit",
-          "color": "#E88136",
           "enabled": true,
           "timestampMethod": "headerStamp"
         }
@@ -710,7 +705,8 @@
       "isSynced": true,
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
-      "foxglovePanelTitle": "Pitch 联锁误差与容差（°）"
+      "minYValue": "0",
+      "foxglovePanelTitle": "RMS 窗口有效时长（ms）"
     },
     "Plot!qdflags": {
       "paths": [
@@ -778,7 +774,6 @@
       "isSynced": true,
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
-      "minYValue": "0",
       "foxglovePanelTitle": "双轴 RMS 和有符号均值（°）"
     },
     "RawMessages!qdreason": {
@@ -866,15 +861,15 @@
     "Plot!qdvertical": {
       "paths": [
         {
-          "value": "/armor_solver/debug.pitch_err.@abs",
-          "label": "绝对误差",
+          "value": "/armor_solver/debug.pitch_err",
+          "label": "瞬时误差",
           "color": "#DB5269",
           "enabled": true,
           "timestampMethod": "headerStamp"
         },
         {
-          "value": "/armor_solver/debug.pitch_limit",
-          "label": "容差",
+          "value": "/armor_solver/debug.pitch_mean",
+          "label": "窗口均值",
           "color": "#3788DD",
           "enabled": true,
           "timestampMethod": "headerStamp"
@@ -888,7 +883,7 @@
       "isSynced": true,
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
-      "foxglovePanelTitle": "垂直误差与容差（°）"
+      "foxglovePanelTitle": "俯仰误差与均值（°）"
     },
     "GlobalVariableSliderPanel!qdplate": {
       "sliderProps": {

@@ -190,7 +190,7 @@ private:
     rclcpp::Publisher<rm_interfaces::msg::TrackingDebug>::SharedPtr track_pub_;
 
     /**
-     * @brief 按当前板最新对齐误差检查开火建议并发布调试快照。
+     * @brief 按当前板的双轴 RMS 和手动上限检查开火建议并发布调试快照。
      * @param cmd 保留规划参考，仅允许撤销开火建议。
      * @note 调用方持有解算状态锁。
      */
