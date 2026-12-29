@@ -3,8 +3,8 @@ std_msgs/Header header                 # 有效 MPC 指令的规划参考时刻�
 string id                              # 当前目标编号：1～5、outpost、sentry、base 或 negative
 float64 yaw                            # 发送给云台的最终 yaw 目标角，包含超调/预测补偿
 float64 pitch                          # 发送给云台的最终 pitch 目标角，包含超调/弹道补偿，向下为正
-float64 exp_yaw                        # 不含控制超调量的期望 yaw 角
-float64 exp_pitch                      # 不含控制超调量的期望 pitch 角，向下为正
+float64 exp_yaw                        # 独立评价 yaw，保留飞行时间，不含额外前移
+float64 exp_pitch                      # 独立评价 pitch，同上，向下为正
 float64 yaw_diff                       # 当前 yaw 与期望 yaw 的角度误差
 float64 pitch_diff                     # 期望 pitch 与当前 pitch 的角度误差，向下为正
 float64 distance                       # 云台到预测瞄准点的空间距离，单位 m

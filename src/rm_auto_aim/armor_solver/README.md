@@ -17,7 +17,7 @@
 
 | 话题 | 消息类型 | 对应时刻 | 重点观察 |
 | --- | --- | --- | --- |
-| `/armor_solver/debug` | `SolverDebug` | 指令决策 | 角度和毫米偏差、合格率、开火判定、弹道 |
+| `/armor_solver/debug` | `SolverDebug` | 指令决策 | 联锁角差和毫米偏差、双轴 RMS、开火判定、弹道 |
 | `/armor_solver/track` | `TrackingDebug` | 姿态反馈采样 | 同一时刻的参考、规划、实测和误差分解 |
 | `/armor_solver/ekf` | `EkfDebug` | 图像采样 | 每块已采用板的观测、预测、新息及整车后验 |
 | `/armor_solver/vision_delay` | `VisionDelay` | 原始图像时间戳 | 每个取出帧的视觉处理耗时，独立于串口 |
@@ -30,14 +30,14 @@
 
 ### 综合调试
 
-一条 `debug` 记录一次决策，角度与合格率取当前连续选板区间内最近的有效对齐反馈。
+一条 `debug` 记录一次决策，联锁角差取当前连续选板区间内最近的有效对齐反馈。
 同一反馈可供多次决策使用。要按反馈样本统计误差，应使用 `track`。
 画面中没有有效浮点数据时用 NaN 留空，以区分无数据和真实的零值。
 
 | 问题 | 同屏对照的字段 | 读法 |
 | --- | --- | --- |
 | 目标是否发生变化 | `id`、`tracking`、`plate`、`distance` | 板位未知为 −1。距离单位 m，有对齐样本时取插值距离，否则用本轮预测距离 |
-| 偏差是否超限 | `yaw_err`、`yaw_limit`、`pitch_err`、`pitch_limit` | 误差为参考减实测的有符号角差，逐轴用绝对值与正容差比较 |
+| 偏差是否超限 | `yaw_err`、`yaw_limit`、`pitch_err`、`pitch_limit` | 联锁使用含前移的 MPC 参考减实测，逐轴用绝对值与正容差比较 |
 | 对应多少毫米 | `yaw_mm`、`pitch_mm`、`distance` | 每轴按 1000 × 距离(m) × tan(该轴角差) 投影，角差绝对值达到 90° 时留空 |
 | 为什么没开火 | `mpc_fire`、`fire`、`reason` | 规划建议、最终建议和首个拦截原因 |
 | 补偿是否合理 | `bullet_speed`、`ballistic`、`offset` | 本轮使用的弹速(m/s)、弹道仰角增量和手动 pitch 补偿(°，向上为正) |
@@ -46,23 +46,34 @@
 规划未通过为 `mpc_hold`。轮腿沿用 40 字节发送、32 字节反馈，发送帧偏移 1 只反映最终开火建议。
 当前板最新对齐样本的 yaw 和 pitch 误差绝对值都不超过各自容差才放行，等于边界也合格。
 超差显示 yaw_error 或 pitch_error。首次等待、切板后等待新样本、超时或关闭误差系统均不放行。
-合格率仅用于观察，尚未满窗也可通过判定。跟踪指令继续发送。
+RMS 只用于观察跟随质量，窗口未满也可以检查联锁。轮腿协议没有拨弹速度字段。
 
-### 云台跟随和合格率
+### 云台跟随和双轴 RMS
 
-* `track.yaw`、`track.pitch` 各有七项。将 `ref`、`plan`、`actual` 同图，分别表示参考、规划和实测。
-  `plan_err` 为参考减规划，`track_err` 为规划减实测，`err` 为参考减实测。Yaw 取最短角差，Pitch 向下为正。
-  `rmse` 为近一秒有效反馈总误差的均方根，按样本等权统计，不依赖角速度。
-* 使用同一目标、同一坐标系内连续有效的规划。按指令参考时刻插值，不外推，不跨板插值。
-  规划间隔超过 20 ms、时间倒退、失效或更换目标时重置。最多暂存 64 条领先最新规划不超过 20 ms 的反馈。
-  无效姿态、使用接收时间代替采样时间、重复或乱序的反馈不产生跟踪样本。
-* `accuracy_manager.horizontal_tolerance_mm` 和 `vertical_tolerance_mm` 是全局单边容差。
-  内部角度上限按 `atan2(容差毫米值 × 0.001, distance)` 计算。两轴同时合格才计入合格数。
-  `statistics_window_ms` 对应窗口 (t − W, t]，连续满窗且至少两个有效样本后显示 `accuracy`。
-  例如 20 条中有 16 条合格，显示 80。毫米值是按角差换算的等效偏差，实际落点和命中率需独立测量。
-* 更换目标、切板、规划中断、修改容差或窗口后等待新数据。`feedback_timeout_ms` 同时限制
-  反馈采样年龄和实际接收间隔。超时后不沿用前一帧误差。`accuracy_manager.debug` 控制综合页中的误差和合格率显示，
-  不影响独立的跟随曲线和开火判定。参数约每 50 ms 检查一次。
+在「分轴跟踪」中看同一反馈采样时刻的四条角度曲线。Yaw 取最短角差，Pitch 向下为正。
+
+| 字段 | 含义 |
+| --- | --- |
+| `ref` | 独立期望角，包含图像年龄、预计发送延迟和弹丸飞行时间 |
+| `mpc_ref` | MPC 中点参考，额外计入 `solver.additional_prediction_time` |
+| `plan` | 实际下发的规划角 |
+| `actual` | 电控实测角 |
+
+`plan_err = mpc_ref − plan`，`track_err = plan − actual`，`err = ref − actual`。
+调整额外前移时观看 `ref` 和 `actual`。两条参考不同时，`debug.yaw_err`、`debug.pitch_err`
+仍对应原联锁的 `mpc_ref − actual`。两条参考选中不同板时暂停 RMS 统计。
+独立期望切板时不跨板插值。联锁仍按 MPC 板位判断，只有 MPC 切板才需要等待新板反馈。
+
+* 跟随曲线按反馈采样时刻插值，不外推、不跨板。切板、无效规划、时间倒退、间隔超过 20 ms 或更换目标时分段。
+  无效姿态、使用接收时间代替采样时间、重复或乱序反馈不计入统计。
+* `track` 的 `rmse` 是近一秒按样本等权计算的分轴总误差。综合页的 `rms` 用 `statistics_window_ms`
+  内的有效时长加权。每个样本代表上次到本次采样的时间段，窗口左端只计重合部分，首个样本显示瞬时误差。
+  以度为单位，`rms² = 平均(yaw.err² + pitch.err²) = bias² + jitter²`。两轴有符号均值为
+  `yaw_mean`、`pitch_mean`，均值向量的长度为 `bias`，去掉均值后的波动为 `jitter`。实际覆盖时长见 `rms_span_ms`。
+* `accuracy_manager.horizontal_tolerance_mm` 和 `vertical_tolerance_mm` 仅用于原有单帧联锁。
+  角度上限按 `atan2(容差毫米值 × 0.001, distance)` 计算。修改容差或窗口后等待新反馈。
+  `feedback_timeout_ms` 同时限制采样年龄和接收间隔。超时后不沿用前一帧误差。
+  `accuracy_manager.debug` 控制综合页的误差显示，不影响跟随曲线和开火判定。
 
 ### EKF 观测
 
@@ -123,7 +134,7 @@ TF 失败时保留已执行的耗时，`complete=false`、`vision=NaN`，不更�
 
 每次成功提交计一个样本，同一图像的多次解算分别计数。只用 `send_avg / 1000` 核对
 `solver.predict2send_delay`（秒），P95 用于排查尖峰。该参数还改变规划参考时刻，监测不会自动写回。
-`solver.additional_prediction_time` 只额外外推目标。
+`solver.additional_prediction_time` 只额外外推 MPC 参考，独立期望和参考时间戳均保持不变。
 `serial_driver.timestamp_offset` 修正反馈和 TF 的时间标签，仅在独立标定表明有固定偏差时调整。
 
 本次新增 `VisionDelay`，并扩展了 `GimbalCmd` 和 `LatencyDebug`。部署时先编译 `rm_interfaces`，

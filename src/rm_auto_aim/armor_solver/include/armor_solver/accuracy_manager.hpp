@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <string>
 
 #include "armor_solver/tracking_monitor.hpp"
@@ -17,23 +18,26 @@ struct AccuracyConfig {
     double feedback_timeout_ms = 50.0;
 };
 
-/** @brief 最新一次有效判定，角度保持 rad，合格率保持 0～1。 */
+/** @brief 轮腿单帧开火联锁与独立期望角统计，内部角度均为 rad。 */
 struct AccuracySample {
     double distance_m = 0.0;
+    // 保留原联锁口径，使用含前移的 MPC 中点参考与反馈的角差。
     double yaw_err = 0.0;
     double pitch_err = 0.0;
     double yaw_limit = 0.0;
     double pitch_limit = 0.0;
     bool yaw_ok = false;
     bool pitch_ok = false;
-    bool ready = false;
-    uint32_t count = 0;
-    uint32_t passed = 0;
-    double span_ms = 0.0;
-    double ratio = 0.0;
+    // 独立期望角与反馈的时间加权统计，异板或跨板时缺失。
+    double yaw_mean = std::numeric_limits<double>::quiet_NaN();
+    double pitch_mean = std::numeric_limits<double>::quiet_NaN();
+    double rms = std::numeric_limits<double>::quiet_NaN();
+    double bias = std::numeric_limits<double>::quiet_NaN();
+    double jitter = std::numeric_limits<double>::quiet_NaN();
+    double span_ms = std::numeric_limits<double>::quiet_NaN();
 };
 
-/** @brief 按同一块板的有效反馈等权统计瞄准合格率。 */
+/** @brief 按板位统计双轴误差，同时提供最新反馈的联锁判定。 */
 class AccuracyManager {
 public:
     using Time = std::chrono::steady_clock::time_point;
@@ -51,7 +55,7 @@ public:
     /**
      * @brief 处理一条已对齐到反馈采样时刻的角度误差。
      * @param sample 新对齐的跟踪样本，含两轴总误差（rad）、板位及距离（m）。
-     * @return 本条样本计入合格率时返回 true，无效、重复或乱序时返回 false。
+     * @return 本条样本可用于联锁时返回 true，无效、重复或乱序时返回 false。
      * @note 调用方须在规划不连续时重置，并串行调用本类方法。
      */
     bool observe(const TrackingMonitor::Result& sample);
@@ -74,31 +78,36 @@ public:
 
     /**
      * @brief 检查是否已有匹配样本。
-     * @return 窗口内存在有效样本时返回 true。
+     * @return 已有当前板联锁样本时返回 true。
      */
     bool has_sample() const {
-        return !samples_.empty();
+        return last_stamp_ns_ > 0;
     }
 
 private:
-    /**
-     * @brief 判断本段反馈是否已连续覆盖一个统计窗口。
-     * @return 已满一窗且窗内至少有两条样本时返回 true。
-     */
-    bool window_ready() const;
-
     struct Sample {
         int64_t stamp_ns;
-        bool passed;
+        double yaw;
+        double pitch;
     };
+
+    /**
+     * @brief 按右端点样本积分，裁剪窗口时使用负的时间增量。
+     * @param sample 对齐后的角度误差，单位 rad。
+     * @param dt_ns 本次纳入或移出的时长，单位 ns。
+     */
+    void accumulate(const Sample& sample, int64_t dt_ns);
+
     AccuracyConfig config_;
     AccuracySample latest_;
     std::deque<Sample> samples_;
     std::string target_id_;
     std::string frame_id_;
     int32_t armor_index_ = -1;
-    int64_t start_ns_ = 0;
-    uint32_t pass_count_ = 0;
+    int64_t last_stamp_ns_ = 0; // 联锁反馈时间，独立于 RMS 是否有同板数据
+    double yaw_sum_ = 0.0;
+    double pitch_sum_ = 0.0;
+    double squared_sum_ = 0.0;
     Time last_received_ {};
 };
 

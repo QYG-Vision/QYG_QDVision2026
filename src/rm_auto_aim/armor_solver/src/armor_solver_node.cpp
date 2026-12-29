@@ -280,8 +280,12 @@ void ArmorSolverNode::timerCallback() {
     if (control_msg.reference_valid
         && (accuracy_active_ || track_pub_->get_subscription_count() > 0))
     {
-        const auto index = solver_->get_mpc_debug().plate;
-        if (!tracking_monitor_.record(control_msg, index)) {
+        const auto& mpc = solver_->get_mpc_debug();
+        const TrackingMonitor::Reference reference { mpc.ref_yaw,
+                                                     mpc.ref_pitch,
+                                                     mpc.plate,
+                                                     mpc.eval_plate };
+        if (!tracking_monitor_.record(control_msg, reference)) {
             accuracy_manager_.reset();
             accuracy_status_ = "waiting_feedback";
         }
@@ -1100,9 +1104,6 @@ void ArmorSolverNode::publish_aligned_feedback() {
         }
         if (!accuracy_active_) {
             continue;
-        }
-        if (result->new_segment) {
-            accuracy_manager_.reset();
         }
         const auto sample_ns = rclcpp::Time(result->header.stamp).nanoseconds();
         const auto age_ns = now().nanoseconds() - sample_ns;

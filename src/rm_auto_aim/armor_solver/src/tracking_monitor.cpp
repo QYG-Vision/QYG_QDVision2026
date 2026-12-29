@@ -23,10 +23,14 @@ void TrackingMonitor::reset() {
     last_mcu_ = 0;
 }
 
-bool TrackingMonitor::record(const rm_interfaces::msg::GimbalCmd& command, int32_t armor_index) {
+bool TrackingMonitor::record(
+    const rm_interfaces::msg::GimbalCmd& command,
+    const Reference& reference
+) {
     const auto stamp = rclcpp::Time(command.header.stamp).nanoseconds();
     if (!command.reference_valid || stamp <= 0 || command.header.frame_id.empty()
         || !std::isfinite(command.yaw) || !std::isfinite(command.pitch)
+        || !std::isfinite(reference.yaw) || !std::isfinite(reference.pitch)
         || !std::isfinite(command.exp_yaw) || !std::isfinite(command.exp_pitch))
     {
         reset();
@@ -40,19 +44,17 @@ bool TrackingMonitor::record(const rm_interfaces::msg::GimbalCmd& command, int32
     target_id_ = command.id;
     frame_id_ = command.header.frame_id;
     const bool continuous = !plans_.empty();
-    // 规划可能领先实测。即使短暂切板后又切回，也不能沿用上一次的合格率。
-    if (!continuous || plans_.back().armor_index != armor_index) {
+    // 联锁只跟随 MPC 的连续板位，独立期望切板仅重置统计。
+    if (!continuous || plans_.back().mpc.plate != reference.plate) {
         armor_start_ns_ = stamp;
     }
-    plans_.push_back(
-        { stamp,
-          command.yaw,
-          command.pitch,
-          command.exp_yaw,
-          command.exp_pitch,
-          command.distance,
-          armor_index }
-    );
+    plans_.push_back({ stamp,
+                       command.yaw,
+                       command.pitch,
+                       command.exp_yaw,
+                       command.exp_pitch,
+                       command.distance,
+                       reference });
     while (plans_.front().stamp < stamp - WINDOW_NS) {
         plans_.pop_front();
     }
@@ -120,7 +122,7 @@ std::optional<TrackingMonitor::Result> TrackingMonitor::observe(
     }
     while (plans_.size() > 1 && plans_[1].stamp <= stamp) {
         // 规划可能领先反馈数十毫秒，等反馈真正经过切板时刻再切换统计窗口。
-        if (plans_[0].armor_index != plans_[1].armor_index) {
+        if (!plans_[0].mpc.same_segment(plans_[1].mpc)) {
             new_segment_ = true;
             errors_.clear();
             sums_.fill(0.0);
@@ -129,7 +131,7 @@ std::optional<TrackingMonitor::Result> TrackingMonitor::observe(
     }
     const auto& a = plans_.front();
     const auto& b = a.stamp == stamp ? a : plans_[1];
-    if (a.armor_index != b.armor_index) {
+    if (a.mpc.plate != b.mpc.plate) {
         return std::nullopt;
     }
     const auto gap = b.stamp - a.stamp;
@@ -139,7 +141,10 @@ std::optional<TrackingMonitor::Result> TrackingMonitor::observe(
         return std::remainder(x + u * std::remainder(y - x, TURN), TURN);
     };
     Result s;
-    s.plate = a.armor_index;
+    s.plate = a.mpc.plate;
+    const bool same_eval_plate = a.mpc.eval_plate == b.mpc.eval_plate;
+    s.evaluation_valid = same_eval_plate && a.mpc.eval_plate == a.mpc.plate;
+    constexpr double MISSING = std::numeric_limits<double>::quiet_NaN();
     s.new_segment = new_segment_;
     new_segment_ = false;
     if (a.distance_m > 0.0 && b.distance_m > 0.0 && std::isfinite(a.distance_m)
@@ -150,22 +155,24 @@ std::optional<TrackingMonitor::Result> TrackingMonitor::observe(
     s.header = feedback.header;
     s.id = target_id_;
     s.gap_ms = gap * 1e-6;
-    s.yaw.ref = yaw_at(a.ref_yaw, b.ref_yaw);
+    s.yaw.ref = same_eval_plate ? yaw_at(a.ref_yaw, b.ref_yaw) : MISSING;
+    s.yaw.mpc_ref = yaw_at(a.mpc.yaw, b.mpc.yaw);
     s.yaw.plan = yaw_at(a.yaw, b.yaw);
     s.yaw.actual = feedback.yaw;
-    s.yaw.plan_err = std::remainder(s.yaw.ref - s.yaw.plan, TURN);
+    s.yaw.plan_err = std::remainder(s.yaw.mpc_ref - s.yaw.plan, TURN);
     s.yaw.track_err = std::remainder(s.yaw.plan - s.yaw.actual, TURN);
     s.yaw.err = std::remainder(s.yaw.ref - s.yaw.actual, TURN);
-    s.pitch.ref = lerp(a.ref_pitch, b.ref_pitch);
+    s.pitch.ref = same_eval_plate ? lerp(a.ref_pitch, b.ref_pitch) : MISSING;
+    s.pitch.mpc_ref = lerp(a.mpc.pitch, b.mpc.pitch);
     s.pitch.plan = lerp(a.pitch, b.pitch);
     s.pitch.actual = feedback.pitch;
-    s.pitch.plan_err = s.pitch.ref - s.pitch.plan;
+    s.pitch.plan_err = s.pitch.mpc_ref - s.pitch.plan;
     s.pitch.track_err = s.pitch.plan - s.pitch.actual;
     s.pitch.err = s.pitch.ref - s.pitch.actual;
 
     last_stamp_ = stamp;
     last_mcu_ = feedback.mcu_timestamp;
-    if (!collect_tracking) {
+    if (!collect_tracking || !s.evaluation_valid) {
         errors_.clear();
         sums_.fill(0.0);
         return s;

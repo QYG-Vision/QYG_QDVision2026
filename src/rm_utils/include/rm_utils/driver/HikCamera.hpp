@@ -54,10 +54,9 @@ public:
     cv::Mat get_cv_img();
 
     /**
-     * @brief 直接调用sdk获得图像，不单独开启相机线程用
-     * 
-     * @param img 
-     * @param timestamp 
+     * @brief 直接取一帧，保留由 SDK 主机戳估计的曝光中点。
+     * @param[out] img 图像，取帧失败或时间戳无效时为空。
+     * @param[out] timestamp 系统时钟上的曝光中点，失败时为零时刻。
      */
     void get_img(cv::Mat& img, std::chrono::system_clock::time_point& timestamp);
 
@@ -111,13 +110,6 @@ private:
      */
     void image_callback();
 
-    /**
-     * @brief 使用 SDK 主机时间戳减去半曝光时长，估算图像曝光中点。
-     * @param nHostTimeStamp 海康主机系统时间戳，单位 ms，允许一个刻度的取整差。
-     * @return 系统时钟上的图像时刻，主机时间戳无效时返回零时刻。
-     */
-    std::chrono::system_clock::time_point get_time(const int64_t& nHostTimeStamp);
-
 private:
     tools::ThreadSafeQueue<CameraData> queue_; // 图像队列
     void* camera_handle_; // 相机句柄
@@ -126,6 +118,7 @@ private:
 
     int nRet = MV_OK; // 函数返回值
     std::atomic<double> exposure_us_ { 0.0 }; // 参数回调与采集线程共享的配置曝光时间
+    bool warned_bad_stamp_ { false }; // 连续无效帧只告警一次
 
     std::thread daemon_thread_; // 守护线程
     std::atomic<bool> running_;

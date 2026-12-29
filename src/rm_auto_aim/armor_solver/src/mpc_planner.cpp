@@ -53,11 +53,12 @@ bool Solver::plan_mpc(const rm_interfaces::msg::Target& target,
     mpc_debug_.plates.reserve(mpc_config_.horizon);
     mpc_debug_.yaw_refs.reserve(mpc_config_.horizon);
     mpc_debug_.pitch_refs.reserve(mpc_config_.horizon);
-    // 保留奇点图像年龄、发送延迟、额外前移及飞行时间求解；不叠加旧等板时间。
-    for (auto& state: candidates) {
-        state = solve_impact_state(state, age + predict2send_delay_
-                                          + additional_prediction_time);
-    }
+    const double base_delay = age + predict2send_delay_;
+    const auto predict_impact = [&](std::vector<State>& states, double extra) {
+        for (auto& state: states) {
+            state = solve_impact_state(state, base_delay + extra);
+        }
+    };
     // 与济瞄 aim() 一致：每个时刻按水平距离选择最近板，再使用奇点弹道。
     int selected_index = -1;
     const auto aim = [&](const std::vector<State>& states) {
@@ -92,6 +93,16 @@ bool Solver::plan_mpc(const rm_interfaces::msg::Target& target,
     pitch_velocity.reserve(100);
     double yaw0;
     try {
+        // 评价角和规划角从同一帧原始状态分别求解。零前移时直接复用中点。
+        if (additional_prediction_time != 0.0) {
+            auto evaluation = candidates;
+            predict_impact(evaluation, 0.0);
+            const auto expected = aim(evaluation);
+            mpc_debug_.eval_plate = selected_index;
+            command.exp_yaw = reduced_angle(expected.first.aim_ypd.yaw);
+            command.exp_pitch = -expected.first.aim_ypd.pitch;
+        }
+        predict_impact(candidates, additional_prediction_time);
         yaw0 = aim(candidates).first.aim_ypd.yaw;
         // 原样采用济瞄 get_trajectory() 的回退和中心差分采样顺序。
         advance(-mpc_config_.dt * (half + 1));
@@ -117,8 +128,11 @@ bool Solver::plan_mpc(const rm_interfaces::msg::Target& target,
                 mpc_debug_.ref_yaw = current.first.aim_ypd.yaw;
                 mpc_debug_.ref_pitch = pitch.back();
                 command.distance = current.second;
-                command.exp_yaw = reduced_angle(current.first.aim_ypd.yaw);
-                command.exp_pitch = pitch.back();
+                if (additional_prediction_time == 0.0) {
+                    mpc_debug_.eval_plate = current_index;
+                    command.exp_yaw = reduced_angle(mpc_debug_.ref_yaw);
+                    command.exp_pitch = mpc_debug_.ref_pitch;
+                }
                 command.yaw_vel = yaw_velocity.back();
                 command.pitch_vel = pitch_velocity.back();
                 ballistic_debug_ = current.first.ballistic_debug;

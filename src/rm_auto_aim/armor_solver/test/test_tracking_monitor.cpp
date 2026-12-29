@@ -25,7 +25,7 @@ namespace {
 
         void record(int64_t ms) {
             cmd.header.stamp = rclcpp::Time(ms * 1000000);
-            monitor.record(cmd);
+            monitor.record(cmd, { cmd.exp_yaw, cmd.exp_pitch, 0, 0 });
         }
 
         auto observe(int64_t ms) {
@@ -64,6 +64,72 @@ namespace {
         EXPECT_NEAR(msg.pitch.track_err, -0.05 * 180.0 / M_PI, 1e-4);
         EXPECT_NEAR(msg.pitch.rmse, 0.05 * 180.0 / M_PI, 1e-4);
         EXPECT_NEAR(result->pitch.rmse, 0.05, 1e-6);
+    }
+
+    TEST_F(MonitorTest, separates_the_evaluation_angle_from_the_advanced_mpc_reference) {
+        cmd.exp_yaw = 0.1;
+        cmd.exp_pitch = -0.2;
+        cmd.yaw = 0.15;
+        cmd.pitch = -0.18;
+        cmd.header.stamp = rclcpp::Time(100'000'000);
+        EXPECT_FALSE(monitor.record(cmd, { 0.16, -0.17, 0, 0 }));
+        cmd.header.stamp = rclcpp::Time(104'000'000);
+        EXPECT_TRUE(monitor.record(cmd, { 0.18, -0.15, 0, 0 }));
+        feedback.yaw = 0.1;
+        feedback.pitch = -0.2;
+        const auto aligned = observe(102);
+        ASSERT_TRUE(aligned);
+        EXPECT_NEAR(aligned->yaw.err, 0.0, 1e-6);
+        EXPECT_NEAR(aligned->pitch.err, 0.0, 1e-6);
+        EXPECT_NEAR(aligned->yaw.mpc_ref, 0.17, 1e-12);
+        EXPECT_NEAR(aligned->yaw.plan_err, 0.02, 1e-12);
+        EXPECT_NEAR(aligned->pitch.plan_err, 0.02, 1e-12);
+        EXPECT_NEAR(aligned->yaw.track_err, 0.05, 1e-6);
+    }
+
+    TEST_F(MonitorTest, evaluation_switch_never_replaces_the_mpc_interlock) {
+        AccuracyManager manager;
+        cmd.distance = 4.0;
+        cmd.header.stamp = rclcpp::Time(100'000'000);
+        EXPECT_FALSE(monitor.record(cmd, { 0.0, 0.0, 0, 0 }));
+        const auto initial = observe(100);
+        ASSERT_TRUE(initial && manager.observe(*initial));
+        cmd.header.stamp = rclcpp::Time(104'000'000);
+        EXPECT_TRUE(monitor.record(cmd, { 0.0, 0.0, 1, 0 }));
+        // MPC 切板仍须等待新板反馈，禁止跨板插值。
+        EXPECT_FALSE(manager.current(monitor.armor_start_ns()));
+        EXPECT_FALSE(observe(102));
+        const auto mismatch = observe(104);
+        ASSERT_TRUE(mismatch && manager.observe(*mismatch));
+        EXPECT_EQ(mismatch->plate, 1);
+        EXPECT_FALSE(mismatch->evaluation_valid);
+        EXPECT_TRUE(std::isnan(mismatch->yaw.rmse));
+        const auto* interlock = manager.current(monitor.armor_start_ns());
+        ASSERT_TRUE(interlock);
+        EXPECT_TRUE(std::isnan(interlock->rms));
+        EXPECT_EQ(fire_block_reason(true, true, true, interlock, "waiting"), nullptr);
+
+        cmd.header.stamp = rclcpp::Time(108'000'000);
+        EXPECT_TRUE(monitor.record(cmd, { 0.04, 0.0, 1, 1 }));
+        EXPECT_EQ(monitor.armor_start_ns(), 104'000'000);
+        // 只有独立期望切板时，MPC 仍能插值并按原容差拦截。
+        const auto crossing = observe(106);
+        ASSERT_TRUE(crossing && manager.observe(*crossing));
+        EXPECT_TRUE(std::isnan(crossing->yaw.ref));
+        EXPECT_NEAR(crossing->yaw.mpc_ref, 0.02, 1e-12);
+        interlock = manager.current(monitor.armor_start_ns());
+        ASSERT_TRUE(interlock);
+        EXPECT_TRUE(std::isnan(interlock->rms));
+        EXPECT_STREQ(fire_block_reason(true, true, true, interlock, "waiting"), "yaw_error");
+        const auto aligned = observe(108);
+        ASSERT_TRUE(aligned && manager.observe(*aligned));
+        EXPECT_TRUE(aligned->new_segment);
+        EXPECT_TRUE(aligned->evaluation_valid);
+        EXPECT_EQ(aligned->rmse_count, 1U);
+        const auto* current = manager.current(monitor.armor_start_ns());
+        ASSERT_TRUE(current);
+        EXPECT_DOUBLE_EQ(current->span_ms, 0.0);
+        EXPECT_DOUBLE_EQ(current->rms, 0.0);
     }
 
     TEST_F(MonitorTest, rejectsInvalidRepeatedAndUnbracketedSamples) {
@@ -162,7 +228,7 @@ namespace {
     TEST_F(MonitorTest, splits_statistics_at_feedback_time_and_skips_cross_plate_interpolation) {
         const auto plan = [this](int ms, int index) {
             cmd.header.stamp = rclcpp::Time(ms * 1'000'000LL);
-            return monitor.record(cmd, index);
+            return monitor.record(cmd, { cmd.exp_yaw, cmd.exp_pitch, index, index });
         };
         EXPECT_FALSE(plan(100, 0));
         EXPECT_TRUE(plan(104, 0));

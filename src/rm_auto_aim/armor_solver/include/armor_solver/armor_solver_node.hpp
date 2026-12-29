@@ -174,11 +174,11 @@ private:
     void declare_bounded(const char* name, double value, double low, double high);
     /** @brief 声明全局瞄准误差参数、跟踪曲线话题和断流检查定时器。 */
     void init_accuracy_monitor();
-    /** @brief 刷新合格率参数并清除超时样本。 */
+    /** @brief 刷新误差参数并清除超时样本。 */
     void refresh_accuracy_monitor();
-    /** @brief 在状态锁内清除对齐历史、待处理反馈和合格率窗口。 */
+    /** @brief 在状态锁内清除对齐历史、待处理反馈和RMS 窗口。 */
     void reset_tracking_monitor();
-    /** @brief 在状态锁内对齐反馈，发布跟踪曲线并更新合格率。 */
+    /** @brief 在状态锁内对齐反馈，发布跟踪曲线并更新双轴 RMS。 */
     void publish_aligned_feedback();
 
     AccuracyManager accuracy_manager_;

@@ -5,7 +5,7 @@
    <Container>
     <DockSplitter count="2" sizes="0.5;0.5" orientation="|">
      <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
-      <DockArea name="瞄准误差 (°)">
+      <DockArea name="联锁误差 (°)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
         <curve color="#1f77b4" name="/armor_solver/debug/yaw_err"/>
@@ -21,10 +21,12 @@
       </DockArea>
      </DockSplitter>
      <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
-      <DockArea name="合格率 (%)">
+      <DockArea name="独立期望角的双轴误差 (°)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
-        <curve color="#2ca02c" name="/armor_solver/debug/accuracy"/>
+        <curve color="#2ca02c" name="/armor_solver/debug/rms"/>
+        <curve color="#d62728" name="/armor_solver/debug/bias"/>
+        <curve color="#9467bd" name="/armor_solver/debug/jitter"/>
        </plot>
       </DockArea>
       <DockArea name="规划与最终开火建议">
@@ -46,6 +48,7 @@
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
         <curve color="#1f77b4" name="/armor_solver/track/yaw/ref"/>
+        <curve color="#9467bd" name="/armor_solver/track/yaw/mpc_ref"/>
         <curve color="#ff7f0e" name="/armor_solver/track/yaw/plan"/>
         <curve color="#2ca02c" name="/armor_solver/track/yaw/actual"/>
        </plot>
@@ -71,6 +74,7 @@
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
         <curve color="#1f77b4" name="/armor_solver/track/pitch/ref"/>
+        <curve color="#9467bd" name="/armor_solver/track/pitch/mpc_ref"/>
         <curve color="#ff7f0e" name="/armor_solver/track/pitch/plan"/>
         <curve color="#2ca02c" name="/armor_solver/track/pitch/actual"/>
        </plot>
@@ -105,10 +109,12 @@
         <curve color="#d62728" name="/armor_solver/debug/pitch_mm"/>
        </plot>
       </DockArea>
-      <DockArea name="合格率 (%)">
+      <DockArea name="双轴 RMS 和有符号均值 (°)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
-        <curve color="#9467bd" name="/armor_solver/debug/accuracy"/>
+        <curve color="#2ca02c" name="/armor_solver/debug/rms"/>
+        <curve color="#1f77b4" name="/armor_solver/debug/yaw_mean"/>
+        <curve color="#ff7f0e" name="/armor_solver/debug/pitch_mean"/>
        </plot>
       </DockArea>
       <DockArea name="跟踪与开火建议">

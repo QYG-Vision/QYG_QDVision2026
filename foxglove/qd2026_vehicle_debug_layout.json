@@ -330,7 +330,7 @@
       "isSynced": true,
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
-      "foxglovePanelTitle": "水平误差与容差（°）"
+      "foxglovePanelTitle": "水平联锁误差与容差（°）"
     },
     "Plot!qdpitchlimit": {
       "paths": [
@@ -362,9 +362,23 @@
     "Plot!qdratio": {
       "paths": [
         {
-          "value": "/armor_solver/debug.accuracy",
-          "label": "合格率",
+          "value": "/armor_solver/debug.rms",
+          "label": "综合 RMS",
           "color": "#16A085",
+          "enabled": true,
+          "timestampMethod": "headerStamp"
+        },
+        {
+          "value": "/armor_solver/debug.bias",
+          "label": "持续偏差",
+          "color": "#3788DD",
+          "enabled": true,
+          "timestampMethod": "headerStamp"
+        },
+        {
+          "value": "/armor_solver/debug.jitter",
+          "label": "波动",
+          "color": "#E88136",
           "enabled": true,
           "timestampMethod": "headerStamp"
         }
@@ -378,8 +392,7 @@
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
       "minYValue": "0",
-      "maxYValue": "100",
-      "foxglovePanelTitle": "瞄准合格率（%）"
+      "foxglovePanelTitle": "独立期望角的双轴误差（°）"
     },
     "Plot!qdmm": {
       "paths": [
@@ -412,8 +425,15 @@
       "paths": [
         {
           "value": "/armor_solver/track.yaw.ref",
-          "label": "参考",
+          "label": "独立期望",
           "color": "#3788DD",
+          "enabled": true,
+          "timestampMethod": "headerStamp"
+        },
+        {
+          "value": "/armor_solver/track.yaw.mpc_ref",
+          "label": "MPC 参考",
+          "color": "#9551B2",
           "enabled": true,
           "timestampMethod": "headerStamp"
         },
@@ -480,8 +500,15 @@
       "paths": [
         {
           "value": "/armor_solver/track.pitch.ref",
-          "label": "参考",
+          "label": "独立期望",
           "color": "#3788DD",
+          "enabled": true,
+          "timestampMethod": "headerStamp"
+        },
+        {
+          "value": "/armor_solver/track.pitch.mpc_ref",
+          "label": "MPC 参考",
+          "color": "#9551B2",
           "enabled": true,
           "timestampMethod": "headerStamp"
         },
@@ -683,7 +710,7 @@
       "isSynced": true,
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
-      "foxglovePanelTitle": "Pitch 误差与容差（°）"
+      "foxglovePanelTitle": "Pitch 联锁误差与容差（°）"
     },
     "Plot!qdflags": {
       "paths": [
@@ -722,9 +749,23 @@
     "Plot!qdstate": {
       "paths": [
         {
-          "value": "/armor_solver/debug.accuracy",
-          "label": "accuracy",
+          "value": "/armor_solver/debug.rms",
+          "label": "综合 RMS",
+          "color": "#16A085",
+          "enabled": true,
+          "timestampMethod": "headerStamp"
+        },
+        {
+          "value": "/armor_solver/debug.yaw_mean",
+          "label": "水平均值",
           "color": "#3788DD",
+          "enabled": true,
+          "timestampMethod": "headerStamp"
+        },
+        {
+          "value": "/armor_solver/debug.pitch_mean",
+          "label": "俯仰均值",
+          "color": "#E88136",
           "enabled": true,
           "timestampMethod": "headerStamp"
         }
@@ -737,7 +778,8 @@
       "isSynced": true,
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
-      "foxglovePanelTitle": "瞄准合格率（%）"
+      "minYValue": "0",
+      "foxglovePanelTitle": "双轴 RMS 和有符号均值（°）"
     },
     "RawMessages!qdreason": {
       "topicPath": "/armor_solver/debug.reason",

@@ -15,6 +15,7 @@ struct FakeSdkState {
     std::vector<void*> destroyed_handles;
     std::function<void()> on_start;
     std::int64_t host_ms = 0;
+    bool omit_host_stamp = false;
     unsigned int released_frames = 0;
     unsigned char pixels[16] {};
 };
@@ -76,6 +77,31 @@ TEST_F(HikCameraTest, releases_frame_without_substituting_a_missing_host_timesta
     EXPECT_TRUE(image.empty());
     EXPECT_EQ(stamp, std::chrono::system_clock::time_point {});
     EXPECT_EQ(sdk.released_frames, 1U);
+}
+
+TEST_F(HikCameraTest, never_reuses_the_previous_stamp_and_recovers_on_next_valid_frame) {
+    using namespace std::chrono;
+    params_.enable_opencv = true;
+    params_.exposure_time = 5000.0;
+    qd::Device::HikCamera camera(params_);
+    sdk.host_ms = 1'700'000'000'000;
+    system_clock::time_point stamp;
+    cv::Mat image;
+    camera.get_img(image, stamp);
+    ASSERT_FALSE(image.empty());
+    EXPECT_EQ(stamp, system_clock::time_point(milliseconds(sdk.host_ms)) - microseconds(2500));
+
+    sdk.omit_host_stamp = true;
+    camera.get_img(image, stamp);
+    EXPECT_TRUE(image.empty());
+    EXPECT_EQ(stamp, system_clock::time_point {});
+
+    sdk.omit_host_stamp = false;
+    sdk.host_ms += 12;
+    camera.get_img(image, stamp);
+    EXPECT_FALSE(image.empty());
+    EXPECT_EQ(stamp, system_clock::time_point(milliseconds(sdk.host_ms)) - microseconds(2500));
+    EXPECT_EQ(sdk.released_frames, 3U);
 }
 
 TEST_F(HikCameraTest, destroys_probe_and_selected_handles_after_serial_number_match) {
@@ -184,13 +210,14 @@ int MV_CC_StopGrabbing(void*) {
 }
 
 int MV_CC_GetImageBuffer(void*, MV_FRAME_OUT* frame, unsigned int) {
-    *frame = MV_FRAME_OUT {};
     frame->pBufAddr = sdk.pixels;
     frame->stFrameInfo.nWidth = 4;
     frame->stFrameInfo.nHeight = 4;
     frame->stFrameInfo.enPixelType = PixelType_Gvsp_BayerRG8;
     frame->stFrameInfo.nFrameLen = sizeof(sdk.pixels);
-    frame->stFrameInfo.nHostTimeStamp = sdk.host_ms;
+    if (!sdk.omit_host_stamp) {
+        frame->stFrameInfo.nHostTimeStamp = sdk.host_ms;
+    }
     return MV_OK;
 }
 
