@@ -29,6 +29,8 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 // ros2
 #include <geometry_msgs/msg/twist.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -45,6 +47,12 @@
 #include "rm_serial_driver/uart_transporter.hpp"
 
 namespace qd::serial_driver::protocol {
+/** @brief 一条反馈及其原始年龄字节，批量解码时保留每帧自己的有效状态。 */
+struct FeedbackSample {
+    rm_interfaces::msg::SerialReceiveData data;
+    uint8_t timing_byte = 0;
+};
+
 typedef enum : unsigned char { Fire = 0x01, NotFire = 0x00 } FireState;
 
 // Protocol interface
@@ -57,6 +65,26 @@ public:
 
     // Receive data from serial port
     virtual bool receive(rm_interfaces::msg::SerialReceiveData& data) = 0;
+
+    /**
+     * @brief 读取一批串口反馈，共用本次读取的主机时间。
+     * @param[out] batch 清空后按线路顺序写入本次通过校验的帧。
+     * @return 本批是否包含合法反馈。
+     */
+    bool receive_batch(std::vector<FeedbackSample>& batch) {
+        batch.clear();
+        return packet_tool_ && packet_tool_->recv_batch([&](const uint8_t* bytes) {
+            ReceivePacket frame{};
+            std::copy_n(bytes, frame.size(), frame.begin());
+            FeedbackSample sample;
+            if (!decodeFeedback(frame, sample.data)) {
+                return false;
+            }
+            sample.timing_byte = frame[30];
+            batch.push_back(std::move(sample));
+            return true;
+        });
+    }
 
     /**
      * @brief 获取最近一帧合法反馈中的姿态年龄扩展字节。
@@ -96,6 +124,9 @@ public:
                                                          { "0", 0 } };
 
 protected:
+    // 三种运行模式均使用同一 32 字节反馈帧。
+    FixedPacketTool<32>::SharedPtr packet_tool_;
+
     /** @brief 在注册指令订阅前初始化本机延迟统计。 */
     void init_latency_monitor(const rclcpp::Node::SharedPtr& node) {
         clock_ = node->get_clock();

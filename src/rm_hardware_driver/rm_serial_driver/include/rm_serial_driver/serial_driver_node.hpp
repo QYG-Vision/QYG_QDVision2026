@@ -86,14 +86,12 @@ private:
   double timestamp_offset_ = 0;
   double max_timestamp_age_ = 0.2;
   bool timestamp_fallback_active_ = false;
-  std::optional<uint32_t> last_tf_mcu_timestamp_;
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
 
   // 状态机
   qd::utils::VisionStateMachine& state_machine_;
 
   // 软同步时间戳
-  std::deque<double> offset_window_;
   utils::TimeSynchronizer time_sync_;
 };
 

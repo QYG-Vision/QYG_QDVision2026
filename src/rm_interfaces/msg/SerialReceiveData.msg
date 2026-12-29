@@ -10,6 +10,15 @@ JudgeSystemData judge_system_data          # 电控转发的裁判系统与操�
 float32 yaw_actual_vel_rad_s               # 本帧 yaw 实际姿态角速度，单位 rad/s
 float32 pitch_actual_vel_rad_s             # 本帧 pitch 实际姿态角速度，单位 rad/s，向下为正
 
-bool pose_valid true       # 姿态年龄有效或旧协议未提供年龄
+bool pose_valid true       # 可用于时间对齐的新姿态，兼容虚拟反馈
 bool pose_stamp_fallback   # 同步异常时使用接收时间，不参与误差统计
 bool mcu_stamp_valid       # 实车反馈提供 MCU 采样时间戳，虚拟反馈不提供
+
+# 与 TimeSynchronizer::Status 对应。重复、乱序仅更新非姿态信息，重置即新时间段。
+uint8 POSE_NORMAL=0
+uint8 POSE_DUPLICATE=1
+uint8 POSE_OUT_OF_ORDER=2
+uint8 POSE_RESET=3
+uint8 POSE_STALE=4
+uint8 POSE_INVALID=5
+uint8 pose_sync_status

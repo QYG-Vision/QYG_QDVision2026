@@ -36,9 +36,6 @@ public:
     rclcpp::Node::SharedPtr node) const override;
 
   std::string getErrorMessage() override { return packet_tool_->getErrorMessage(); }
-
-private:
-  FixedPacketTool<32>::SharedPtr packet_tool_;
 };
 }  // namespace qd::serial_driver::protocol
 

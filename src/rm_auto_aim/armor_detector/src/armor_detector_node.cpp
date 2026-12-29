@@ -618,8 +618,15 @@ ArmorDetectorNode::onSetParameters(std::vector<rclcpp::Parameter> parameters) {
         if (param.get_name() == "camera_6mm.exposure_time"
             || param.get_name() == "camera_8mm.exposure_time")
         {
-            state_machine_.updateExposureTime(param.as_double());
-            FYT_INFO("armor_detector", "Updated exposure_time to: {}", param.as_double());
+            // 参数初次声明时，相机尚未打开，初始化流程会将配置值写到设备。
+            const auto camera = param.get_name() == "camera_6mm.exposure_time"
+                ? utils::CameraType::CAMERA_NEAR_RANGE : utils::CameraType::CAMERA_FAR_RANGE;
+            if (has_parameter(param.get_name())
+                && !state_machine_.updateExposureTime(param.as_double(), camera)) {
+                result.successful = false;
+                result.reason = "Cannot set " + param.get_name();
+                break;
+            }
         }
         // 相机参数更改 - 增益
         else if (param.get_name() == "camera_6mm.gain" || param.get_name() == "camera_8mm.gain")

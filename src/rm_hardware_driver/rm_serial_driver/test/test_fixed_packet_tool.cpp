@@ -146,6 +146,54 @@ TEST(FixedPacketTool, rejectsV1AndBadTailThenResynchronizes) {
     EXPECT_TRUE(std::equal(bad.begin(), bad.end(), received.buffer()));
 }
 
+TEST(FixedPacketTool, batchReadsOnceAndKeepsPartialFrameAcrossReads) {
+    auto transport = std::make_shared<ChunkTransporter>();
+    serial_driver::FixedPacketTool<45> tool(transport);
+    std::vector<uint8_t> bytes(7 * 45);
+    for (uint8_t i = 0; i < 7; ++i) {
+        bytes[i * 45] = 0xfe;
+        bytes[i * 45 + 1] = i;
+        bytes[i * 45 + 44] = 0x0d;
+    }
+    // 在 256 字节处切开第六帧，下一次读取应补齐该帧并解析最后一帧。
+    transport->chunks.push_back(bytes);
+    std::vector<uint8_t> ids;
+    const auto accept = [&](const uint8_t* frame) {
+        ids.push_back(frame[1]);
+        return true;
+    };
+    ASSERT_TRUE(tool.recv_batch(accept));
+    EXPECT_EQ(transport->reads, 1);
+    ASSERT_EQ(transport->chunks.size(), 1U);
+    EXPECT_EQ(transport->chunks.front().size(), bytes.size() - 256);
+    EXPECT_EQ(ids, (std::vector<uint8_t>{0, 1, 2, 3, 4}));
+    ids.clear();
+    ASSERT_TRUE(tool.recv_batch(accept));
+    EXPECT_EQ(transport->reads, 2);
+    EXPECT_EQ(ids, (std::vector<uint8_t>{5, 6}));
+    EXPECT_FALSE(tool.recv_batch(accept));
+    EXPECT_EQ(transport->reads, 3);
+}
+
+TEST(FixedPacketTool, batchKeepsValidHeaderInsideRejectedCandidate) {
+    auto transport = std::make_shared<ChunkTransporter>();
+    serial_driver::FixedPacketTool<32> tool(transport);
+    // 第一候选帧头尾合法但模式无效；真实帧头就在它的载荷里。
+    std::vector<uint8_t> bytes(36);
+    bytes[0] = bytes[4] = 0xfe;
+    bytes[1] = 0xff;
+    bytes[5] = 2;
+    bytes[31] = bytes[35] = 0x0d;
+    transport->chunks.push_back(bytes);
+    std::vector<uint8_t> modes;
+    ASSERT_TRUE(tool.recv_batch([&](const uint8_t* frame) {
+        modes.push_back(frame[1]);
+        return frame[1] <= 5;
+    }));
+    EXPECT_EQ(modes, (std::vector<uint8_t>{0xff, 2}));
+    EXPECT_EQ(transport->reads, 1);
+}
+
 TEST(FixedPacketTool, sends40BytesWhileReceiving32OnSameTransport) {
     auto transport = std::make_shared<ChunkTransporter>();
     serial_driver::FixedPacketTool<32> tool(transport);

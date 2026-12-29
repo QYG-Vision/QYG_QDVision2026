@@ -1077,11 +1077,19 @@ void ArmorSolverNode::serialCallback(
     }
 
     solver_->update_bullet_speed(bullet_speed);
+    using Feedback = rm_interfaces::msg::SerialReceiveData;
+    const auto status = serial_data->pose_sync_status;
+    if (status == Feedback::POSE_DUPLICATE || status == Feedback::POSE_OUT_OF_ORDER) {
+        return; // 只更新非姿态信息，保留上一份有效反馈和对齐窗口。
+    }
     solver_->update_feedback(*serial_data);
-    if (!serial_data->pose_valid || serial_data->pose_stamp_fallback) {
-        // 无效姿态或时间同步回退后，不沿用前一条合格样本。
+    if (!serial_data->pose_valid || serial_data->pose_stamp_fallback
+        || (status != Feedback::POSE_NORMAL && status != Feedback::POSE_RESET)) {
         reset_tracking_monitor();
         return;
+    }
+    if (status == Feedback::POSE_RESET) {
+        reset_tracking_monitor();
     }
     tracking_monitor_.enqueue(*serial_data, received);
     publish_aligned_feedback();

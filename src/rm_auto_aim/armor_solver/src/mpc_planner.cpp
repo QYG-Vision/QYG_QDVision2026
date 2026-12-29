@@ -8,15 +8,23 @@
 namespace qd::auto_aim {
 
 void Solver::update_feedback(const rm_interfaces::msg::SerialReceiveData& feedback) {
-    if (!std::isfinite(feedback.yaw) || !std::isfinite(feedback.pitch)
+    using Feedback = rm_interfaces::msg::SerialReceiveData;
+    const auto status = feedback.pose_sync_status;
+    if (status == Feedback::POSE_DUPLICATE || status == Feedback::POSE_OUT_OF_ORDER) {
+        return;
+    }
+    if ((status != Feedback::POSE_NORMAL && status != Feedback::POSE_RESET)
+        || !feedback.pose_valid || feedback.pose_stamp_fallback
+        || !std::isfinite(feedback.yaw) || !std::isfinite(feedback.pitch)
         || !std::isfinite(feedback.yaw_actual_vel_rad_s)
-        || !std::isfinite(feedback.pitch_actual_vel_rad_s) || feedback.mode > 5
-        || !feedback.pose_valid || feedback.pose_stamp_fallback) {
+        || !std::isfinite(feedback.pitch_actual_vel_rad_s) || feedback.mode > 5) {
         feedback_.reset();
         return;
     }
-    if (feedback_ && rclcpp::Time(feedback.header.stamp)
-                         < rclcpp::Time(feedback_->header.stamp)) {
+    // PC 校时或 MCU 重启开启新时间段，段内只接受严格递增的时间。
+    if (feedback_ && status != Feedback::POSE_RESET
+        && rclcpp::Time(feedback.header.stamp).nanoseconds()
+            <= rclcpp::Time(feedback_->header.stamp).nanoseconds()) {
         return;
     }
     feedback_ = feedback;

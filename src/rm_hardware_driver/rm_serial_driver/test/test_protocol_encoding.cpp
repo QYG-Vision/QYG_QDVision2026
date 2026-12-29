@@ -317,6 +317,64 @@ TEST(PoseDataAge, ignoresRepeatedTicksAndRestartsTheUnitCheckAfterReboot) {
     }
 }
 
+TEST(PoseSync, RestoresQueuedFramesAcrossWrapAndSkipsRepeatedOrOldTicks) {
+    using Sync = qd::utils::TimeSynchronizer;
+    using Status = Sync::Status;
+    const int64_t wall = 1'800'000'000'123'456'789;
+    Sync sync;
+    Sync::Batch batch { wall, 1'000'000'000, true };
+    for (uint32_t tick: { 0U - 5000U, 0U, 0U, 0U - 2500U })
+        batch.include(tick);
+    const auto first = sync.observe(0U - 5000U, batch);
+    const auto second = sync.observe(0, batch);
+    EXPECT_TRUE(first.accepted());
+    EXPECT_TRUE(second.accepted());
+    EXPECT_EQ(second.stamp_ns, wall);
+    EXPECT_EQ(second.stamp_ns - first.stamp_ns, 5'000'000);
+    EXPECT_EQ(sync.observe(0, batch).status, Status::DUPLICATE);
+    for (int n = 0; n < 5; ++n) {
+        const auto old = sync.observe(0U - 2500U, batch);
+        EXPECT_EQ(old.status, Status::OUT_OF_ORDER);
+        EXPECT_FALSE(old.accepted());
+    }
+}
+
+TEST(PoseSync, FrozenTickCannotReanchorUntilTheCounterAdvances) {
+    using Sync = qd::utils::TimeSynchronizer;
+    using Status = Sync::Status;
+    Sync sync;
+    const auto sample = [&](uint32_t tick, int64_t ms) {
+        Sync::Batch batch { 1'000'000'000 + ms * 1'000'000, ms * 1'000'000, true };
+        batch.include(tick);
+        return sync.observe(tick, batch);
+    };
+    EXPECT_EQ(sample(42000, 0).status, Status::NORMAL);
+    EXPECT_EQ(sample(42000, 5).status, Status::DUPLICATE);
+    EXPECT_EQ(sample(42000, 210).status, Status::STALE);
+    EXPECT_EQ(sample(42000, 211).status, Status::STALE);
+    EXPECT_FALSE(sample(41000, 215).accepted());
+    EXPECT_EQ(sample(43000, 220).status, Status::RESET);
+    EXPECT_EQ(sample(44000, 221).status, Status::NORMAL);
+}
+
+TEST(PoseSync, DistinguishesRebootFromRepeatedLatePackets) {
+    using Sync = qd::utils::TimeSynchronizer;
+    using Status = Sync::Status;
+    Sync sync;
+    const auto sample = [&](uint32_t tick, int64_t ms) {
+        Sync::Batch batch { ms * 1'000'000, ms * 1'000'000, true };
+        batch.include(tick);
+        return sync.observe(tick, batch);
+    };
+    EXPECT_TRUE(sample(100000, 0).accepted());
+    EXPECT_EQ(sample(1000, 1).status, Status::OUT_OF_ORDER);
+    EXPECT_EQ(sample(900, 2).status, Status::OUT_OF_ORDER);
+    EXPECT_EQ(sample(800, 3).status, Status::OUT_OF_ORDER);
+    EXPECT_EQ(sample(1800, 4).status, Status::OUT_OF_ORDER);
+    EXPECT_EQ(sample(2800, 5).status, Status::RESET);
+    EXPECT_EQ(sample(3800, 6).status, Status::NORMAL);
+}
+
 TEST(LegacyMillisecondSynchronizer, retainsDuplicateTimeAndUnwrapsThroughZero) {
     qd::utils::TimeSynchronizer sync;
     const auto first = sync.sync(0xfffffffeU, 1000.0);
