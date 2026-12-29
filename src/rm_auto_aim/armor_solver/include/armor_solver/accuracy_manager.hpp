@@ -11,36 +11,34 @@
 namespace qd::auto_aim {
 
 struct AccuracyConfig {
-    double horizontal_tolerance_mm = 40.0;
-    double vertical_tolerance_mm = 20.0;
+    double half_rate_rms_deg = 0.2;
     double statistics_window_ms = 100.0;
     double feedback_timeout_ms = 50.0;
 };
 
-/** @brief 最新一次有效判定，角度保持 rad，合格率保持 0～1。 */
+/** @brief 当前板的时间加权统计，内部角度均为 rad，速度为发/s。 */
 struct AccuracySample {
     double distance_m = 0.0;
     double yaw_err = 0.0;
     double pitch_err = 0.0;
-    double yaw_limit = 0.0;
-    double pitch_limit = 0.0;
-    bool yaw_ok = false;
-    bool pitch_ok = false;
+    double yaw_mean = 0.0;
+    double pitch_mean = 0.0;
+    double rms = 0.0;
+    double bias = 0.0;
+    double jitter = 0.0;
+    double target_hz = 0.0;
     bool ready = false;
-    uint32_t count = 0;
-    uint32_t passed = 0;
     double span_ms = 0.0;
-    double ratio = 0.0;
 };
 
-/** @brief 按同一块板的有效反馈等权统计瞄准合格率，并给出拨弹速度。 */
+/** @brief 用同一块板的双轴 RMS 限制请求速度，仅对升速做平滑。 */
 class AccuracyManager {
 public:
     using Time = std::chrono::steady_clock::time_point;
 
     /**
-     * @brief 更新全局单边容差和统计时长，参数变化时清空旧窗口。
-     * @param config 使用毫米和毫秒的全局配置。
+     * @brief 更新误差尺度和统计时长，参数变化时清空窗口及升速状态。
+     * @param config 半速误差单位为度，时长单位为 ms。
      * @return 配置合法时返回 true，非法配置不生效。
      */
     bool configure(const AccuracyConfig& config);
@@ -51,7 +49,7 @@ public:
     /**
      * @brief 处理一条已对齐到反馈采样时刻的角度误差。
      * @param sample 新对齐的跟踪样本，含两轴总误差（rad）、板位及距离（m）。
-     * @return 本条样本计入合格率时返回 true，无效、重复或乱序时返回 false。
+     * @return 本条样本计入窗口时返回 true，无效、重复或乱序时返回 false。
      * @note 调用方须在规划不连续时重置，并串行调用本类方法。
      */
     bool observe(const TrackingMonitor::Result& sample);
@@ -73,9 +71,9 @@ public:
     bool expire(Time now, int64_t ros_now_ns);
 
     /**
-     * @brief 将当前装甲板的窗口合格率线性映射到协议速度范围。
+     * @brief 读取当前板的整数请求速度，重复读取不会累计升速。
      * @param armor_start_ns 当前规划连续选中这块板的起始 ROS 时间，单位 ns。
-     * @return 整数发/s，范围 0～20，窗口未满或反馈尚未跟上切板时返回 0。
+     * @return 整数发/s，范围 0～20，反馈尚未跟上切板时返回 0。
      * @note 每次发指令前先调用 expire，规划中断时须重置统计。
      */
     uint8_t feed_rate_hz(int64_t armor_start_ns) const;
@@ -89,24 +87,31 @@ public:
     }
 
 private:
-    /**
-     * @brief 判断本段反馈是否已连续覆盖一个统计窗口。
-     * @return 已满一窗且窗内至少有两条样本时返回 true。
-     */
-    bool window_ready() const;
-
     struct Sample {
         int64_t stamp_ns;
-        bool passed;
+        double yaw;
+        double pitch;
     };
+    /** @brief 切板时只清除统计量，保留同目标的升速进度。 */
+    void clear_window();
+
+    /**
+     * @brief 按右端点样本积分，裁剪窗口时使用负的时间增量。
+     * @param sample 对齐后的角度误差，单位 rad。
+     * @param dt_ns 本次纳入或移出的时长，单位 ns。
+     */
+    void accumulate(const Sample& sample, int64_t dt_ns);
+
     AccuracyConfig config_;
     AccuracySample latest_;
     std::deque<Sample> samples_;
     std::string target_id_;
     std::string frame_id_;
     int32_t armor_index_ = -1;
-    int64_t start_ns_ = 0;
-    uint32_t pass_count_ = 0;
+    double yaw_sum_ = 0.0;
+    double pitch_sum_ = 0.0;
+    double squared_sum_ = 0.0;
+    double rate_hz_ = 0.0;
     Time last_received_ {};
 };
 

@@ -95,8 +95,14 @@ TEST_F(SolverMotionSwitches, plansWithoutFeedback) {
 }
 
 TEST_F(SolverMotionSwitches, separates_manual_prediction_from_reference_time) {
+    target_.velocity.y = 0.8;
+    target_.velocity.z = 0.15;
+    solver_->update_bullet_speed(16.0);
     const auto before = solve();
     ASSERT_TRUE(before.reference_valid);
+    const auto first_plate = solver_->get_mpc_debug().eval_plate;
+    EXPECT_GT(before.exp_yaw, 0.0);
+    EXPECT_NEAR(solver_->get_mpc_debug().ref_yaw, before.exp_yaw, 1e-10);
     ASSERT_TRUE(node_->set_parameter(
         rclcpp::Parameter("solver.additional_prediction_time", 0.012)
     ).successful);
@@ -105,6 +111,13 @@ TEST_F(SolverMotionSwitches, separates_manual_prediction_from_reference_time) {
     EXPECT_DOUBLE_EQ(before.extra_ms, 0.0);
     EXPECT_DOUBLE_EQ(after.extra_ms, 12.0);
     EXPECT_EQ(before.header.stamp, after.header.stamp);
+    EXPECT_NEAR(after.exp_yaw, before.exp_yaw, 1e-10);
+    EXPECT_NEAR(after.exp_pitch, before.exp_pitch, 1e-10);
+    const auto& debug = solver_->get_mpc_debug();
+    EXPECT_EQ(debug.eval_plate, first_plate);
+    EXPECT_GT(debug.ref_yaw, after.exp_yaw);
+    EXPECT_LT(debug.ref_pitch, after.exp_pitch);
+    EXPECT_GT(after.yaw, before.yaw);
 }
 
 TEST_F(SolverMotionSwitches, separates_manual_pitch_from_ballistic_and_command_sign) {

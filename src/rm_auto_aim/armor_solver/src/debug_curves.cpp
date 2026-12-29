@@ -26,6 +26,7 @@ rm_interfaces::msg::TrackingDebug make_tracking_debug(const TrackingMonitor::Res
     const auto convert = [](const TrackingMonitor::Axis& axis) {
         rm_interfaces::msg::TrackingAxis out;
         out.ref = angles::to_degrees(axis.ref);
+        out.mpc_ref = angles::to_degrees(axis.mpc_ref);
         out.plan = angles::to_degrees(axis.plan);
         out.actual = angles::to_degrees(axis.actual);
         out.plan_err = angles::to_degrees(axis.plan_err);
@@ -44,19 +45,24 @@ rm_interfaces::msg::TrackingDebug make_tracking_debug(const TrackingMonitor::Res
 void fill_accuracy_debug(rm_interfaces::msg::SolverDebug& msg, const AccuracySample* sample) {
     if (!sample) {
         msg.yaw_err = msg.pitch_err = MISSING;
-        msg.yaw_limit = msg.pitch_limit = MISSING;
+        msg.yaw_mean = msg.pitch_mean = MISSING;
         msg.yaw_mm = msg.pitch_mm = MISSING;
-        msg.accuracy = MISSING;
+        msg.rms = msg.bias = msg.jitter = MISSING;
+        msg.rms_span_ms = msg.feed_target = MISSING;
         return;
     }
     msg.distance = sample->distance_m;
     msg.yaw_err = angles::to_degrees(sample->yaw_err);
     msg.pitch_err = angles::to_degrees(sample->pitch_err);
-    msg.yaw_limit = angles::to_degrees(sample->yaw_limit);
-    msg.pitch_limit = angles::to_degrees(sample->pitch_limit);
+    msg.yaw_mean = angles::to_degrees(sample->yaw_mean);
+    msg.pitch_mean = angles::to_degrees(sample->pitch_mean);
     msg.yaw_mm = offset_mm(sample->yaw_err, sample->distance_m);
     msg.pitch_mm = offset_mm(sample->pitch_err, sample->distance_m);
-    msg.accuracy = sample->ready ? 100.0 * sample->ratio : MISSING;
+    msg.rms = angles::to_degrees(sample->rms);
+    msg.bias = angles::to_degrees(sample->bias);
+    msg.jitter = angles::to_degrees(sample->jitter);
+    msg.rms_span_ms = sample->span_ms;
+    msg.feed_target = sample->target_hz;
 }
 
 const char* decision_reason(

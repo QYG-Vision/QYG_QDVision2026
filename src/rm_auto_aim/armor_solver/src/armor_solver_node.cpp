@@ -282,8 +282,12 @@ void ArmorSolverNode::timerCallback() {
     if (control_msg.reference_valid
         && (accuracy_active_ || track_pub_->get_subscription_count() > 0))
     {
-        const auto index = solver_->get_mpc_debug().plate;
-        if (!tracking_monitor_.record(control_msg, index)) {
+        const auto& mpc = solver_->get_mpc_debug();
+        const TrackingMonitor::Reference reference { mpc.ref_yaw,
+                                                     mpc.ref_pitch,
+                                                     mpc.plate,
+                                                     mpc.eval_plate };
+        if (!tracking_monitor_.record(control_msg, reference)) {
             accuracy_manager_.reset();
             accuracy_status_ = "waiting_feedback";
         }
@@ -1070,6 +1074,11 @@ void ArmorSolverNode::serialCallback(
     }
     solver_->update_bullet_speed(bullet_speed);
     solver_->update_feedback(*serial_data);
+    if (!serial_data->pose_valid || serial_data->pose_stamp_fallback) {
+        // 时间基准失效后立即丢弃旧请求，等待重新对齐的反馈。
+        reset_tracking_monitor();
+        return;
+    }
     tracking_monitor_.enqueue(*serial_data, received);
     publish_aligned_feedback();
 }
@@ -1091,9 +1100,6 @@ void ArmorSolverNode::publish_aligned_feedback() {
         }
         if (!accuracy_active_) {
             continue;
-        }
-        if (result->new_segment) {
-            accuracy_manager_.reset();
         }
         const auto sample_ns = rclcpp::Time(result->header.stamp).nanoseconds();
         const auto age_ns = now().nanoseconds() - sample_ns;
@@ -1123,18 +1129,7 @@ void ArmorSolverNode::init_accuracy_monitor() {
     declare_parameter("accuracy_manager.debug", true);
     declare_parameter("accuracy_manager.control_feed_rate", false);
     const auto& defaults = accuracy_config_;
-    declare_bounded(
-        "accuracy_manager.horizontal_tolerance_mm",
-        defaults.horizontal_tolerance_mm,
-        0.01,
-        10000.0
-    );
-    declare_bounded(
-        "accuracy_manager.vertical_tolerance_mm",
-        defaults.vertical_tolerance_mm,
-        0.01,
-        10000.0
-    );
+    declare_bounded("accuracy_manager.half_rate_rms_deg", defaults.half_rate_rms_deg, 0.001, 180.0);
     declare_bounded(
         "accuracy_manager.statistics_window_ms",
         defaults.statistics_window_ms,
@@ -1151,6 +1146,7 @@ void ArmorSolverNode::init_accuracy_monitor() {
         "armor_solver/debug",
         rclcpp::SensorDataQoS()
     );
+    refresh_accuracy_monitor();
     accuracy_timer_ = create_wall_timer(
         std::chrono::milliseconds(50),
         std::bind(&ArmorSolverNode::refresh_accuracy_monitor, this)
@@ -1158,22 +1154,22 @@ void ArmorSolverNode::init_accuracy_monitor() {
 }
 
 void ArmorSolverNode::refresh_accuracy_monitor() {
-    const auto params = get_parameters(
-        { "accuracy_manager.enable",
-          "accuracy_manager.debug",
-          "accuracy_manager.horizontal_tolerance_mm",
-          "accuracy_manager.vertical_tolerance_mm",
-          "accuracy_manager.statistics_window_ms",
-          "accuracy_manager.feedback_timeout_ms",
-          "accuracy_manager.control_feed_rate" }
-    );
+    const auto params = get_parameters({ "accuracy_manager.enable",
+                                         "accuracy_manager.debug",
+                                         "accuracy_manager.half_rate_rms_deg",
+                                         "accuracy_manager.statistics_window_ms",
+                                         "accuracy_manager.feedback_timeout_ms",
+                                         "accuracy_manager.control_feed_rate" });
     const AccuracyConfig config { params[2].as_double(),
                                   params[3].as_double(),
-                                  params[4].as_double(),
-                                  params[5].as_double() };
+                                  params[4].as_double() };
     std::lock_guard<std::mutex> lock(solver_state_mutex_);
     accuracy_debug_ = params[1].as_bool() && debug_pub_->get_subscription_count() > 0;
-    control_feed_rate_ = params[6].as_bool();
+    if (control_feed_rate_ != params[5].as_bool()) {
+        control_feed_rate_ = params[5].as_bool();
+        accuracy_manager_.reset();
+        accuracy_status_ = "waiting_feedback";
+    }
     accuracy_active_ = params[0].as_bool() && (control_feed_rate_ || accuracy_debug_)
         && accuracy_manager_.configure(config);
     if (!accuracy_active_) {

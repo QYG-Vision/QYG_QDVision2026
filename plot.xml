@@ -21,15 +21,18 @@
       </DockArea>
      </DockSplitter>
      <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
-      <DockArea name="合格率 (%)">
+      <DockArea name="调速窗口双轴误差 (°)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
-        <curve color="#2ca02c" name="/armor_solver/debug/accuracy"/>
+        <curve color="#2ca02c" name="/armor_solver/debug/rms"/>
+        <curve color="#1f77b4" name="/armor_solver/debug/bias"/>
+        <curve color="#ff7f0e" name="/armor_solver/debug/jitter"/>
        </plot>
       </DockArea>
       <DockArea name="拨弹指令 (发/s)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
+        <curve color="#9467bd" name="/armor_solver/debug/feed_target"/>
         <curve color="#1f77b4" name="/armor_solver/debug/feed_req"/>
         <curve color="#d62728" name="/armor_solver/debug/feed_max"/>
         <curve color="#2ca02c" name="/armor_solver/debug/feed"/>
@@ -47,6 +50,7 @@
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
         <curve color="#1f77b4" name="/armor_solver/track/yaw/ref"/>
+        <curve color="#9467bd" name="/armor_solver/track/yaw/mpc_ref"/>
         <curve color="#ff7f0e" name="/armor_solver/track/yaw/plan"/>
         <curve color="#2ca02c" name="/armor_solver/track/yaw/actual"/>
        </plot>
@@ -59,11 +63,11 @@
         <curve color="#d62728" name="/armor_solver/track/yaw/err"/>
        </plot>
       </DockArea>
-      <DockArea name="单边容差 (°)">
+      <DockArea name="有符号误差均值 (°)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
-        <curve color="#1f77b4" name="/armor_solver/debug/yaw_limit"/>
-        <curve color="#ff7f0e" name="/armor_solver/debug/pitch_limit"/>
+        <curve color="#1f77b4" name="/armor_solver/debug/yaw_mean"/>
+        <curve color="#ff7f0e" name="/armor_solver/debug/pitch_mean"/>
        </plot>
       </DockArea>
      </DockSplitter>
@@ -72,6 +76,7 @@
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
         <curve color="#1f77b4" name="/armor_solver/track/pitch/ref"/>
+        <curve color="#9467bd" name="/armor_solver/track/pitch/mpc_ref"/>
         <curve color="#ff7f0e" name="/armor_solver/track/pitch/plan"/>
         <curve color="#2ca02c" name="/armor_solver/track/pitch/actual"/>
        </plot>

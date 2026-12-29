@@ -17,8 +17,8 @@
 
 | 话题 | 消息类型 | 对应时刻 | 重点观察 |
 | --- | --- | --- | --- |
-| `/armor_solver/debug` | `SolverDebug` | 指令决策 | 角度和毫米偏差、合格率、拨弹、热量、弹道 |
-| `/armor_solver/track` | `TrackingDebug` | 姿态反馈采样 | 同一时刻的参考、规划、实测和误差分解 |
+| `/armor_solver/debug` | `SolverDebug` | 指令决策 | 双轴 RMS、持续偏差、波动、拨弹、热量、弹道 |
+| `/armor_solver/track` | `TrackingDebug` | 姿态反馈采样 | 同一时刻的独立期望、MPC 参考、规划、实测和误差分解 |
 | `/armor_solver/ekf` | `EkfDebug` | 图像采样 | 每块已采用板的观测、预测、新息及整车后验 |
 | `/armor_solver/vision_delay` | `VisionDelay` | 原始图像时间戳 | 每个取出帧的视觉处理耗时，独立于串口 |
 | `/armor_solver/delay` | `LatencyDebug` | PC 成功提交串口 | 实测延迟与配置值 |
@@ -30,16 +30,17 @@
 
 ### 综合调试
 
-一条 `debug` 记录一次决策，角度与合格率取当前连续选板区间内最近的有效对齐反馈。
+一条 `debug` 记录一次决策，角度与 RMS 取当前连续选板区间内最近的有效对齐反馈。
 同一反馈可供多次决策使用。要按反馈样本统计误差，应使用 `track`。
 画面中没有有效浮点数据时用 NaN 留空，以区分无数据和真实的零值。
 
 | 问题 | 同屏对照的字段 | 读法 |
 | --- | --- | --- |
 | 目标是否发生变化 | `id`、`tracking`、`plate`、`distance` | 板位未知为 −1。距离单位 m，有对齐样本时取插值距离，否则用本轮预测距离 |
-| 偏差是否超限 | `yaw_err`、`yaw_limit`、`pitch_err`、`pitch_limit` | 误差为参考减实测的有符号角差，逐轴用绝对值与正容差比较 |
+| 是否一直偏向一侧 | `yaw_err`、`yaw_mean`、`pitch_err`、`pitch_mean` | 对比瞬时误差和窗口内有符号均值 |
+| 偏差还是波动 | `rms`、`bias`、`jitter`、`rms_span_ms` | 双轴角度单位为度，统计时长为 ms，首个样本的时长为 0 |
 | 对应多少毫米 | `yaw_mm`、`pitch_mm`、`distance` | 每轴按 1000 × 距离(m) × tan(该轴角差) 投影，角差绝对值达到 90° 时留空 |
-| 为什么降速 | `accuracy`、`feed_req`、`feed_max`、`feed` | 合格率单位 %，速度单位发/s，依次为请求、热量允许值、最终有效建议 |
+| 为什么降速 | `feed_target`、`feed_req`、`feed_max`、`feed` | 依次为 RMS 目标、平滑后的整数请求、热量上限和最终有效建议，单位发/s |
 | 为什么没开火 | `fire`、`reason`、`heat_state`、`heat`、`heat_max` | 先看主要原因，再对照热量状态和上限 |
 | 补偿是否合理 | `bullet_speed`、`ballistic`、`offset` | 本轮使用的弹速(m/s)、弹道仰角增量和手动 pitch 补偿(°，向上为正) |
 
@@ -48,21 +49,22 @@
 `heat_stale`、`heat_invalid` 或 `heat_limit`。其余情况可见 `fixed_rate`、`waiting_feedback`、
 `feedback_timeout`、`warming_up` 或 `normal`。预热和等待反馈会影响调速，是否建议开火以 `fire` 为准。
 
-### 云台跟随和合格率
+### 云台跟随和双轴 RMS
 
-* `track.yaw`、`track.pitch` 各有七项。将 `ref`、`plan`、`actual` 同图，分别表示参考、规划和实测。
-  `plan_err` 为参考减规划，`track_err` 为规划减实测，`err` 为参考减实测。Yaw 取最短角差，Pitch 向下为正。
-  `rmse` 为近一秒有效反馈总误差的均方根，按样本等权统计，不依赖角速度。
+* `track.yaw`、`track.pitch` 的 `ref` 为独立期望角，对应 `cmd_gimbal.exp_yaw/exp_pitch`。
+  它保留图像年龄、预计发送耗时、飞行时间、弹道和手动角度修正。只有 `mpc_ref` 包含额外前移。
+  `plan` 为 MPC 输出，`actual` 为电控反馈。Yaw 取最短角差，Pitch 向下为正。
+* `plan_err = mpc_ref − plan`，`track_err = plan − actual`，`err = ref − actual`。
+  两条参考不同时，前两项之和不再等于 `err`。`track` 中的 `rmse` 保留近一秒的单轴等权诊断。
 * 使用同一目标、同一坐标系内连续有效的规划。按指令参考时刻插值，不外推，不跨板插值。
   规划间隔超过 20 ms、时间倒退、失效或更换目标时重置。最多暂存 64 条领先最新规划不超过 20 ms 的反馈。
   无效姿态、使用接收时间代替采样时间、重复或乱序的反馈不产生跟踪样本。
-* `accuracy_manager.horizontal_tolerance_mm` 和 `vertical_tolerance_mm` 是全局单边容差。
-  内部角度上限按 `atan2(容差毫米值 × 0.001, distance)` 计算。两轴同时合格才计入合格数。
-  `statistics_window_ms` 对应窗口 (t − W, t]，连续满窗且至少两个有效样本后显示 `accuracy`。
-  例如 20 条中有 16 条合格，显示 80。毫米值是按角差换算的等效偏差，实际落点和命中率需独立测量。
-* 更换目标、切板、规划中断、修改容差或窗口后等待新数据。`feedback_timeout_ms` 同时限制
-  反馈采样年龄和实际接收间隔。超时后不沿用前一帧误差。`accuracy_manager.debug` 控制综合页中的误差和合格率显示，
-  不影响独立的跟随曲线和已启用的调速。参数约每 50 ms 检查一次。
+* `debug.rms` 使用调速窗口 `statistics_window_ms`。每次反馈代表从上次采样到本次的区间，
+  只累计与窗口 (t − W, t] 重叠的时长。首个样本暂用瞬时误差。毫米投影只供观察。
+* `bias = hypot(yaw_mean, pitch_mean)`，`jitter` 是减去两轴各自均值后的合成 RMS。
+  `rms² = bias² + jitter²`。固定偏差和正负等幅波动只要 RMS 相同，速度目标就相同。
+* `feedback_timeout_ms` 同时限制反馈采样年龄与接收间隔。`accuracy_manager.debug` 仅控制
+  综合页显示，已启用的调速无需订阅调试话题。参数约每 50 ms 检查一次。
 
 ### EKF 观测
 
@@ -123,11 +125,11 @@ TF 失败时保留已执行的耗时，`complete=false`、`vision=NaN`，不更�
 
 每次成功提交计一个样本，同一图像的多次解算分别计数。只用 `send_avg / 1000` 核对
 `solver.predict2send_delay`（秒），P95 用于排查尖峰。该参数还改变规划参考时刻，监测不会自动写回。
-`solver.additional_prediction_time` 只额外外推目标。
+`solver.additional_prediction_time` 只额外外推 MPC 参考。独立评价角及指令时间戳均不随它移动。
 `serial_driver.timestamp_offset` 修正反馈和 TF 的时间标签，仅在独立标定表明有固定偏差时调整。
 
-本次新增 `VisionDelay`，并扩展了 `GimbalCmd` 和 `LatencyDebug`。部署时先编译 `rm_interfaces`，
-再同步重编译 `rm_utils` 及所有使用这些接口的节点。新增计时字段仅用于本机 ROS 通信，不写入串口协议。
+更新 `TrackingAxis` 和 `SolverDebug` 后，先编译 `rm_interfaces`，再同步重编译
+使用这些接口的节点并重新导入调试布局。串口协议保持不变。
 
 ### 拨弹速度与热量控制
 
@@ -136,10 +138,15 @@ TF 失败时保留已执行的耗时，`complete=false`、`vision=NaN`，不更�
 `ros2 param set /armor_solver accuracy_manager.control_feed_rate false` 将请求固定为 0 发/s，
 保留按需误差统计。将参数设为 `true` 恢复调速。
 
-* 有效参考下，同一块板的窗口就绪后，`feed_req = round(20 × accuracy / 100)`。
-  合格率 0%、50%、80%、100% 分别对应 0、10、16、20 发/s。
-* 未收到当前板的对齐反馈、窗口未满或反馈超时，`feed_req` 为 0，`accuracy` 留空。
-  这样切板时不会沿用上一块板的速度。窗口就绪后若全部样本不合格，`accuracy` 显示 0%。
+* `feed_target = 20 / (1 + (rms / half_rate_rms_deg)²)`。半速尺度初值 0.2°，尚未实车标定。
+  当 RMS 为 0°、0.1°、0.2°、0.4° 时，目标依次为 20、16、10、4 发/s。
+* 新目标收到有效反馈后，初始请求上限为 3 发/s。降速立即生效，满窗且有至少两个有效时间区间后
+  才开始升速。每条新反馈将剩余速度差缩小到原来的 `exp(−Δt / W)`，W 沿用统计窗口。
+  Δt 只计算满窗后的有效反馈时间，刚好满窗时不提前加速。
+  内部保留小数，输出时四舍五入。重复发布指令不会加快升速。
+* 同目标切板后清除旧板误差，保留升速进度。两条参考异板或还没有新板反馈时，请求为 0。
+  首个新板样本就能限制保留的速度。换目标、换坐标系、规划中断、反馈超时、姿态失效、
+  时间戳回退、切换调速开关或修改统计参数后重新起步。
 * 关闭误差系统或调速、参考无效时，请求也为 0。速度和 `fire_advice` 独立。
 
 仓库配置同时开启 `heat_manager.enable` 和 `heat_manager.control_feed_rate`。每条指令按下表检查。

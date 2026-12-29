@@ -74,6 +74,7 @@ struct MpcDebugData {
     double dt = 0.0; // 采样间隔，s
     int mid = 0;     // 输出采样点下标
     int plate = -1;  // 中点板位，-1 表示未选中
+    int eval_plate = -1; // 独立期望角的板位，不受额外前移影响
     double ref_yaw = 0.0;
     double ref_pitch = 0.0;
 

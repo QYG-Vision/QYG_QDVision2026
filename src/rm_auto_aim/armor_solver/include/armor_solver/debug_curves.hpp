@@ -17,7 +17,7 @@ namespace qd::auto_aim {
 rm_interfaces::msg::TrackingDebug make_tracking_debug(const TrackingMonitor::Result& sample);
 
 /**
- * @brief 在决策快照中写入同一次反馈的误差、容差和合格率。
+ * @brief 在决策快照中写入同一次反馈的误差、偏差、波动和调速目标。
  * @param msg 已填本轮预测距离的快照，有样本时改用对齐距离。
  * @param sample 当前选板区间内未过期的判定，缺失或禁用显示时传空指针。
  */

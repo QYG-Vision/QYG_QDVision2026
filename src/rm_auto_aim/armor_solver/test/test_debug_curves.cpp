@@ -11,6 +11,7 @@ namespace {
         sample.header.stamp.nanosec = 300;
         sample.header.frame_id = "odom";
         sample.yaw.ref = M_PI / 2.0;
+        sample.yaw.mpc_ref = M_PI / 4.0;
         sample.yaw.plan = M_PI / 3.0;
         sample.yaw.actual = M_PI / 4.0;
         sample.yaw.plan_err = M_PI / 6.0;
@@ -22,6 +23,7 @@ namespace {
         const auto msg = make_tracking_debug(sample);
         EXPECT_EQ(msg.header, sample.header);
         EXPECT_NEAR(msg.yaw.ref, 90.0, 1e-10);
+        EXPECT_NEAR(msg.yaw.mpc_ref, 45.0, 1e-10);
         EXPECT_NEAR(msg.yaw.plan, 60.0, 1e-10);
         EXPECT_NEAR(msg.yaw.actual, 45.0, 1e-10);
         EXPECT_NEAR(msg.yaw.plan_err, 30.0, 1e-10);

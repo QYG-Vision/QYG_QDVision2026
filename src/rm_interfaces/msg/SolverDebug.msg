@@ -8,11 +8,15 @@ float64 distance         # 对齐样本的三维距离，尚无样本时取本�
 # 只使用当前连续选板区间内最近的有效对齐反馈。正负方向与跟踪误差一致。
 float64 yaw_err          # 参考减实测，取最短角差
 float64 pitch_err        # 参考减实测，向下为正
-float64 yaw_limit        # 水平单边角度容差
-float64 pitch_limit      # 垂直单边角度容差
+float64 yaw_mean         # 调速窗口内水平误差的有符号均值
+float64 pitch_mean       # 调速窗口内垂直误差的有符号均值
 float64 yaw_mm           # 水平等效偏差，mm，非实弹落点
 float64 pitch_mm         # 垂直等效偏差，mm
-float64 accuracy         # 满窗后两轴同时合格的样本占比，0～100%
+float64 rms              # 调速窗口双轴合成 RMS，度
+float64 bias             # 双轴均值向量的模，度
+float64 jitter           # 去均值后的双轴合成 RMS，度
+float64 rms_span_ms      # 当前板统计已覆盖的时间，ms
+float64 feed_target      # RMS 映射的浮点目标，升速平滑、取整和热量限制前，发/s
 
 float64 heat             # 当前枪口热量
 float64 heat_max         # 裁判系统热量上限

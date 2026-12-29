@@ -20,9 +20,27 @@ class TrackingMonitor {
 public:
     using Time = std::chrono::steady_clock::time_point;
 
+    /** @brief MPC 中点参考（rad）及规划和独立评价各自选中的板位。 */
+    struct Reference {
+        double yaw;
+        double pitch;
+        int32_t plate;
+        int32_t eval_plate;
+
+        /**
+         * @brief 检查规划和评价板位各自的连续性。
+         * @param other 另一个规划时刻的两条参考。
+         * @return 两条参考各自的板位均未变化时返回 true。
+         */
+        bool same_segment(const Reference& other) const {
+            return plate == other.plate && eval_plate == other.eval_plate;
+        }
+    };
+
     /** @brief 同一采样时刻的单轴角度及其误差，内部全部使用 rad。 */
     struct Axis {
         double ref = 0.0;
+        double mpc_ref = 0.0;
         double plan = 0.0;
         double actual = 0.0;
         double plan_err = 0.0;
@@ -51,11 +69,11 @@ public:
     /**
      * @brief 保存已发布规划的中点，时间倒退、目标变化或轨迹中断时重新开始。
      * @param command 规划参考，时间为输出应到达的时刻，角度单位 rad。
-     * @param armor_index 中点选中的装甲板下标，未知为 -1。
+     * @param reference 原始 MPC 参考和选板信息，用于独立计算规划误差。
      * @return 当前规划与之前的规划连续时返回 true，返回 false 时外部窗口也应重置。
      * @note 与反馈处理共用节点的状态锁。
      */
-    bool record(const rm_interfaces::msg::GimbalCmd& command, int32_t armor_index = -1);
+    bool record(const rm_interfaces::msg::GimbalCmd& command, const Reference& reference);
 
     /**
      * @brief 获取最新规划所在的连续选板区间起点。
@@ -100,7 +118,7 @@ private:
         int64_t stamp;
         double yaw, pitch, ref_yaw, ref_pitch;
         double distance_m;
-        int32_t armor_index;
+        Reference mpc;
     };
     struct Pending {
         rm_interfaces::msg::SerialReceiveData feedback;
