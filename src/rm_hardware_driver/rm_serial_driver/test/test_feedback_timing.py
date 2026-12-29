@@ -8,6 +8,7 @@ import struct
 import subprocess
 import time
 
+import pytest
 import rclpy
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
@@ -15,7 +16,12 @@ from rm_interfaces.msg import SerialReceiveData
 from tf2_msgs.msg import TFMessage
 
 
-def test_infantry_feedback_time(tmp_path, monkeypatch):
+@pytest.mark.parametrize('wire_format,half_wrap_gap,expected_ns,jump', [
+    ('qd24-a5-5a-us', 250, 500_000, 500000),
+    ('qd24-a5-5a', 2, 4_000_000, 50000),
+])
+def test_infantry_feedback_time(
+        tmp_path, monkeypatch, wire_format, half_wrap_gap, expected_ns, jump):
     """检查完整步兵帧经串口节点发布后的反馈与 TF 时间。"""
     build = Path(os.environ['SERIAL_TEST_BUILD'])
     monkeypatch.setenv('ROS_DOMAIN_ID', '94')
@@ -25,10 +31,11 @@ def test_infantry_feedback_time(tmp_path, monkeypatch):
     env['LD_LIBRARY_PATH'] = str(build) + ':' + env.get('LD_LIBRARY_PATH', '')
     rclpy.init()
     node = rclpy.create_node('feedback_time_test')
-    feedback, transforms = [], []
+    feedback, transforms, rectified = [], [], []
 
     def collect_tf(msg):
         transforms.extend(t for t in msg.transforms if t.child_frame_id == 'gimbal_link')
+        rectified.extend(t for t in msg.transforms if t.child_frame_id == 'odom_rectify')
 
     node.create_subscription(
         SerialReceiveData, '/serial/receive', feedback.append, qos_profile_sensor_data)
@@ -44,18 +51,18 @@ def test_infantry_feedback_time(tmp_path, monkeypatch):
             rclpy.spin_once(node, timeout_sec=0.05)
 
     def send_frame(tick):
-        # 独立构造大端帧，偏移 18 是毫秒计数，偏移 22 为预留字节。
+        # 独立构造大端帧，偏移 18 是 MCU 原始计数，偏移 22 为预留字节。
         packet = struct.pack('>BBffffIBB', 0xa5, 0, -0.125, 0.25, 1.0, 0., tick, 0, 0x5a)
         assert os.write(master, packet) == 24
 
     def sample(tick):
         count = len(feedback)
         send_frame(tick)
-        wait_for(lambda: len(feedback) > count and len(transforms) > count)
+        wait_for(lambda: min(len(feedback), len(transforms), len(rectified)) > count)
         msg = feedback[count]
         assert msg.mcu_timestamp == tick
         assert (msg.roll, msg.pitch, msg.yaw) == (-0.125, 0.25, 1.0)
-        assert transforms[count].header.stamp == msg.header.stamp
+        assert transforms[count].header.stamp == msg.header.stamp == rectified[count].header.stamp
         return Time.from_msg(msg.header.stamp).nanoseconds
 
     try:
@@ -63,7 +70,7 @@ def test_infantry_feedback_time(tmp_path, monkeypatch):
             proc = subprocess.Popen([
                 str(build / 'rm_serial_driver_node'), '--ros-args',
                 '-p', 'port_name:=' + os.ttyname(slave), '-p', 'protocol:=infantry',
-                '-p', 'wire_format:=qd24-a5-5a', '-p', 'baud_rate:=921600',
+                '-p', 'wire_format:=' + wire_format, '-p', 'baud_rate:=921600',
                 '-p', 'timestamp_offset:=0.025',
             ], cwd=tmp_path, env=env, stdout=output, stderr=subprocess.STDOUT)
         wait_for(lambda: node.count_publishers('/serial/receive') and node.count_publishers('/tf'))
@@ -77,8 +84,9 @@ def test_infantry_feedback_time(tmp_path, monkeypatch):
             end = time.monotonic() + 0.3
             while time.monotonic() < end:
                 rclpy.spin_once(node, timeout_sec=0.02)
-                if (feedback and transforms
-                        and feedback[-1].header.stamp == transforms[-1].header.stamp):
+                if (feedback and transforms and rectified
+                        and feedback[-1].header.stamp == transforms[-1].header.stamp
+                        and feedback[-1].header.stamp == rectified[-1].header.stamp):
                     break
             else:
                 assert time.monotonic() < deadline, (
@@ -90,20 +98,24 @@ def test_infantry_feedback_time(tmp_path, monkeypatch):
             break
         feedback.clear()
         transforms.clear()
+        rectified.clear()
         before = time.time_ns()
-        first = sample(0xfffffffe)
+        before_wrap = (1 << 32) - half_wrap_gap
+        first = sample(before_wrap)
         assert before <= first - 25_000_000 <= time.time_ns()
         time.sleep(0.02)
-        assert sample(0xfffffffe) == first
+        assert sample(before_wrap) == first
         # 回绕中途的零值使用接收时间，不重置前一非零计数的映射。
         before = time.time_ns()
         assert before <= sample(0) <= time.time_ns()
-        # 计数跨过 0，仍按 MCU 的 4 ms 间隔还原，允许浮点舍入误差。
-        assert abs(sample(2) - first - 4_000_000) <= 1000
+        # 计数跨过 0，分别还原微秒固件的 500 us 和旧固件的 4 ms，允许浮点舍入误差。
+        assert abs(sample(half_wrap_gap) - first - expected_ns) <= 1000
+        if wire_format == 'qd24-a5-5a-us':
+            assert abs(sample(half_wrap_gap + 1000) - first - 1_500_000) <= 1000
         # 大幅跳变不允许影响后续同步，本次使用接收时间且不加固定偏移。
         before = time.time_ns()
-        assert before <= sample(50000) <= time.time_ns()
-        sample(50005)
+        assert before <= sample(jump) <= time.time_ns()
+        sample(jump + 5)
         # 前两个倒退包不得更新 TF，连续第三个倒退包重建同步。
         send_frame(1)
         send_frame(2)

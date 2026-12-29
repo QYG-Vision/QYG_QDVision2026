@@ -9,7 +9,7 @@ FYT视觉24赛季串口通信模块
 
 角度为 float32 rad，目标自转速度为 float32 rad/s，距离为 float32 m，弹速为 float32 m/s；
 均按 IEEE 754 大端直接编码，不做定点缩放。pitch 向下为正，yaw 向左为正。
-时间戳保留 uint32 ms，标志位与模式保留 uint8。偏移 22（第 23 字节）的预留校验字节填 0，当前无 CRC。
+时间戳为大端 uint32 微秒计数，标志位与模式保留 uint8。偏移 22（第 23 字节）的预留校验字节填 0，当前无 CRC。
 
 完整字节表、异常组处理与迁移说明见
 [infantry-jeson 串口协议](../../../docs/infantry-jeson串口协议_电控对接.md)。电控固件需同步升级。
@@ -20,8 +20,12 @@ FYT视觉24赛季串口通信模块
 
 ### 反馈时间戳
 
-2026-12-24 根据电控侧提供的 Fight 模式说明更新。云台板本地 BMI088 的三轴姿态来自
-同一次解算，`mcu_timestamp` 记录解算完成后的发布时间（uint32 ms），早于或等于 USB 发包。
+当前配置 `wire_format: qd24-a5-5a-us`，启动日志显示 `MCU timestamp unit=us`。旧毫秒固件用
+`qd24-a5-5a`。此参数在启动时读取，单位不在线路中传输。新旧固件均使用偏移 18～21 的原始
+uint32 计数。微秒模式下 1 ms 对应 1000 个计数，约每 71 分 35 秒回绕。录包时记录所用版本。
+
+2026-12-28 更新步兵 Fight 模式的计时单位。云台板本地 BMI088 的三轴姿态来自
+同一次解算，`mcu_timestamp` 记录解算完成后的发布时间（默认 uint32 µs），早于或等于 USB 发包。
 原始传感器采样到解算发布的固定时间差包含在待标定偏移中。yaw 无额外 CAN 链路。
 串口节点将非零计数交给
 [TimeSynchronizer](../../rm_utils/include/rm_utils/time_synchronizer.hpp)，

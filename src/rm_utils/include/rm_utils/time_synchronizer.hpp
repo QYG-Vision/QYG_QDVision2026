@@ -9,7 +9,14 @@ namespace qd::utils {
 
 class TimeSynchronizer {
 public:
-    TimeSynchronizer() {
+    enum class Unit { Microseconds, Milliseconds };
+
+    /**
+     * @brief 以固定的 MCU 计数单位建立同步器，重置锚点时保留该单位。
+     * @param unit 当前固件在反馈帧中使用的计数单位。
+     */
+    explicit TimeSynchronizer(Unit unit = Unit::Microseconds):
+        seconds_per_tick_(unit == Unit::Microseconds ? 1e-6 : 1e-3) {
         reset();
     }
 
@@ -38,7 +45,7 @@ public:
 
     /**
      * @brief 将步兵姿态发布计数映射到接收端时钟。调用方仅在发布时另加固定补偿。
-     * @param tick MCU 姿态解算完成时的发布计数（毫秒），0 沿用步兵协议的接收时间回退。
+     * @param tick MCU 姿态解算完成时的原始发布计数（单位由构造参数指定），0 沿用步兵协议的接收时间回退。
      * @param rx 主机接收时刻（秒），一个实例只能使用一种主机时钟。
      * @param max_age 允许的时钟误差（秒）。
      * @return 映射时刻和样本状态。乱序样本须丢弃，回退样本不用于标定。
@@ -60,7 +67,7 @@ public:
             } else {
                 backward_count_ = 0;
                 // PLL 会把超前时间截到接收时刻，所以必须在更新锚点前检查跳变。
-                const double predicted = expected_pc_time_ + delta * 0.001 * skew_;
+                const double predicted = expected_pc_time_ + delta * seconds_per_tick_ * skew_;
                 if (std::abs(rx - predicted) > max_age) {
                     reset();
                     return { rx, State::Fallback };
@@ -82,11 +89,10 @@ public:
      * @brief 根据按序 MCU 计数和 PC 接收时间估计共同时间基准。
      * @param raw_mcu_timestamp 单片机发来的原始 32 位时间戳
      * @param current_pc_time_sec 串口刚收到该数据时 PC 系统的绝对时间 (秒)
-     * @param is_timestamp_us MCU 时间戳的单位 (true=微秒, false=毫秒)
      * @return 估计的 PC 时钟时间，单位秒；不包含姿态年龄校正。
      * @note 串口帧按发送顺序输入；计数后退视为 MCU 重启并重建锚点，正常回绕保持连续。
      */
-    double sync(uint32_t raw_mcu_timestamp, double current_pc_time_sec, bool is_timestamp_us = false) {
+    double sync(uint32_t raw_mcu_timestamp, double current_pc_time_sec) {
         // 1. 用无符号差处理计数回绕，并检测重复时间戳及 MCU 重启。
         if (!is_initialized_) {
             raw_mcu_time_accumulator_ = raw_mcu_timestamp;
@@ -98,15 +104,14 @@ public:
             }
             if (diff < 0) {
                 reset();
-                return sync(raw_mcu_timestamp, current_pc_time_sec, is_timestamp_us);
+                return sync(raw_mcu_timestamp, current_pc_time_sec);
             }
             raw_mcu_time_accumulator_ += static_cast<uint32_t>(diff);
             last_raw_mcu_time_ = raw_mcu_timestamp;
         }
 
         // 2. 将离散的 MCU 时间重构为连续递增的绝对时间 (秒)
-        double time_scale = is_timestamp_us ? 1e-6 : 1e-3;
-        double current_mcu_time = raw_mcu_time_accumulator_ * time_scale;
+        const double current_mcu_time = raw_mcu_time_accumulator_ * seconds_per_tick_;
 
         // 3. 首次启动：初始化基准锚点
         if (!is_initialized_) {
@@ -163,6 +168,7 @@ public:
     }
 
 private:
+    double seconds_per_tick_;
     unsigned int backward_count_ = 0;
     bool is_initialized_;
 

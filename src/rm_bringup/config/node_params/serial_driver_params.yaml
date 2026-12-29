@@ -7,7 +7,8 @@
     # 姿态时刻与接收时刻允许的最大偏差（秒）。超限时回退至接收时刻。
     max_timestamp_age: 0.200
     port_name: "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"  # CH340 固定设备路径，避免重插后 ttyUSB 编号变化
-    wire_format: "qd24-a5-5a"  # 本分支的配置版本，不能代替固件验证
+    # 微秒固件使用 qd24-a5-5a-us。旧毫秒固件使用 qd24-a5-5a，帧内没有单位标志。
+    wire_format: "qd24-a5-5a-us"
     baud_rate: 921600  # 24 字节定长协议默认波特率；错误波特率会导致长时间 broken frame 噪声
     protocol: "infantry"  # ProtocolInfantry: infantry, DefaultProtocol: hero air, ProtocolSentry: sentry
     enable_data_print: false # 改为true将会打印从串口读出来的16进制数据

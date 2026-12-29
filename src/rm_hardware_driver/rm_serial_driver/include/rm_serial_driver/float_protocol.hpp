@@ -108,13 +108,13 @@ struct Feedback {
     float pitch = 0.0f; // rad，向下为正
     float yaw = 0.0f; // rad，向左为正
     float bullet_speed = 0.0f; // m/s
-    uint32_t mcu_timestamp = 0; // ms，同一帧姿态解算完成后的发布时间
+    uint32_t mcu_timestamp = 0; // 姿态发布原始计数，默认 us，旧版 ms
     uint8_t mode = 0;
 };
 
 /**
  * @brief 将同一次电控采样编码为一个 24 字节帧，供电控对接与字节回归核对。
- * @param data 完整姿态（rad）、弹速（m/s）、姿态发布时间（ms）和模式。
+ * @param data 完整姿态（rad）、弹速（m/s）、姿态发布计数（默认 us）和模式。
  * @return 大端 float32 姿态、大端 uint32 时间戳及整数模式组成的完整帧。
  */
 inline Frame encode_feedback(const Feedback& data) {
@@ -131,7 +131,7 @@ inline Frame encode_feedback(const Feedback& data) {
 /**
  * @brief 校验并解码完整电控反馈，非法帧不修改输出。
  * @param frame 一个完整的 24 字节帧，预留校验位尚未启用。
- * @param output 合法时写入的姿态（rad）、弹速（m/s）、时间戳（ms）及模式。
+ * @param output 合法时写入的姿态（rad）、弹速（m/s）、时间戳（默认 us）及模式。
  * @return 帧头尾正确、模式在 0～5 且所有浮点值有限时为 true。
  */
 inline bool decode_feedback(const Frame& frame, Feedback& output) {

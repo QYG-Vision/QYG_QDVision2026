@@ -61,7 +61,7 @@ class SerialMonitorTest(unittest.TestCase):
     def test_monitor_has_no_output(self):
         master, slave = pty.openpty()
         try:
-            text = self.run_node(os.ttyname(slave), 'qd24-a5-5a', master=master)
+            text = self.run_node(os.ttyname(slave), 'qd24-a5-5a-us', master=master)
             self.assertIn('First decodable frame', text)
         finally:
             os.close(master)

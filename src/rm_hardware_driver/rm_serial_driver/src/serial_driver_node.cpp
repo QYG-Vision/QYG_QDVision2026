@@ -90,10 +90,16 @@ void SerialDriverNode::init() {
     // 本机监测端口仅接收，旧驱动不会把这个新参数误作控制端口。
     const auto monitor_port = this->declare_parameter<std::string>("monitor_port", "");
     const auto wire_format = this->declare_parameter<std::string>("wire_format", "");
-    if (wire_format != "qd24-a5-5a") {
+    // 时间戳没有线路单位标志。只按显式配置解释，同一连接不自动切换。
+    using Sync = utils::TimeSynchronizer;
+    const bool microseconds = wire_format == "qd24-a5-5a-us";
+    if (!microseconds && wire_format != "qd24-a5-5a") {
         FYT_ERROR("serial_driver", "Missing or incompatible wire_format, serial disabled");
         return;
     }
+    time_sync_ = Sync(microseconds ? Sync::Unit::Microseconds : Sync::Unit::Milliseconds);
+    FYT_INFO("serial_driver", "Feedback format={}, MCU timestamp unit={}",
+             wire_format, microseconds ? "us" : "ms");
     if (!monitor_port.empty()) {
         port_name = monitor_port;
         monitor_only_ = true;
