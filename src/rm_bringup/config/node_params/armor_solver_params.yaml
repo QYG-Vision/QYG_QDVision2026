@@ -28,10 +28,10 @@
       # 用 /armor_solver/delay 的 send_avg / 1000 作人工标定参考。
       # 同时影响目标预测与指令参考时间戳，监测不回写。图像年龄已逐帧计算，勿重复相加。
       # 不含 PC 提交后的通信、云台响应和弹丸飞行时间。
-      predict2send_delay: 0.03
+      predict2send_delay: 0.003
       # 仅对 MPC 参考额外前移（秒），不改变独立期望角和参考时间戳。
       # 经验值由人工填写，在 /armor_solver/delay.extra 中按毫秒显示，不计入实测耗时。
-      additional_prediction_time: 0.00
+      additional_prediction_time: 0.0005
 
       # 5. 弹道解算与手动补偿：先根据弹速求解弹道，再修正参考角。
       use_ballistic_compensation: true
@@ -40,7 +40,7 @@
 
       # 水平距离 [下限, 上限) m、高度 [下限, 上限) m、Pitch 补偿 (°)、Yaw 补偿 (°)。
       angle_offset:
-        - "0.01 6.0 -3.0 3.0 -4.4 0.5"
+        - "0.01 6.0 -3.0 3.0 -2.0 0.5"
 
       # 6. MPC 规划与现有开火建议。修改本组参数后重启节点。
       mpc:
@@ -62,7 +62,7 @@
     accuracy_manager:
       enable: true                   # 关闭后无有效误差，禁止建议开火
       debug: true                    # 控制综合调试中的误差与 RMS 显示，判定无需订阅
-      rms_limit_deg: 0.0             # 手动填写放行上限（度），0 只统计、不建议开火
+      rms_limit_deg: 3.5             # 手动填写放行上限（度），0 只统计、不建议开火
       statistics_window_ms: 50.0     # 双轴 RMS 统计窗口，ms
       feedback_timeout_ms: 100.0     # 云台反馈超时时长，ms
 
