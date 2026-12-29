@@ -4,7 +4,7 @@ float32 bullet_speed                       # 电控反馈的当前弹速，单�
 float32 roll                               # 云台当前 roll 姿态角，单位 rad
 float32 pitch                              # 云台当前 pitch 姿态角，单位 rad，与电控一致，向下为正
 float32 yaw                                # 云台当前 yaw 姿态角，单位 rad
-uint32 mcu_timestamp                       # MCU 采样时刻的 32 位计时值，供与 PC 时钟同步和回绕展开
+uint32 mcu_timestamp                       # 轮腿 INS 快照的原始微秒计数，按 2^32 回绕，0 有效
 JudgeSystemData judge_system_data          # 电控转发的裁判系统与操作手指令数据
 
 float32 yaw_actual_vel_rad_s               # 本帧 yaw 实际姿态角速度，单位 rad/s
@@ -12,4 +12,4 @@ float32 pitch_actual_vel_rad_s             # 本帧 pitch 实际姿态角速度�
 
 bool pose_valid true       # 姿态年龄有效或旧协议未提供年龄
 bool pose_stamp_fallback   # 同步异常时使用接收时间，不参与误差统计
-bool mcu_stamp_valid       # 实车反馈提供采样序号，零也可为有效回绕值
+bool mcu_stamp_valid       # 实车反馈提供 MCU 采样时间戳，虚拟反馈不提供

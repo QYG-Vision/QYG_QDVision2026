@@ -7,7 +7,7 @@ FYT视觉24赛季串口通信模块
 UART 默认 921600 bit/s，8N1；视觉发送 40 字节，接收 V3 32 字节状态帧，帧头 `0xFE`，帧尾 `0x0D`。
 所有物理量均为大端 IEEE 754 float32 直接值，不乘除 100。角度使用 rad，角速度使用 rad/s，
 角加速度使用 rad/s²，距离为 m，弹速为 m/s；pitch 向下为正，yaw 向左为正。
-四个规划导数和两个实际角速度全部保留，模式、编号、标志位及 uint32 毫秒时间戳仍为整数。
+四个规划导数和两个实际角速度全部保留，模式、编号、标志位及 uint32 微秒时间戳仍为整数。
 
 装甲板已接入 MPC；`reference_valid=true` 且字段合法时发送有效 p/v/a。
 无效时发送 `target_state=0`、开火建议 0、距离 −1 m、角度与运动字段为 0。
@@ -15,15 +15,17 @@ UART 默认 921600 bit/s，8N1；视觉发送 40 字节，接收 V3 32 字节状
 能量机关入口和模式 2～5 均禁止有效参考。V1 不兼容，不进行协商或回退。
 
 反馈通过 `serial/receive` 发布实际角速度；非法模式及 NaN/Inf 整帧拒绝。
-MCU 毫秒时间戳映射支持回绕，0 也是合法 tick，重复快照保持原时间。
+反馈偏移 18～21 为大端 uint32 微秒计数，`mcu_timestamp` 保留原值。约每 71 分 35 秒回绕，
+0 也是合法计数。启动时检查有效快照的计数速率。若接近每秒 1000 次，驱动会告警并提示
+核对电控固件，仍按微秒解析。当前分支的 `infantry` 和 `hero` 均采用同一 40/32 字节协议。
 完整协议见 [电控对接协议](../../../infantry-cwr串口协议_电控对接.md)。
 
 反馈帧偏移 30（第 31 字节）是姿态年龄扩展：`0x00` 表示旧协议，
 `0x80`～`0xFE` 表示组包时 INS 快照年龄 0～126 ms，`0xFF` 表示姿态无效或
 年龄超限，`0x01`～`0x7F` 为保留值并拒绝整帧。`mcu_timestamp` 已经是
-roll、pitch、yaw 和实际角速度共享的快照源时刻，因此 TF 直接使用同步后的
-`mcu_timestamp`，不会再次减去年龄。
-重复发送同一快照时保留相同的 ROS 消息时间，但不重复广播同时间戳 TF。
+roll、pitch、yaw 和实际角速度共享的快照源时刻。新的有效快照在 `serial/receive` 和
+两路 TF 中共用校正后的时间戳，不再减去年龄。重复快照保留相同采样时间，
+无效姿态和重复快照只发串口反馈与诊断，不发 TF。
 
 ## qd::SerialDriverNode
 
@@ -43,8 +45,9 @@ roll、pitch、yaw 和实际角速度共享的快照源时刻，因此 TF 直接
 ### 参数
 
 * `target_frame` (string, default: "odom") - 下位机欧拉角的相对坐标系
-* `timestamp_offset` (double, default: 0.0) - tf数据的时间戳补偿
-* `port_name` (string, default: "/dev/ttyUART") - 串口设备对应的文件名
+* `timestamp_offset` (double, default: 0.0) - 反馈与两路 TF 的时间补偿，单位秒，当前轮腿配置为 +0.004 s
+* `max_timestamp_age` (double, default: 0.2) - 校正后时间与 PC 接收时间偏差超过此秒数时，回退至接收时间并置 `pose_stamp_fallback`
+* `port_name` (string, default: "/dev/ttyUSB0") - 串口设备路径，当前轮腿配置为 `/dev/ttyACM0`
 * `protocol` (string, default: "infantry") - 协议类型
 * `enable_data_print` (bool, default: false) - 是否打印串口读出的原始数据
 

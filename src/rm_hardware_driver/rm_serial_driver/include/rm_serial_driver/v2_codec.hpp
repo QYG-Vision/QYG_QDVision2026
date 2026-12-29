@@ -123,6 +123,7 @@ bool decode(const FeedbackFrame& frame, Feedback& data) {
     decoded.pitch = values[1];
     decoded.yaw = values[2];
     decoded.bullet_speed = values[3];
+    // 偏移 18～21 为大端 uint32 微秒计数，原样保留到时钟同步和去重阶段。
     decoded.mcu_timestamp = get(frame.data() + 18, 4);
     decoded.yaw_actual_vel_rad_s = values[4];
     decoded.pitch_actual_vel_rad_s = values[5];

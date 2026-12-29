@@ -2,151 +2,130 @@
 #define QD_UTILS_TIME_SYNCHRONIZER_HPP_
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 namespace qd::utils {
 
+/** @brief 展开 MCU 计数，用低延迟样本和时钟频率比估计采样时刻。 */
 class TimeSynchronizer {
 public:
-    TimeSynchronizer() {
-        reset();
-    }
-
+    /** @brief 清除时钟映射，下一份有效快照重新建立基准。 */
     void reset() {
-        is_initialized_ = false;
-        skew_ = 1.0;
-        last_mcu_time_ = 0.0;
-        last_pc_time_ = 0.0;
-        last_sync_time_ = 0.0;
-        expected_pc_time_ = 0.0;
-        
-        last_raw_mcu_time_ = 0;
-        raw_mcu_time_accumulator_ = 0;
-        backward_jump_count_ = 0;
+        *this = TimeSynchronizer {};
     }
 
     /**
-     * @brief 动态偏斜时间同步 (Software PLL / 凸包算法)
-     * * @param raw_mcu_timestamp 单片机发来的原始 32 位时间戳
-     * @param current_pc_time_sec 串口刚收到该数据时 PC 系统的绝对时间 (秒)
-     * @param is_timestamp_us MCU 时间戳的单位 (true=微秒, false=毫秒)
-     * @return 剔除 USB 抖动并补偿时钟漂移后的绝对平滑 PC 时间 (秒)
+     * @brief 将 MCU 的微秒计数映射到主机纳秒时间，避免绝对秒数的浮点舍入误差。
+     * @param mcu_us 原始 uint32 微秒计数。
+     * @param receive_ns 主机收到该帧的时间，单位纳秒。
+     * @return 同步后的主机采样时刻，单位纳秒。
+     * @note 同一实例应持续使用此接口，改用绝对秒接口前须 reset()。
      */
-    double sync(uint32_t raw_mcu_timestamp, double current_pc_time_sec, bool is_timestamp_us = false) {
-        // 1. 利用 uint32_t 自动类型回环原理（无符号减法）进行绝对安全的时钟解包，并容忍微小乱序
-        if (!is_initialized_) {
-            raw_mcu_time_accumulator_ = raw_mcu_timestamp;
-            last_raw_mcu_time_ = raw_mcu_timestamp;
-        } else {
-            const uint32_t elapsed = raw_mcu_timestamp - last_raw_mcu_time_;
-            // 重复快照保持原参考时间；无符号差自然处理 uint32 回绕。
-            if (elapsed == 0) return expected_pc_time_;
-            if (elapsed >= 0x80000000U) {
-                // 单个逆序帧不能触发重置；连续出现说明 MCU 可能重启，重新建立时间锚点。
-                ++backward_jump_count_;
-                if (backward_jump_count_ < 3) return expected_pc_time_;
+    int64_t sync_us_to_ns(uint32_t mcu_us, int64_t receive_ns) {
+        return sync_to_ns(mcu_us, receive_ns, true);
+    }
 
-                raw_mcu_time_accumulator_ = raw_mcu_timestamp;
-                last_raw_mcu_time_ = raw_mcu_timestamp;
-                const double time_scale = is_timestamp_us ? 1e-6 : 1e-3;
-                const double current_mcu_time = raw_mcu_time_accumulator_ * time_scale;
-                last_mcu_time_ = current_mcu_time;
-                last_pc_time_ = current_pc_time_sec;
-                last_sync_time_ = current_pc_time_sec;
-                expected_pc_time_ = current_pc_time_sec;
-                backward_jump_count_ = 0;
-                return current_pc_time_sec;
+    /**
+     * @brief 按任务配置将原始采样计数映射到主机纳秒时间。
+     * @param tick 未缩放的 MCU 计数，保留原始回绕周期。
+     * @param receive_ns 主机收到该帧的时间，单位纳秒。
+     * @param is_timestamp_us 微秒计数传 true，旧毫秒计数传 false。
+     * @return 同步后的采样时刻，单位纳秒。
+     * @note 切换单位或时钟基准前须 reset()。
+     */
+    int64_t sync_to_ns(uint32_t tick, int64_t receive_ns, bool is_timestamp_us) {
+        if (!initialized_) {
+            origin_ns_ = receive_ns;
+        }
+        const double relative_sec = (receive_ns - origin_ns_) * 1e-9;
+        const double synced_sec = sync(tick, relative_sec, is_timestamp_us);
+        return origin_ns_ + std::llround(synced_sec * 1e9);
+    }
+
+    /**
+     * @brief 将一份 MCU 快照的原始计数同步到 PC 时钟。
+     * @param raw_mcu_timestamp 未缩放的 uint32 计数，0 也是合法值。
+     * @param current_pc_time_sec 收到该帧的 PC 时间，单位秒。
+     * @param is_timestamp_us 微秒协议传 true，旧毫秒协议传 false。
+     * @return PC 时钟上的采样时间（秒），重复或单次乱序时保留上次结果。
+     * @note 同一条时间轴必须使用相同单位，相邻有效采样间隔应小于半个回绕周期。
+     */
+    double
+    sync(uint32_t raw_mcu_timestamp, double current_pc_time_sec, bool is_timestamp_us = false) {
+        if (!initialized_) {
+            return anchor(raw_mcu_timestamp, current_pc_time_sec);
+        }
+
+        // 先在原始 32 位计数上作模减法，再换算单位。微秒计数每 4294.967296 秒回绕。
+        const uint32_t ticks = raw_mcu_timestamp - last_tick_;
+        if (ticks >= 0x80000000U) {
+            // 单个旧包不改变时钟映射，连续逆序才按 MCU 重启处理。
+            if (++backward_jump_count_ < 3) {
+                return expected_pc_time_;
             }
-            backward_jump_count_ = 0;
-            raw_mcu_time_accumulator_ += elapsed;
-            last_raw_mcu_time_ = raw_mcu_timestamp;
+            return anchor(raw_mcu_timestamp, current_pc_time_sec);
+        }
+        backward_jump_count_ = 0;
+        if (ticks == 0) {
+            return expected_pc_time_;
         }
 
-        // 2. 将离散的 MCU 时间重构为连续递增的绝对时间 (秒)
-        double time_scale = is_timestamp_us ? 1e-6 : 1e-3;
-        double current_mcu_time = raw_mcu_time_accumulator_ * time_scale;
+        const uint64_t step_us = is_timestamp_us ? ticks : uint64_t { ticks } * 1000;
+        const double pc_delta = current_pc_time_sec - last_receive_time_;
+        // 重启也可能表现为很大的正向差值。只比较相邻两份快照的间隔。
+        if (step_us > 2'000'000 && step_us * 1e-6 > pc_delta * 4.0 + 1.0) {
+            return anchor(raw_mcu_timestamp, current_pc_time_sec);
+        }
 
-        // 3. 首次启动：初始化基准锚点
-        if (!is_initialized_) {
-            last_mcu_time_ = raw_mcu_timestamp * time_scale;
-            last_pc_time_ = current_pc_time_sec;
-            last_sync_time_ = current_pc_time_sec;
+        last_tick_ = raw_mcu_timestamp;
+        last_receive_time_ = current_pc_time_sec;
+        elapsed_us_ += step_us;
+        expected_pc_time_ = anchor_pc_time_ + elapsed_us_ * 1e-6 * skew_;
+
+        // 提前到达的帧刷新延迟下界。排队帧沿用原基准，只按真实经过的时间微调频率比。
+        const double dt = std::max(0.0, pc_delta);
+        const double jitter = current_pc_time_sec - expected_pc_time_;
+        if (jitter < 0.0) {
+            elapsed_us_ = 0;
+            anchor_pc_time_ = current_pc_time_sec;
             expected_pc_time_ = current_pc_time_sec;
-            is_initialized_ = true;
-            return current_pc_time_sec;
-        }
-
-        double mcu_delta = current_mcu_time - last_mcu_time_;
-        // 防御性逻辑：MCU 时钟异常停止或乱序包
-        if (mcu_delta <= 0) {
-            return expected_pc_time_; // 保持上一次的预测
-        }
-
-        // MCU 重启后，新时间戳有时仍会落在半回绕范围内，单靠无符号差无法识别。
-        // 若 MCU 时间跳跃远大于 PC 实际经过时间，立即重新锚定，避免 TF 长时间停在旧时刻。
-        const double pc_delta = current_pc_time_sec - last_sync_time_;
-        if (mcu_delta > 2.0 && mcu_delta > pc_delta * 4.0 + 1.0) {
-            raw_mcu_time_accumulator_ = raw_mcu_timestamp;
-            last_raw_mcu_time_ = raw_mcu_timestamp;
-            last_mcu_time_ = raw_mcu_timestamp * time_scale;
-            last_pc_time_ = current_pc_time_sec;
-            last_sync_time_ = current_pc_time_sec;
-            expected_pc_time_ = current_pc_time_sec;
-            return current_pc_time_sec;
-        }
-
-        // 4. 根据当前锁相环追踪的偏斜率(skew) 预测到达时间
-        double expected_pc_time = last_pc_time_ + (mcu_delta * skew_);
-        expected_pc_time_ = expected_pc_time;
-
-        // 5. 计算系统真实流逝时间和抖动 Jitter
-        double dt = current_pc_time_sec - last_sync_time_;
-        if (dt <= 0.0) dt = 0.001; // 防止除零和极小时间
-        last_sync_time_ = current_pc_time_sec;
-
-        double jitter = current_pc_time_sec - expected_pc_time;
-
-        // 6. 核心：基于时间积分的凸包下边界追踪算法 (解耦了通信频率)
-        if (jitter < 0) {
-            // 【极小值网络包】包到达得比我们预想的还要快！
-            // 说明它没有遇到任何 USB 阻塞。我们立刻刷新锚点，把它作为新的“零延迟”基准
-            last_mcu_time_ = current_mcu_time;
-            last_pc_time_ = current_pc_time_sec;
-            
-            // 采用动态增益：根据超出预期多少（jitter），平滑修正斜率，引入 dt 防止高频过调
-            skew_ += jitter * 0.05 * dt; 
-            
-            // 当前包的到达时间即为最真实的同步时间
-            expected_pc_time = current_pc_time_sec;
-            expected_pc_time_ = current_pc_time_sec;
+            skew_ += jitter * 0.05 * dt;
         } else {
-            // 【普通延迟包】经历了 Linux 内核调度或 USB 排队 (Jitter >= 0)
-            // 此时绝不能修改锚点。
-            // 同时施加一个基于真实时间 (dt) 的正向偏压，以对抗长期的晶振温漂反转
-            // 固定斜率：相当于每过 1 秒 skew 增加 1e-5，这样 200Hz 和 1kHz 收敛速度完全一致
-            skew_ += 1e-5 * dt; 
+            skew_ += 1e-5 * dt;
         }
-
-        // 7. 物理边界截断：限制时钟偏斜在 ±500 ppm 范围内 (常规晶振的极限物理误差)
         skew_ = std::clamp(skew_, 0.9995, 1.0005);
-
-        return expected_pc_time;
+        return expected_pc_time_;
     }
 
 private:
-    bool is_initialized_;
-    
-    // 凸包追踪器核心状态
-    double skew_;             // 频率追踪比率 (PC晶振频率 / MCU晶振频率)
-    double last_mcu_time_;    // 最新锚点：MCU 侧的时间
-    double last_pc_time_;     // 最新锚点：对应的无延迟 PC 时间
-    double last_sync_time_;   // 上一次调用 sync 的 PC 时间 (用于 dt 计算)
-    double expected_pc_time_; // 上一次的期待时间 (用于异常包处理)
+    /**
+     * @brief 在启动或 MCU 计数跳变后重新对齐两端时钟。
+     * @param tick 当前快照的原始计数。
+     * @param pc_time_sec PC 接收时间，单位秒。
+     * @return 新基准对应的 PC 时间，单位秒。
+     */
+    double anchor(uint32_t tick, double pc_time_sec) {
+        initialized_ = true;
+        last_tick_ = tick;
+        elapsed_us_ = 0;
+        backward_jump_count_ = 0;
+        skew_ = 1.0;
+        anchor_pc_time_ = pc_time_sec;
+        last_receive_time_ = pc_time_sec;
+        expected_pc_time_ = pc_time_sec;
+        return pc_time_sec;
+    }
 
-    // 溢出处理状态
-    uint32_t last_raw_mcu_time_;
-    uint64_t raw_mcu_time_accumulator_;
-    uint8_t backward_jump_count_;
+    bool initialized_ = false;
+    int64_t origin_ns_ = 0;
+    uint32_t last_tick_ = 0;
+    uint64_t elapsed_us_ = 0; // 自低延迟基准以来的展开时间
+    uint8_t backward_jump_count_ = 0;
+    double skew_ = 1.0;
+    double anchor_pc_time_ = 0.0;
+    double last_receive_time_ = 0.0;
+    double expected_pc_time_ = 0.0;
 };
 
 } // namespace qd::utils
