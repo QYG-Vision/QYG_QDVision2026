@@ -1,4 +1,5 @@
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -291,7 +292,83 @@ TEST(SentryPoseTiming, supportsLegacyTaggedAndInvalidAge) {
     EXPECT_EQ(invalid.milliseconds, 127U);
 }
 
-TEST(SentryTimeSynchronizer, retainsDuplicateTimeAndUnwrapsThroughZero) {
+TEST(SentryTimeSynchronizer, mapsRawMicrosecondsAcrossWrapWithDelayedReception) {
+    ProtocolSentry::ReceivePacket frame {};
+    rm_interfaces::msg::SerialReceiveData data;
+    qd::utils::TimeSynchronizer sync;
+    frame.mcu_timestamp.bytes = { 0xff, 0xff, 0xff, 0x06 }; // 距离回绕还有 250 µs
+    ASSERT_TRUE(ProtocolSentry::decode(frame, data));
+    const int64_t first = sync.sync_us_to_ns(data.mcu_timestamp, 1'000'000'000'000);
+    // 故意延迟收包。若用毫秒换算，PLL 会贴到收包时间，掩盖原始计数的错误。
+    frame.mcu_timestamp.bytes = { 0, 0, 0, 0 };
+    ASSERT_TRUE(ProtocolSentry::decode(frame, data));
+    const int64_t wrapped = sync.sync_us_to_ns(data.mcu_timestamp, first + 10'000'000);
+    EXPECT_EQ(wrapped - first, 250'000);
+    EXPECT_EQ(sync.sync_us_to_ns(0, first + 11'000'000), wrapped);
+    EXPECT_EQ(sync.sync_us_to_ns(0xffffffffU, first + 12'000'000), wrapped);
+    frame.mcu_timestamp.bytes = { 0, 0, 0x13, 0x88 };
+    ASSERT_TRUE(ProtocolSentry::decode(frame, data));
+    const int64_t next = sync.sync_us_to_ns(data.mcu_timestamp, first + 13'000'000);
+    EXPECT_NEAR(next - wrapped, 5'000'000, 1);
+}
+
+TEST(SentryTimeSynchronizer, preservesSingleMicrosecondAtRosEpoch) {
+    qd::utils::TimeSynchronizer sync;
+    constexpr int64_t START_NS = 1'800'000'000'123'456'789;
+    EXPECT_EQ(sync.sync_us_to_ns(0xffffffffU, START_NS), START_NS);
+    EXPECT_EQ(sync.sync_us_to_ns(0, START_NS + 12'000), START_NS + 1000);
+    EXPECT_EQ(sync.sync_us_to_ns(1, START_NS + 15'000), START_NS + 2000);
+    sync.reset();
+    EXPECT_EQ(sync.sync_us_to_ns(0, START_NS + 123'456), START_NS + 123'456);
+}
+
+TEST(SentryTimeSynchronizer, distinguishesQueuedFramesFromClockJumps) {
+    qd::utils::TimeSynchronizer sync;
+    double mapped = sync.sync(0, 1000.0, true);
+    // 后续反馈稳定排队 20 ms，累计超过 2 秒也不应触发重新锚定。
+    for (uint32_t i = 1; i <= 600; ++i) {
+        mapped = sync.sync(i * 5000U, 1000.020 + i * 0.005, true);
+    }
+    EXPECT_NEAR(mapped, 1003.0, 0.0002);
+}
+
+TEST(SentryTimeSynchronizer, reanchorsOnRestartAndLargeForwardJumpInMicroseconds) {
+    qd::utils::TimeSynchronizer sync;
+    const double first = sync.sync(10'000'000U, 1000.0, true);
+    EXPECT_DOUBLE_EQ(sync.sync(0, 1000.001, true), first);
+    EXPECT_DOUBLE_EQ(sync.sync(1000, 1000.002, true), first);
+    EXPECT_DOUBLE_EQ(sync.sync(2000, 1000.003, true), 1000.003);
+    EXPECT_NEAR(sync.sync(2500, 1000.005, true), 1000.0035, 1e-9);
+    EXPECT_DOUBLE_EQ(sync.sync(5'002'500, 1000.006, true), 1000.006);
+    EXPECT_NEAR(sync.sync(5'002'625, 1000.008, true), 1000.006125, 1e-9);
+}
+
+TEST(SentryPoseTiming, warnsOnceForMillisecondFirmwareAcrossWrap) {
+    using namespace std::chrono_literals;
+    const std::chrono::steady_clock::time_point start {};
+    qd::serial_driver::TimestampUnitCheck old_firmware;
+    qd::serial_driver::TimestampUnitCheck new_firmware;
+    for (uint32_t i = 0; i <= 40; ++i) {
+        const auto received = start + i * 5ms;
+        EXPECT_EQ(old_firmware.looks_like_ms(0xffffffceU + i * 5U, received), i == 20);
+        EXPECT_FALSE(new_firmware.looks_like_ms(0xffff0000U + i * 5000U, received));
+    }
+}
+
+TEST(SentryPoseTiming, ignoresRepeatedTicksAndRestartsTheUnitCheckAfterReboot) {
+    using namespace std::chrono_literals;
+    const std::chrono::steady_clock::time_point start {};
+    qd::serial_driver::TimestampUnitCheck check;
+    for (uint32_t i = 0; i <= 20; ++i) {
+        EXPECT_FALSE(check.looks_like_ms(5000, start + i * 5ms));
+    }
+    EXPECT_FALSE(check.looks_like_ms(5100, start + 105ms));
+    for (uint32_t i = 0; i <= 20; ++i) {
+        EXPECT_EQ(check.looks_like_ms(i * 5U, start + 110ms + i * 5ms), i == 20);
+    }
+}
+
+TEST(LegacyMillisecondSynchronizer, retainsDuplicateTimeAndUnwrapsThroughZero) {
     qd::utils::TimeSynchronizer sync;
     const auto first = sync.sync(0xfffffffeU, 1000.0);
     EXPECT_DOUBLE_EQ(sync.sync(0xfffffffeU, 1001.0), first);
@@ -305,7 +382,7 @@ TEST(SentryTimeSynchronizer, retainsDuplicateTimeAndUnwrapsThroughZero) {
     EXPECT_DOUBLE_EQ(sync.sync(0, 2001.0), 2000.0);
 }
 
-TEST(SentryTimeSynchronizer, recoversAfterMcuTimestampRestart) {
+TEST(LegacyMillisecondSynchronizer, recoversAfterMcuTimestampRestart) {
     qd::utils::TimeSynchronizer sync;
     EXPECT_DOUBLE_EQ(sync.sync(1000000U, 1000.0), 1000.0);
     EXPECT_NEAR(sync.sync(1000100U, 1000.1), 1000.1, 1e-6);
@@ -317,7 +394,7 @@ TEST(SentryTimeSynchronizer, recoversAfterMcuTimestampRestart) {
     EXPECT_NEAR(sync.sync(102U, 1000.5), 1000.5, 1e-6);
 }
 
-TEST(SentryTimeSynchronizer, rejectsOneOutOfOrderPacketWithoutReset) {
+TEST(LegacyMillisecondSynchronizer, rejectsOneOutOfOrderPacketWithoutReset) {
     qd::utils::TimeSynchronizer sync;
     EXPECT_DOUBLE_EQ(sync.sync(0xfffffffeU, 1000.0), 1000.0);
     EXPECT_NEAR(sync.sync(0U, 1000.002), 1000.002, 1e-6);
@@ -327,7 +404,7 @@ TEST(SentryTimeSynchronizer, rejectsOneOutOfOrderPacketWithoutReset) {
     EXPECT_NEAR(sync.sync(1U, 1000.003), 1000.003, 1e-6);
 }
 
-TEST(SentryTimeSynchronizer, recoversFromLargeInRangeTimestampJump) {
+TEST(LegacyMillisecondSynchronizer, recoversFromLargeInRangeTimestampJump) {
     qd::utils::TimeSynchronizer sync;
     EXPECT_DOUBLE_EQ(sync.sync(3000000000U, 1000.0), 1000.0);
 

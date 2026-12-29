@@ -4,7 +4,7 @@ float32 bullet_speed                       # 电控反馈的当前弹速，单�
 float32 roll                               # 云台当前 roll 姿态角，单位 rad
 float32 pitch                              # 云台当前 pitch 姿态角，单位 rad，与电控一致，向下为正
 float32 yaw                                # 供现有相机 TF 使用的小 yaw 姿态角，单位 rad；双 yaw 未启用时为唯一 yaw
-uint32 mcu_timestamp                       # MCU 采样时刻的 32 位计时值，供与 PC 时钟同步和回绕展开
+uint32 mcu_timestamp                       # 哨兵 IMU 采样时刻的原始微秒计数，按 2^32 回绕，0 有效
 JudgeSystemData judge_system_data          # 电控转发的裁判系统与操作手指令数据
 
 float32 yaw_actual_vel_rad_s               # 本帧小 yaw 实际姿态角速度，单位 rad/s

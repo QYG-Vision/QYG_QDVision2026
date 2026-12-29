@@ -75,8 +75,8 @@ public:
 
     timer_ = this->create_wall_timer(std::chrono::milliseconds(1), [this]() {
       rm_interfaces::msg::SerialReceiveData serial_receive_data_msg;
-      serial_receive_data_msg.header.stamp = this->now();
-      serial_receive_data_msg.header.frame_id = "odom";
+      transform_stamped_.header.stamp = this->now();
+      serial_receive_data_msg.header = transform_stamped_.header;
       int mode = this->get_parameter("vision_mode").as_int();
       double roll = this->get_parameter("roll").as_double();
       double pitch = this->get_parameter("pitch").as_double();
@@ -97,7 +97,6 @@ public:
       serial_receive_data_pub_->publish(
         std::make_unique<rm_interfaces::msg::SerialReceiveData>(std::move(serial_receive_data_msg))
       );
-      transform_stamped_.header.stamp = this->now();
       tf_broadcaster_->sendTransform(transform_stamped_);
 
       Eigen::Quaterniond q_eigen(q.w(), q.x(), q.y(), q.z());

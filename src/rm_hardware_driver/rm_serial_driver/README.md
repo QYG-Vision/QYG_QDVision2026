@@ -8,7 +8,7 @@ FYT视觉24赛季串口通信模块
 921600 bit/s，8N1；视觉发送 40 字节，接收 45 字节，帧头 `0xFE`，帧尾 `0x0D`。
 浮点量均为大端 IEEE 754 float32 直接值，不乘除 100。角度使用 rad，角速度使用 rad/s，
 角加速度使用 rad/s²，距离为 m，弹速为 m/s；pitch 向下为正，yaw 向左为正。
-四个规划导数和两个实际角速度全部保留，模式、编号、标志位及 uint32 毫秒时间戳仍为整数。
+四个规划导数和两个实际角速度全部保留，模式、编号、标志位及 uint32 微秒时间戳仍为整数。
 
 装甲板已接入 MPC；`reference_valid=true` 且字段合法时发送有效 p/v/a。
 无效时发送 `target_state=0`、开火建议 0、距离 −1 m、角度与运动字段为 0。
@@ -18,7 +18,9 @@ FYT视觉24赛季串口通信模块
 拨弹速度使用偏移 20 的 uint8，范围 0～20 发/s。有效参考也允许零速，开火建议单独传递。
 反馈偏移 42～43 为大端 uint16 `heat_age_ms`，表示电控收到最近有效 0x0202 到组包的毫秒数，0xFFFF 表示未知。
 反馈通过 `serial/receive` 发布实际角速度；非法模式及 NaN/Inf 整帧拒绝。
-MCU 毫秒时间戳映射支持回绕，0 也是合法 tick，重复快照保持原时间。
+反馈偏移 22～25 为大端 uint32 微秒计数，`mcu_timestamp` 保留原值。约每 71 分 35 秒回绕，
+0 也是合法计数，重复快照保持原时间。启动时驱动打印期望单位，并用主机单调时钟检查首段有效反馈。
+若计数速率接近每秒 1000 次，会提示核对电控固件。驱动始终按微秒解析。
 下行只规划小 yaw 和 pitch，上行保留大、小 yaw 实测量；详见
 [哨兵协议，40/45 字节](../../../哨兵串口协议_电控对接.md)。
 
@@ -26,7 +28,8 @@ MCU 毫秒时间戳映射支持回绕，0 也是合法 tick，重复快照保持
 扩展标志，低 7 位为组包时刻相对 IMU 快照的毫秒年龄。`0x80`～`0xFE`
 表示有效年龄 0～126 ms，`0xFF` 表示姿态无效或年龄超限，旧固件的 `0x00`
 保持兼容。`mcu_timestamp` 已是 roll、pitch、yaw_small 及实际角速度共享的
-IMU 快照采样时刻，因此 TF 直接使用同步后的 `mcu_timestamp`，不会再次减去年龄。
+IMU 快照采样时刻。有效姿态的 `serial/receive` 与两路 TF 共用校正后的时间戳，不再减去年龄。
+姿态无效时只发布反馈和诊断，不发该帧 TF。
 
 ## qd::SerialDriverNode
 
@@ -46,7 +49,8 @@ IMU 快照采样时刻，因此 TF 直接使用同步后的 `mcu_timestamp`，�
 ### 参数
 
 * `target_frame` (string, default: "odom") - 下位机欧拉角的相对坐标系
-* `timestamp_offset` (double, default: 0.0) - tf数据的时间戳补偿
+* `timestamp_offset` (double, default: 0.0) - 反馈与两路 TF 共用的时间补偿，单位秒
+* `max_timestamp_age` (double, default: 0.2) - 校正后的时间与 PC 接收时间偏差超过此秒数时，回退到 PC 接收时间并置 `pose_stamp_fallback`
 * `port_name` (string, default: "/dev/ttyUSB0") - 串口设备对应的文件名
 * `baud_rate` (int, default: 921600) - 哨兵视觉与电控的串口波特率
 * `enable_data_print` (bool, default: false) - 是否打印串口读出的原始数据

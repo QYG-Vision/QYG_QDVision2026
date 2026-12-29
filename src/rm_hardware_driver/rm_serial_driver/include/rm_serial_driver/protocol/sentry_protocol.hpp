@@ -84,7 +84,7 @@ public:
     Float32Be yaw_large;                    // 偏移 10～13：大 yaw，rad
     Float32Be yaw_small;                    // 偏移 14～17：小 yaw，rad
     Float32Be bullet_speed;                 // 偏移 18～21：弹速，m/s
-    Uint32Be mcu_timestamp;                 // 偏移 22～25：MCU 时间戳，ms
+    Uint32Be mcu_timestamp;                 // 偏移 22～25：IMU 采样时间，µs，取低 32 位
     Float32Be yaw_actual_vel_rad_s;         // 偏移 26～29：小 yaw 实际速度
     Float32Be pitch_actual_vel_rad_s;       // 偏移 30～33：pitch 实际速度
     uint8_t pose_age_byte = 0;               // 偏移 34：姿态年龄位域

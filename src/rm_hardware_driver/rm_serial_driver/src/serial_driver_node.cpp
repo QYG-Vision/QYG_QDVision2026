@@ -27,6 +27,7 @@
 #include <Eigen/Geometry>
 #include <rclcpp/rclcpp.hpp>
 // project
+#include "rm_serial_driver/feedback_pose_timing.hpp"
 #include "rm_serial_driver/uart_transporter.hpp"
 #include "rm_utils/logger/log.hpp"
 #include "rm_utils/math/utils.hpp"
@@ -53,7 +54,7 @@ void SerialDriverNode::init() {
         port_name, baud_rate, enable_data_print);
     FYT_INFO(
         "serial_driver",
-        "Sentry protocol has been created, port: {}",
+        "Sentry port {} expects uint32 mcu_timestamp in us (1 MHz), pose and heat ages in ms",
         port_name
     );
 
@@ -105,19 +106,26 @@ void SerialDriverNode::listenLoop() {
 
     auto last_receive_time = std::chrono::steady_clock::now();
     auto last_warning_time = last_receive_time - std::chrono::seconds(1);
+    TimestampUnitCheck unit_check;
     while (rclcpp::ok()) {
         rm_interfaces::msg::SerialReceiveData receive_data;
         if (protocol_->receive(receive_data)) {
             last_receive_time = std::chrono::steady_clock::now();
-            // 获取当前 PC 时间和 MCU 时间（转换为秒）
-            rclcpp::Time pc_now = this->now();
+            const rclcpp::Time pc_now = this->now();
             rclcpp::Time real_gimbal_time = pc_now; // 默认使用 PC 时间，后续会通过 PLL 同步调整
             if (receive_data.pose_valid) {
-                // 0 是 uint32 毫秒计数回绕后的合法采样时刻，统一进行时钟映射。
-                const double sync_time_sec =
-                    time_sync_.sync(receive_data.mcu_timestamp, pc_now.seconds(), false);
+                if (unit_check.looks_like_ms(receive_data.mcu_timestamp, last_receive_time)) {
+                    FYT_WARN(
+                        "serial_driver",
+                        "MCU timestamp rate looks like ms. Expected us, check firmware "
+                        "and send the low 32 bits of imu.timestamp_us without dividing by 1000."
+                    );
+                }
+                // 微秒计数回绕到 0 时仍是合法快照，保留原始值供解算去重。
                 real_gimbal_time = rclcpp::Time(
-                    static_cast<int64_t>(sync_time_sec * 1e9), pc_now.get_clock_type());
+                    time_sync_.sync_us_to_ns(receive_data.mcu_timestamp, pc_now.nanoseconds()),
+                    pc_now.get_clock_type()
+                );
                 timestamp_offset_ = this->get_parameter("timestamp_offset").as_double();
                 real_gimbal_time += rclcpp::Duration::from_seconds(timestamp_offset_);
 
@@ -169,9 +177,8 @@ void SerialDriverNode::listenLoop() {
 
             if (receive_data.pose_valid) {
                 geometry_msgs::msg::TransformStamped t;
-                // mcu_timestamp 已是 roll/pitch/yaw_small 同一快照的采样时刻，不再减 age。
-                t.header.stamp = real_gimbal_time;
-                t.header.frame_id = target_frame_;
+                // 反馈和两路 TF 共用同一份校正后的采样时间，不再减姿态年龄。
+                t.header = receive_data.header;
                 t.child_frame_id = child_frame_id_;
                 auto roll = receive_data.roll;
                 // 电控 pitch 向下为正，与 TF 的 Y 轴旋转方向一致。
@@ -186,7 +193,6 @@ void SerialDriverNode::listenLoop() {
                 Eigen::Quaterniond q_eigen(q.w(), q.x(), q.y(), q.z());
                 Eigen::Vector3d rpy = utils::getRPY(q_eigen.toRotationMatrix());
                 q.setRPY(rpy[0], 0, 0);
-                t.header.frame_id = target_frame_;
                 t.child_frame_id = target_frame_ + "_rectify";
                 tf_broadcaster_->sendTransform(t);
             }
