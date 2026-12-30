@@ -132,6 +132,7 @@ TEST(SolverSafety, stationary_target_keeps_level_zero_and_disabled_ballistics_ve
         EXPECT_EQ(solver.get_top_level(), 0);
         EXPECT_EQ(solver.debugAimMode(), Debug::POINT_MODEL);
         EXPECT_EQ(solver.gimbalStamp(), pose.header.stamp);
+        EXPECT_DOUBLE_EQ(cmd.bullet_speed, 23.0);
         EXPECT_DOUBLE_EQ(cmd.target_v_yaw, 0.0);
         EXPECT_FALSE(cmd.fire_advice);
     }

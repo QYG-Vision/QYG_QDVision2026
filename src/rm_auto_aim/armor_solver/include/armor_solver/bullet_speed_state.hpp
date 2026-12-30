@@ -2,13 +2,14 @@
 #define ARMOR_SOLVER_BULLET_SPEED_STATE_HPP_
 
 #include <cmath>
+#include "rm_utils/common.hpp"
 
 namespace qd::auto_aim {
 
-/** @brief 保存电控最近一次有效弹速，单位为米每秒。 */
+/** @brief 收到首个有效弹速反馈后启用固定弹速。 */
 class BulletSpeedState {
 public:
-    /** @brief 判断弹速样本能否用于弹道计算。 */
+    /** @brief 检查弹速是否为有限正数。 */
     static bool is_valid_sample(double raw_speed) {
         return std::isfinite(raw_speed) && raw_speed > 0.0;
     }
@@ -21,14 +22,14 @@ public:
         if (!is_valid_sample(raw_speed)) {
             return;
         }
-        speed_ = raw_speed;
+        has_valid_feedback_ = true;
     }
 
-    /** @brief 返回最近有效弹速；尚未收到时返回 0。 */
-    double value() const { return speed_; }
+    /** @brief 返回解算弹速（m/s），首次有效反馈前返回 0。 */
+    double value() const { return has_valid_feedback_ ? kFixedBulletSpeedMps : 0.0; }
 
 private:
-    double speed_ = 0.0;
+    bool has_valid_feedback_ = false;
 };
 
 } // namespace qd::auto_aim

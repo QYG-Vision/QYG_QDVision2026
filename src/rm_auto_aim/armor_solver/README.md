@@ -36,7 +36,7 @@
 * `solver.compensator_type` (`string`, default: "ideal") - 补偿器类型，可选 `ideal` / `resistance` / `ceres`
 * `solver.resistance` (`double`, default: 0.001) - 空气阻力
 
-弹速直接采用 `/serial/receive.bullet_speed`，视觉不再设置弹速参数或二次滤波。收到首个有效弹速前不会进行弹道补偿或建议开火。
+自瞄和打符解算固定使用 **23 m/s**（`qd::kFixedBulletSpeedMps`）。`/serial/receive.bullet_speed` 保留电控原始上报值，仅用于反馈有效性检查。自瞄收到首个有限且为正的弹速前不会进行弹道补偿或建议开火。
 
 ### 切板诊断和异常保护
 

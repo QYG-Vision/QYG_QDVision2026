@@ -20,6 +20,9 @@
 
 namespace qd {
 
+// 电控实际弹速固定，串口上报值仅用于有效性检查。
+inline constexpr double kFixedBulletSpeedMps = 23.0;
+
 enum class EnemyColor {
   RED = 0,
   BLUE = 1,

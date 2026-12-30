@@ -369,8 +369,8 @@ void RuneSolverNode::serialCallback(
     return;
   }
 
-  rune_solver_->rune_solver_params.bullet_speed = bullet_speed;
-  rune_solver_->trajectory_compensator->velocity = bullet_speed;
+  rune_solver_->rune_solver_params.bullet_speed = kFixedBulletSpeedMps;
+  rune_solver_->trajectory_compensator->velocity = kFixedBulletSpeedMps;
 }
 
 void RuneSolverNode::setModeCallback(

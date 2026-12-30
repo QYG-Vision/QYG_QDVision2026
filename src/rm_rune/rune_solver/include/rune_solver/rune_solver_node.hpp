@@ -55,7 +55,7 @@ public:
 private:
   void runeTargetCallback(const rm_interfaces::msg::RuneTarget::ConstSharedPtr rune_target_msg);
 
-  /** @brief 使用电控上报的有效弹速更新打符弹道模型。 */
+  /** @brief 电控反馈有效时，以固定弹速更新打符弹道模型。 */
   void serialCallback(const rm_interfaces::msg::SerialReceiveData::ConstSharedPtr serial_data);
 
   void setModeCallback(const std::shared_ptr<rm_interfaces::srv::SetMode::Request> request,

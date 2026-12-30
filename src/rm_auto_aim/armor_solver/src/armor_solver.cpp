@@ -446,7 +446,7 @@ ShootParam Solver::target_pos_to_shoot_param(const Eigen::Vector3d& target_pos) 
     };
 }
 
-/** @brief 使用电控最新弹速更新弹道模型。 */
+/** @brief 电控反馈有效时，以固定弹速更新弹道模型。 */
 void Solver::update_bullet_speed(double raw_bullet_speed) {
     if (!BulletSpeedState::is_valid_sample(raw_bullet_speed)) {
         return;
