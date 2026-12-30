@@ -139,5 +139,62 @@ TEST(SolverSafety, stationary_target_keeps_level_zero_and_disabled_ballistics_ve
     rclcpp::shutdown();
 }
 
+TEST(SolverOffsets, degree_and_legacy_tables_produce_the_same_radian_commands) {
+    rclcpp::init(0, nullptr);
+    FYT_REGISTER_LOGGER("armor_solver", "/tmp/qd_solver_safety_test", ERROR);
+    const auto solve = [](const std::vector<rclcpp::Parameter>& offsets) {
+        rclcpp::NodeOptions options;
+        options.parameter_overrides(offsets);
+        options.append_parameter_override("solver.use_armor_top", true);
+        options.append_parameter_override("solver.use_ballistic_compensation", false);
+        auto node = std::make_shared<rclcpp::Node>("solver_offsets_test", options);
+        node->declare_parameter("gimble_frame", "gimbal_link");
+        Solver solver(node);
+        auto buffer = std::make_shared<tf2_ros::Buffer>(node->get_clock());
+        geometry_msgs::msg::TransformStamped pose;
+        pose.header.frame_id = "odom";
+        pose.header.stamp = node->now();
+        pose.child_frame_id = "gimbal_link";
+        pose.transform.rotation.w = 1.0;
+        EXPECT_TRUE(buffer->setTransform(pose, "test", false));
+        rm_interfaces::msg::Target target;
+        target.header = pose.header;
+        target.position_armor.x = 2.0;
+        target.tracking = true;
+        return solver.solve(target, node->now(), buffer);
+    };
+
+    const rclcpp::Parameter degrees("solver.angle_offset_deg",
+                                    std::vector<std::string>{"0 6 -1 1 2.3 1.2"});
+    const rclcpp::Parameter radians("solver.angle_offset", std::vector<std::string>{
+        "0 6 -1 1 0.04014257279586958 0.020943951023931952"});
+    const auto legacy = solve({radians});
+    const auto current = solve({degrees});
+    EXPECT_NEAR(current.pitch, -0.04014257279586958, 1e-12);
+    EXPECT_NEAR(current.yaw, 0.020943951023931952, 1e-12);
+    EXPECT_NEAR(current.pitch, legacy.pitch, 1e-12);
+    EXPECT_NEAR(current.yaw, legacy.yaw, 1e-12);
+    const rclcpp::Parameter other("solver.angle_offset", std::vector<std::string>{"0 6 -1 1 0 0"});
+    const auto both = solve({other, degrees});
+    EXPECT_DOUBLE_EQ(both.pitch, current.pitch);
+    EXPECT_DOUBLE_EQ(both.yaw, current.yaw);
+    rclcpp::shutdown();
+}
+
+TEST(SolverOffsets, converts_only_angles_and_rejects_invalid_entries) {
+    using Unit = ManualCompensator::AngleUnit;
+    ManualCompensator offsets;
+    ASSERT_TRUE(offsets.updateMapFlow({"1 6 -1 1 -2.3 1.2  "}, Unit::DEGREES));
+    const auto inside = offsets.angleHardCorrect(5.9, -0.9);
+    EXPECT_NEAR(inside[0], -0.04014257279586958, 1e-12);
+    EXPECT_NEAR(inside[1], 0.020943951023931952, 1e-12);
+    const std::vector<double> zero{0.0, 0.0};
+    EXPECT_EQ(offsets.angleHardCorrect(6.0, 0.0), zero);
+    EXPECT_EQ(offsets.angleHardCorrect(2.0, 1.0), zero);
+    EXPECT_FALSE(offsets.updateMapFlow({"6 8 -1 1 2.3° 1.2"}, Unit::DEGREES));
+    EXPECT_FALSE(offsets.updateMapFlow({"6 8 -1 1 2.3"}, Unit::DEGREES));
+    EXPECT_FALSE(offsets.updateMapFlow({"6 8 -1 1 2.3 1.2 0"}, Unit::DEGREES));
+}
+
 } // namespace
 } // namespace qd::auto_aim

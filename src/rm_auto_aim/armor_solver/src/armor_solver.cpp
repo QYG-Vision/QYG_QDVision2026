@@ -53,11 +53,21 @@ Solver::Solver(std::weak_ptr<rclcpp::Node> n): node_(n) {
     trajectory_compensator_->rk4_hit_distance_threshold =
         node->declare_parameter("solver.rk4.hit_distance_threshold", 0.02);
 
-    // 角度补偿器
+    // 新表按度填写，旧表仍按弧度读取，两个表不叠加。
     manual_compensator_ = std::make_unique<ManualCompensator>();
-    auto angle_offset = node->declare_parameter("solver.angle_offset", std::vector<std::string> {});
-    if (!manual_compensator_->updateMapFlow(angle_offset)) {
-        FYT_WARN("armor_solver", "Manual compensator update failed!");
+    const auto offsets_deg =
+        node->declare_parameter("solver.angle_offset_deg", std::vector<std::string> {});
+    const auto offsets_rad =
+        node->declare_parameter("solver.angle_offset", std::vector<std::string> {});
+    if (!offsets_deg.empty() && !offsets_rad.empty()) {
+        FYT_WARN("armor_solver", "Using solver.angle_offset_deg and ignoring solver.angle_offset");
+    }
+    const bool use_degrees = !offsets_deg.empty();
+    const auto unit = use_degrees ? ManualCompensator::AngleUnit::DEGREES
+                                  : ManualCompensator::AngleUnit::RADIANS;
+    if (!manual_compensator_->updateMapFlow(use_degrees ? offsets_deg : offsets_rad, unit)) {
+        FYT_WARN("armor_solver", "Invalid compensation entry in {}",
+                 use_degrees ? "solver.angle_offset_deg" : "solver.angle_offset");
     }
 
     // 反陀螺参数

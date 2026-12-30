@@ -13,7 +13,9 @@
 // limitations under the License.
 
 #include "rm_utils/math/manual_compensator.hpp"
-#include <iostream>
+#include <array>
+#include <cmath>
+#include <sstream>
 
 namespace qd {
 bool ManualCompensator::updateMap(const LineRegion& d_region,
@@ -74,35 +76,24 @@ std::vector<double> ManualCompensator::angleHardCorrect(const double dist,
   return {0.0, 0.0};
 } 
   
-bool ManualCompensator::parseStr(const std::string& str, 
-                                 std::vector<double>& nums) {
-  std::stringstream ss(str);
-  double num;
-  while (!ss.eof()) {
-    ss >> num;
-    nums.emplace_back(num);
-  }
-  
-  if (nums.size() != NORMAL_STR_NUM) {
-    std::cout << " input solver.angle_offset failed" << std::endl;
-    return false;
-  }
-  std::cout << " input solver.angle_offset success" << std::endl;
-  return true;
+bool ManualCompensator::updateMapByStr(const std::string& str) {
+  return updateMapByStr(str, AngleUnit::RADIANS);
 }
 
-bool ManualCompensator::updateMapByStr(const std::string &str) {
-  std::vector<double> nums;
-
-  if (!parseStr(str, nums)) {
+bool ManualCompensator::updateMapByStr(const std::string& str, AngleUnit unit) {
+  std::istringstream input(str);
+  std::array<double, NORMAL_STR_NUM> nums{};
+  for (double& value : nums) {
+    if (!(input >> value) || !std::isfinite(value)) {
+      return false;
+    }
+  }
+  if (!(input >> std::ws).eof()) {
     return false;
   }
 
-  LineRegion d_region(nums[0], nums[1]);
-  LineRegion h_region(nums[2], nums[3]);
-  if (!updateMap(d_region, h_region, nums[4], nums[5])) {
-    return false;
-  }
-  return true;
+  const double to_radians = unit == AngleUnit::DEGREES ? M_PI / 180.0 : 1.0;
+  return updateMap({nums[0], nums[1]}, {nums[2], nums[3]},
+                   nums[4] * to_radians, nums[5] * to_radians);
 }
 }  // namespace qd

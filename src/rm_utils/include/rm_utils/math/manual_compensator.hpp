@@ -18,7 +18,6 @@
 #include <vector>
 #include <algorithm>
 #include <string>
-#include <sstream>
 
 namespace qd {
   constexpr size_t NORMAL_STR_NUM = 6;
@@ -50,6 +49,8 @@ namespace qd {
 
   class ManualCompensator {
     public:
+      enum class AngleUnit { RADIANS, DEGREES };
+
       struct HeightMapNode {
         HeightMapNode(const LineRegion &region,  const double pitch, const double yaw): 
         height_region(region), pitch_offset(pitch), yaw_offset(yaw) {}
@@ -87,9 +88,16 @@ namespace qd {
        */
       bool updateMapByStr(const std::string& str);
 
-      bool updateMapFlow(const std::vector<std::string> strs) {
+      /**
+       * @brief 读取补偿表，仅将每行最后两列的角度转为内部使用的弧度。
+       * @param strs 每行依次为距离上下限、高度上下限（m）、pitch 和 yaw 补偿。
+       * @param unit 补偿角输入单位，旧配置默认使用弧度。
+       * @return 所有区域均成功读取时为 true。
+       */
+      bool updateMapFlow(const std::vector<std::string>& strs,
+                         AngleUnit unit = AngleUnit::RADIANS) {
         for (const auto& str: strs) {
-          if (!updateMapByStr(str)) {
+          if (!updateMapByStr(str, unit)) {
             return false;
           }
         }
@@ -97,7 +105,7 @@ namespace qd {
       }
 
     private:
-      bool parseStr(const std::string& str, std::vector<double>& nums); 
+      bool updateMapByStr(const std::string& str, AngleUnit unit);
 
       std::vector<DistMapNode> angle_offset_map_;
   };

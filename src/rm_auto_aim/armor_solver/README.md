@@ -35,6 +35,7 @@
 * `solver.gravity` (`double`, default: 9.8) - 重力加速度
 * `solver.compensator_type` (`string`, default: "ideal") - 补偿器类型，可选 `ideal` / `resistance` / `ceres`
 * `solver.resistance` (`double`, default: 0.001) - 空气阻力
+* `solver.angle_offset_deg`（字符串数组）手动补偿表。每行按空格分隔，依次填写水平距离下限、上限，瞄准点高度下限、上限（均为 m），以及 pitch、yaw 补偿（均为度）。例如 `"0.0 6.0 -1.0 1.0 2.3 1.2"` 表示在两个开区间内向上补偿 2.3°、向左补偿 1.2°。解算器初始化时将角度转为弧度，修改配置后需重启节点。旧参数 `solver.angle_offset` 仍按弧度读取，两表同时非空时只使用度数表。
 
 自瞄和打符解算固定使用 **23 m/s**（`qd::kFixedBulletSpeedMps`）。`/serial/receive.bullet_speed` 保留电控原始上报值，仅用于反馈有效性检查。自瞄收到首个有限且为正的弹速前不会进行弹道补偿或建议开火。
 
