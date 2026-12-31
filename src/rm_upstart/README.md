@@ -1,7 +1,11 @@
 # rm_upstart
 
-看门狗程序及自启动服务
+## Jetson 开机和桌面启动器
 
-## 看门狗
+[安装、开关与故障排查](vision_desktop/README.md)。用 `--boot` 安装后，`qyg-vision.service` 随系统启动，不需要登录桌面。服务持续等待指定的真实串口和海康 USB 相机，两者就绪后自动启动视觉程序。用 `--enable` 安装的桌面模式只在登录 GNOME 后启动。
 
-每个节点都会跟着重点话题一起发布heartbeat话题，看门狗程序(rm_watch_dog.sh)通过ros2 topic echo监听这些话题，如果有一个节点在TIMEOUT(10s)内都没有更新心跳数据，看门狗程序将杀死所有节点并重新启动程序
+## 旧版看门狗
+
+`rm_watch_dog.sh` 通过 `ros2 topic echo` 检查节点的 heartbeat 话题。话题缺失或等待 10 秒没有收到数据时，脚本尝试重启 ROS。旧版 `register_service.sh` 将它注册为宿主机的 `rm.service`。
+
+旧脚本会执行 `pkill -f ros`，可能影响其他 ROS 进程。桌面启动器不调用这些脚本，请勿同时启用两种方式。

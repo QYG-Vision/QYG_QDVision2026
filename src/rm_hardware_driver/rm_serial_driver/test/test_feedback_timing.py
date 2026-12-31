@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import pty
+import select
 import signal
 import struct
 import subprocess
@@ -16,12 +17,13 @@ from rm_interfaces.msg import SerialReceiveData
 from tf2_msgs.msg import TFMessage
 
 
-@pytest.mark.parametrize('wire_format,half_wrap_gap,expected_ns,jump', [
-    ('qd24-a5-5a-us', 250, 500_000, 500000),
-    ('qd24-a5-5a', 2, 4_000_000, 50000),
+@pytest.mark.parametrize('wire_format,half_wrap_gap,expected_ns,jump,feedback_only', [
+    ('qd24-a5-5a-us', 250, 500_000, 500000, False),
+    ('qd24-a5-5a', 2, 4_000_000, 50000, False),
+    ('qd24-a5-5a-us', 250, 500_000, 500000, True),
 ])
 def test_infantry_feedback_time(
-        tmp_path, monkeypatch, wire_format, half_wrap_gap, expected_ns, jump):
+        tmp_path, monkeypatch, wire_format, half_wrap_gap, expected_ns, jump, feedback_only):
     """检查完整步兵帧经串口节点发布后的反馈与 TF 时间。"""
     build = Path(os.environ['SERIAL_TEST_BUILD'])
     monkeypatch.setenv('ROS_DOMAIN_ID', '94')
@@ -66,10 +68,15 @@ def test_infantry_feedback_time(
         return Time.from_msg(msg.header.stamp).nanoseconds
 
     try:
+        port_params = ['-p', 'port_name:=' + os.ttyname(slave)]
+        if feedback_only:
+            port_params = ['-p', 'monitor_port:=' + os.ttyname(slave),
+                           '-p', 'port_name:=' + str(tmp_path / 'unused'),
+                           '-p', 'publish_monitor_feedback:=true']
         with log.open('w') as output:
             proc = subprocess.Popen([
                 str(build / 'rm_serial_driver_node'), '--ros-args',
-                '-p', 'port_name:=' + os.ttyname(slave), '-p', 'protocol:=infantry',
+                *port_params, '-p', 'protocol:=infantry',
                 '-p', 'wire_format:=' + wire_format, '-p', 'baud_rate:=921600',
                 '-p', 'timestamp_offset:=0.025',
             ], cwd=tmp_path, env=env, stdout=output, stderr=subprocess.STDOUT)
@@ -122,6 +129,10 @@ def test_infantry_feedback_time(
         before = time.time_ns()
         restarted = sample(3)
         assert before <= restarted - 25_000_000 <= time.time_ns()
+        if feedback_only:
+            assert node.count_subscribers('/armor_solver/cmd_gimbal') == 0
+            assert node.count_subscribers('/rune_solver/cmd_gimbal') == 0
+            assert not select.select([master], [], [], 0.1)[0]
     finally:
         if proc is not None and proc.poll() is None:
             proc.send_signal(signal.SIGINT)

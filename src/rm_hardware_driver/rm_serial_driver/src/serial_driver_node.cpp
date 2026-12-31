@@ -100,9 +100,14 @@ void SerialDriverNode::init() {
     time_sync_ = Sync(microseconds ? Sync::Unit::Microseconds : Sync::Unit::Milliseconds);
     FYT_INFO("serial_driver", "Feedback format={}, MCU timestamp unit={}",
              wire_format, microseconds ? "us" : "ms");
+    const bool publish_feedback = this->declare_parameter("publish_monitor_feedback", false);
+    if (publish_feedback && monitor_port.empty()) {
+        FYT_ERROR("serial_driver", "Feedback-only mode requires monitor_port, serial disabled");
+        return;
+    }
     if (!monitor_port.empty()) {
         port_name = monitor_port;
-        monitor_only_ = true;
+        monitor_only_ = !publish_feedback;
         FYT_WARN("serial_driver", "Monitor only on {}, command subscriptions disabled", port_name);
     }
     // Create Protocol
@@ -128,9 +133,13 @@ void SerialDriverNode::init() {
         FYT_INFO("serial_driver", "Monitoring frame validity only, no control or TF output");
         return;
     }
-    subscriptions_ = protocol_->getSubscriptions(this->shared_from_this());
-    for (auto sub: subscriptions_) {
-        FYT_INFO("serial_driver", "Subscribe to topic: {}", sub->get_topic_name());
+    if (monitor_port.empty()) {
+        subscriptions_ = protocol_->getSubscriptions(this->shared_from_this());
+        for (auto sub: subscriptions_) {
+            FYT_INFO("serial_driver", "Subscribe to topic: {}", sub->get_topic_name());
+        }
+    } else {
+        FYT_INFO("serial_driver", "Publishing feedback and TF without serial commands");
     }
     // Publisher
     serial_receive_data_pub_ = this->create_publisher<rm_interfaces::msg::SerialReceiveData>(

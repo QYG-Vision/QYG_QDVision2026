@@ -1,6 +1,7 @@
 """把本机只读预览转给指定的局域网客户端，随桥接进程启停。"""
 
 import asyncio
+import errno
 import ipaddress
 import signal
 import socket
@@ -14,6 +15,25 @@ async def copy_stream(reader, writer):
             return
         writer.write(data)
         await writer.drain()
+
+
+async def start_relay(relay, address, port, stopped):
+    """开机时网卡可能尚未分配地址。只等待指定地址，不扩大监听范围。"""
+    waiting = False
+    while not stopped.is_set():
+        try:
+            return await asyncio.start_server(relay, address, port, limit=65536)
+        except OSError as error:
+            if error.errno != errno.EADDRNOTAVAIL:
+                raise
+            if not waiting:
+                print(f'预览正在等待本机地址 {address}，不影响视觉运行。', flush=True)
+                waiting = True
+            try:
+                await asyncio.wait_for(stopped.wait(), timeout=2)
+            except asyncio.TimeoutError:
+                pass
+    return None
 
 
 async def serve(address, viewer, port):
@@ -51,7 +71,10 @@ async def serve(address, viewer, port):
     stopped = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, stopped.set)
-    async with await asyncio.start_server(relay, address, port, limit=65536):
+    server = await start_relay(relay, address, port, stopped)
+    if server is None:
+        return
+    async with server:
         print(f'Foxglove ws://{address}:{port}  只接受 {viewer}', flush=True)
         await stopped.wait()
 

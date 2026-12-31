@@ -90,6 +90,16 @@ ros2 launch rm_bringup bringup_SingleProcess.launch.py
 
 ## 四、自启动
 
+### Jetson 上电后台启动
+
+在宿主机仓库根目录运行 `bash src/rm_upstart/vision_desktop/install_desktop_entries.sh --boot`，无需登录桌面。服务持续等待指定的 Echo 串口和海康 USB 相机，两者就绪后自动启动视觉程序。详见[开机服务与日志](../src/rm_upstart/vision_desktop/README.md)。
+
+### Jetson 登录桌面后启动
+
+在宿主机仓库根目录运行 `bash src/rm_upstart/vision_desktop/install_desktop_entries.sh --enable`。下次登录 GNOME 桌面后会弹出自瞄终端。双击“停止自瞄”、按 Ctrl+C 或关闭终端都可停止本次会话。详见[桌面启动器说明](../src/rm_upstart/vision_desktop/README.md)。
+
+下方是旧版看门狗的两种运行方式。已启用桌面启动器时，请勿同时启用看门狗。
+
 ### Docker
 
 注释`docker-compose.yaml`里的`command`

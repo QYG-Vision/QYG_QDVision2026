@@ -32,7 +32,14 @@ def claim_instance(context, *, address='\0qdvision.rm_bringup.single_process'):
     context.extend_globals({'qdvision_instance_guard': guard})
 
 
-def jetson_serial_params(settings):
+def stop_on_container_exit(event, context):
+    if context.is_shutdown:
+        return []
+    # 令 launch 以非零状态退出，桌面终端会保留错误，桥接和转发也会随之关闭。
+    raise RuntimeError(f'rm_container 意外退出（退出码 {event.returncode}），停止本次启动和桥接。')
+
+
+def jetson_serial_params(settings, *, feedback_only=False):
     """校验 Jetson 固定串口设备，按 serial_monitor_only 返回双向或仅监测参数。"""
     monitor_only = settings.get('serial_monitor_only', True)
     if not isinstance(monitor_only, bool):
@@ -45,27 +52,32 @@ def jetson_serial_params(settings):
             raise ValueError(f'串口不是字符设备 {port}')
     except OSError as exc:
         raise RuntimeError(f'无法访问串口 {port}，请检查 USB 设备和容器映射') from exc
-    if monitor_only:
+    if monitor_only or feedback_only:
         # 监测模式下清空通用端口，防止不认识 monitor_port 的旧驱动误用 CH340。
-        return {'monitor_port': port, 'port_name': ParameterValue('', value_type=str)}
+        return {'monitor_port': port, 'port_name': ParameterValue('', value_type=str),
+                'publish_monitor_feedback': feedback_only and not monitor_only}
     return {'monitor_port': ParameterValue('', value_type=str), 'port_name': port}
 
 
 def generate_launch_description():
 
     # 载入参数
-    launch_params = yaml.safe_load(open(os.path.join(
-        get_package_share_directory('rm_bringup'), 'config', 'launch_params.yaml')))
+    config_dir = Path(get_package_share_directory('rm_bringup')) / 'config'
+    with (config_dir / 'launch_params.yaml').open(encoding='utf-8') as stream:
+        launch_params = yaml.safe_load(stream)
 
     # 按部署环境追加参数，避免覆盖普通开发机器的配置。
     profile = os.environ.get('RM_VISION_PROFILE', '')
     if profile not in ('', 'jetson'):
         raise ValueError('RM_VISION_PROFILE must be empty or jetson')
-    profile_dir = os.path.join(
-        get_package_share_directory('rm_bringup'), 'config', profile)
+    profile_dir = config_dir / profile
     if profile:
         with open(os.path.join(profile_dir, 'launch_params.yaml'), encoding='utf-8') as stream:
             launch_params.update(yaml.safe_load(stream))
+
+    feedback_only = os.environ.get('RM_VISION_FEEDBACK_ONLY', '')
+    if feedback_only and (feedback_only != '1' or profile != 'jetson'):
+        raise ValueError('RM_VISION_FEEDBACK_ONLY 仅支持在 Jetson 上设置为 1')
 
     inference_backend = os.environ.get('RM_VISION_INFERENCE_BACKEND', '')
     if inference_backend not in ('', 'openvino', 'tensorrt'):
@@ -170,7 +182,8 @@ def generate_launch_description():
         else:
             serial_driver_params = [get_params('serial_driver')]
             if profile == 'jetson':
-                serial_driver_params.append(jetson_serial_params(launch_params))
+                serial_driver_params.append(jetson_serial_params(
+                    launch_params, feedback_only=bool(feedback_only)))
             composable_nodes.append(ComposableNode(
                 package='rm_serial_driver',
                 plugin='qd::serial_driver::SerialDriverNode',
@@ -282,6 +295,7 @@ def generate_launch_description():
         executable='component_container_mt', # 使用多线程容器
         namespace='',
         composable_node_descriptions=composable_nodes,
+        on_exit=stop_on_container_exit,
         output='both',
         emulate_tty=True,
         ros_arguments=['--ros-args', '--log-level', 'info'],
