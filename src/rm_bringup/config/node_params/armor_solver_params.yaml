@@ -60,29 +60,27 @@
         fire_thresh: 0.003             # 开火采样点的两轴规划误差范数阈值，rad
         armor_switch_guard_time: 0.05  # 开火采样点前、后各自的切板保护时长，s
 
-    # 7. 用独立期望角与实测角的时间加权双轴 RMS 调速，不改变 MPC 开火建议。
-    # 目标速度 = 20 / (1 + (RMS / 半速误差)²)。降速立即生效，升速沿用统计窗口。
+    # 7. 与轮腿共用同样的双轴 RMS 判定，另按平方曲线请求拨弹速度。
+    # 实测后填写 0 < rms_full_deg < rms_min_deg < rms_limit_deg，最后设置放行上限。
     accuracy_manager:
-      enable: true                   # 误差系统总开关
-      control_feed_rate: true        # 关闭、反馈超时或等待新板反馈时请求 0 发/s
-      debug: true                    # 控制综合调试中的统计曲线，调速无需订阅
-      half_rate_rms_deg: 0.2         # 目标速度为 10 发/s 时的双轴 RMS，度，初值待实测
-      statistics_window_ms: 50.0    # 反馈统计窗口和升速时间常数，ms
-      feedback_timeout_ms: 100.0      # 云台反馈超时时长，ms
+      enable: true                   # 关闭后无有效误差，禁止建议开火
+      debug: true                    # 仅控制误差曲线显示
+      rms_limit_deg: 0.0             # 手动放行上限，度，0 只统计、不建议开火
+      statistics_window_ms: 40.0     # 双轴 RMS 统计窗口，ms
+      feedback_timeout_ms: 100.0     # 云台反馈超时时长，ms
+      control_feed_rate: true        # 关闭后只统计，停火且速度为 0
+      rms_full_deg: 0.0              # 全速区上界，度
+      rms_min_deg: 0.0               # 最低速区下界，度，到放行上限保持最低速度
+      min_feed_rate_hz: 1            # 最低速度，整数发/s
+      max_feed_rate_hz: 20           # 最高速度，整数发/s，协议上限 20
 
-    # 8. 热量控制：每条指令检查，约每 50 ms 刷新参数。只能降低速度或撤销开火建议。
-    # 0/3/4/5 停火，1 检查余量，2 额外按冷却值限速，达到上限停火，6 按误差调速。
+    # 8. 仅在热量允许时放行，电控持续明确上报裁判离线时跳过热量判定。
     heat_manager:
-      enable: true                 # 热量模块总开关，关闭时直接沿用误差调速和原开火建议
-      control_feed_rate: true      # 关闭时只监测，不修改指令
-      debug: true                  # 控制综合调试中的热量和限速显示
-      feedback_timeout_ms: 300.0   # 在线热量数据或电控断流达到此时长即停火，ms
-      rate_limit_window_ms: 300.0  # 剩余整发数的分配窗口，越长限速越早，ms
-      reserve_heat: 20.0           # 在下一发之外额外预留的热量，初值 1 发，待实测
-      warning_enter_ratio: 0.85    # 达到此比例后额外限制到 floor(每秒冷却值 / 10) 发/s
-      warning_exit_ratio: 0.80     # 降至此比例退出预警，应低于进入阈值
-      model_error_threshold: 10.0  # 冷却基线残差绝对值阈值，含新增热量
-      statistics_window_s: 1.0     # 拨弹速度总变差统计窗口，s
+      enable: true                   # 热量模块总开关
+      debug: true                    # 仅控制热量曲线显示
+      control_fire: true             # 关闭时只监测，不干预指令
+      feedback_timeout_ms: 300.0     # 串口断流或在线热量年龄达到此时长即停火，ms
+      reserve_heat: 20.0             # 除下一发 10 点外额外预留的热量，待实测验证
 
     # 9. 资源记录：赛前按实测装填量（发）填写。750 仅为占位值，未实测前不可用于余量统计。
     resource_monitor:

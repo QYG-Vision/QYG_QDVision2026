@@ -45,34 +45,34 @@ rm_interfaces::msg::TrackingDebug make_tracking_debug(const TrackingMonitor::Res
 void fill_accuracy_debug(rm_interfaces::msg::SolverDebug& msg, const AccuracySample* sample) {
     if (!sample) {
         msg.yaw_err = msg.pitch_err = MISSING;
-        msg.yaw_mean = msg.pitch_mean = MISSING;
         msg.yaw_mm = msg.pitch_mm = MISSING;
-        msg.rms = msg.bias = msg.jitter = MISSING;
-        msg.rms_span_ms = msg.feed_target = MISSING;
+        msg.yaw_mean = msg.pitch_mean = MISSING;
+        msg.rms = msg.bias = msg.jitter = msg.rms_span_ms = MISSING;
         return;
     }
     msg.distance = sample->distance_m;
     msg.yaw_err = angles::to_degrees(sample->yaw_err);
     msg.pitch_err = angles::to_degrees(sample->pitch_err);
-    msg.yaw_mean = angles::to_degrees(sample->yaw_mean);
-    msg.pitch_mean = angles::to_degrees(sample->pitch_mean);
     msg.yaw_mm = offset_mm(sample->yaw_err, sample->distance_m);
     msg.pitch_mm = offset_mm(sample->pitch_err, sample->distance_m);
+    msg.yaw_mean = angles::to_degrees(sample->yaw_mean);
+    msg.pitch_mean = angles::to_degrees(sample->pitch_mean);
     msg.rms = angles::to_degrees(sample->rms);
     msg.bias = angles::to_degrees(sample->bias);
     msg.jitter = angles::to_degrees(sample->jitter);
     msg.rms_span_ms = sample->span_ms;
-    msg.feed_target = sample->target_hz;
 }
 
-const char* decision_reason(
-    const rm_interfaces::msg::SolverDebug& msg,
+const char* fire_block_reason(
+    bool tracking,
     bool valid,
     bool planned_fire,
-    HeatStatus heat,
-    const char* rate_reason
+    const AccuracySample* sample,
+    double rms_limit_deg,
+    const char* missing,
+    HeatStatus heat
 ) {
-    if (!msg.tracking) {
+    if (!tracking) {
         return "no_target";
     }
     if (!valid) {
@@ -81,21 +81,30 @@ const char* decision_reason(
     if (!planned_fire) {
         return "mpc_hold";
     }
-    if (!msg.fire) {
-        switch (heat) {
-            case HeatStatus::UNINITIALIZED:
-                return "heat_wait";
-            case HeatStatus::OVERHEAT:
-                return "overheat";
-            case HeatStatus::STALE:
-                return "heat_stale";
-            case HeatStatus::INVALID:
-                return "heat_invalid";
-            default:
-                return "heat_limit";
-        }
+    if (!sample) {
+        return missing;
     }
-    return msg.feed < msg.feed_req ? "heat_limit" : rate_reason;
+    if (!(rms_limit_deg > 0.0 && rms_limit_deg <= 180.0)) {
+        return "rms_limit_unset";
+    }
+    if (!sample->within_limit(rms_limit_deg)) {
+        return "rms_error";
+    }
+    if (heat_allows_fire(heat)) {
+        return nullptr;
+    }
+    switch (heat) {
+        case HeatStatus::UNINITIALIZED:
+            return "heat_wait";
+        case HeatStatus::LIMIT:
+            return "heat_limit";
+        case HeatStatus::OVERHEAT:
+            return "overheat";
+        case HeatStatus::STALE:
+            return "heat_stale";
+        default:
+            return "heat_invalid";
+    }
 }
 
 } // namespace qd::auto_aim

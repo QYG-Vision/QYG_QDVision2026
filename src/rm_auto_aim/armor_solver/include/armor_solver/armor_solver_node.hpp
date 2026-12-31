@@ -177,7 +177,7 @@ private:
     void init_accuracy_monitor();
     /** @brief 刷新双轴 RMS 参数并清除超时样本。 */
     void refresh_accuracy_monitor();
-    /** @brief 在状态锁内清除对齐历史、待处理反馈和调速状态。 */
+    /** @brief 在状态锁内清除对齐历史、待处理反馈和误差统计。 */
     void reset_tracking_monitor();
     /** @brief 在状态锁内对齐反馈，发布跟踪曲线并更新 RMS。 */
     void publish_aligned_feedback();
@@ -191,36 +191,22 @@ private:
     rclcpp::TimerBase::SharedPtr accuracy_timer_;
     rclcpp::Publisher<rm_interfaces::msg::TrackingDebug>::SharedPtr track_pub_;
 
-    /** @brief 初始化热量限速参数和刷新定时器。 */
+    /** @brief 初始化热量保护参数和刷新定时器。 */
     void init_heat_monitor();
-    /** @brief 定时刷新热量参数、反馈状态和统计窗口。 */
+    /** @brief 刷新热量余量和反馈超时参数。 */
     void refresh_heat_monitor();
     /**
-     * @brief 按对齐误差请求拨弹速度，再应用热量限制。
-     * @param cmd 待发布指令，写入最终速度，热量不足时撤销开火建议。
+     * @brief 汇总规划、当前板的双轴 RMS 和热量许可并发布决策快照。
+     * @param cmd 待发布指令，未放行时撤销开火建议并将拨弹速度置零。
      * @note 持有解算状态锁并处理完本次就绪反馈后调用。
      */
-    void update_feed_rate(rm_interfaces::msg::GimbalCmd& cmd);
-
-    /**
-     * @brief 按本次最终指令及关联的反馈、热量状态发布综合调试快照。
-     * @param cmd 热量处理后的最终指令。
-     * @param requested 热量处理前的请求速度，发/s。
-     * @param planned_fire 热量处理前的开火建议。
-     * @param heat 与指令同一决策时刻的热量状态。
-     * @note 调用方持有解算状态锁。
-     */
-    void publish_solver_debug(
-        const rm_interfaces::msg::GimbalCmd& cmd,
-        uint8_t requested,
-        bool planned_fire,
-        const HeatState& heat
-    );
+    void check_fire_advice(rm_interfaces::msg::GimbalCmd& cmd);
 
     HeatManager heat_manager_;
     HeatConfig heat_config_;
     bool heat_enabled_ = false;
     bool heat_debug_ = false;
+    bool control_fire_ = true;
     rclcpp::TimerBase::SharedPtr heat_timer_;
     TrackingMonitor tracking_monitor_;
     rclcpp::Publisher<rm_interfaces::msg::SolverDebug>::SharedPtr debug_pub_;

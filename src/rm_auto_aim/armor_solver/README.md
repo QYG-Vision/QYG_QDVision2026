@@ -2,7 +2,7 @@
 
 ## 装甲板 V2 TinyMPC
 
-规划器使用与同济实现一致的双积分模型、10 ms 步长和 100 点参考窗口，yaw、pitch 分轴运行 TinyMPC，并输出窗口中点的绝对角度、角速度和角加速度。规划器用参考轨迹首点初始化。MPC 按规划误差和切板保护给出开火建议，误差系统按对齐后的实测姿态请求拨弹速度，热量模块再限速或撤销建议。
+规划器使用与同济实现一致的双积分模型、10 ms 步长和 100 点参考窗口，yaw、pitch 分轴运行 TinyMPC，并输出窗口中点的绝对角度、角速度和角加速度。规划器用参考轨迹首点初始化。MPC 按规划误差和切板保护给出开火建议，误差系统按对齐后的实测姿态请求拨弹速度，热量模块只决定是否允许开火。
 
 参数位于 [armor_solver_params.yaml](../../rm_bringup/config/node_params/armor_solver_params.yaml)。修改 MPC 配置后重启节点。
 
@@ -40,14 +40,15 @@
 | 是否一直偏向一侧 | `yaw_err`、`yaw_mean`、`pitch_err`、`pitch_mean` | 对比瞬时误差和窗口内有符号均值 |
 | 偏差还是波动 | `rms`、`bias`、`jitter`、`rms_span_ms` | 双轴角度单位为度，统计时长为 ms，首个样本的时长为 0 |
 | 对应多少毫米 | `yaw_mm`、`pitch_mm`、`distance` | 每轴按 1000 × 距离(m) × tan(该轴角差) 投影，角差绝对值达到 90° 时留空 |
-| 为什么降速 | `feed_target`、`feed_req`、`feed_max`、`feed` | 依次为 RMS 目标、平滑后的整数请求、热量上限和最终有效建议，单位发/s |
-| 为什么没开火 | `fire`、`reason`、`heat_state`、`heat`、`heat_max` | 先看主要原因，再对照热量状态和上限 |
+| 为什么降速 | `rms_full`、`rms_min`、`rms_limit`、`feed_target`、`feed_req`、`feed` | 对照三条阈值线，依次查看浮点目标、整数请求和最终速度，单位发/s |
+| 为什么没开火 | `mpc_fire`、`rms_fire`、`heat_fire`、`fire`、`reason` | 依次查看规划建议、误差放行、热量放行、最终建议和首个拦截原因 |
+| 热量还有多少余量 | `heat`、`heat_boundary`、`heat_max`、`heat_state`、`heat_age_ms` | 对照当前热量、放行边界和官方上限，检查状态与数据年龄 |
 | 补偿是否合理 | `bullet_speed`、`ballistic`、`offset` | 本轮使用的弹速(m/s)、弹道仰角增量和手动 pitch 补偿(°，向上为正) |
 
 `reason` 按决策顺序给出一个原因。失去目标为 `no_target`，规划无效为 `plan_failed`，
-上游没有开火建议为 `mpc_hold`。热量导致停火或降速时显示 `heat_wait`、`overheat`、
-`heat_stale`、`heat_invalid` 或 `heat_limit`。其余情况可见 `fixed_rate`、`waiting_feedback`、
-`feedback_timeout`、`warming_up` 或 `normal`。预热和等待反馈会影响调速，是否建议开火以 `fire` 为准。
+规划器未建议开火为 `mpc_hold`。随后检查误差和热量，放行时为 `normal`。
+没有有效样本时可见 `no_reference`、`waiting_feedback` 或 `feedback_timeout`。
+`rms_limit_unset` 表示仅统计，`rms_error` 表示超出放行范围。
 
 ### 云台跟随和双轴 RMS
 
@@ -133,56 +134,49 @@ TF 失败时保留已执行的耗时，`complete=false`、`vision=NaN`，不更�
 
 ### 拨弹速度与热量控制
 
-本仓库的 `armor_solver_params.yaml` 已开启 `accuracy_manager.control_feed_rate`。
-旧配置缺少此参数时默认关闭。可执行
-`ros2 param set /armor_solver accuracy_manager.control_feed_rate false` 将请求固定为 0 发/s，
-保留按需误差统计。将参数设为 `true` 恢复调速。
+哨兵沿用轮腿的双轴 RMS 判定。仓库的 `armor_solver_params.yaml` 默认只统计，
+实测后在 `accuracy_manager` 中按 `0 < rms_full_deg < rms_min_deg < rms_limit_deg ≤ 180` 填写三条线。
+在线调参可先将 `rms_limit_deg` 设为 0，填好全速和最低速两条线后再设置放行上限。
+速度使用整数，满足 `1 ≤ min_feed_rate_hz ≤ max_feed_rate_hz ≤ 20`。
+关闭 `enable`、关闭 `control_feed_rate` 或参数组合无效时停火，原因分别为
+`accuracy_disabled`、`feed_disabled` 和 `accuracy_invalid`。
 
-* `feed_target = 20 / (1 + (rms / half_rate_rms_deg)²)`。半速尺度初值 0.2°，尚未实车标定。
-  当 RMS 为 0°、0.1°、0.2°、0.4° 时，目标依次为 20、16、10、4 发/s。
-* 新目标收到有效反馈后，初始请求上限为 3 发/s。降速立即生效，满窗且有至少两个有效时间区间后
-  才开始升速。每条新反馈将剩余速度差缩小到原来的 `exp(−Δt / W)`，W 沿用统计窗口。
-  Δt 只计算满窗后的有效反馈时间，刚好满窗时不提前加速。
-  内部保留小数，输出时四舍五入。重复发布指令不会加快升速。
-* 同目标切板后清除旧板误差，保留升速进度。两条参考异板或还没有新板反馈时，请求为 0。
-  首个新板样本就能限制保留的速度。换目标、换坐标系、规划中断、反馈超时、姿态失效、
-  时间戳回退、切换调速开关或修改统计参数后重新起步。
-* 关闭误差系统或调速、参考无效时，请求也为 0。速度和 `fire_advice` 独立。
-
-仓库配置同时开启 `heat_manager.enable` 和 `heat_manager.control_feed_rate`。每条指令按下表检查。
-热量模块只能降速或撤销开火建议。关闭 `control_feed_rate` 保留监测，关闭 `enable` 则整个热量模块停用。
-两种情况下都沿用上游请求和开火建议。旧配置缺少热量控制开关时默认仅监测。
-
-| 状态 | 热量侧处理 |
+| 当前板 RMS（度） | 误差侧请求 |
 | --- | --- |
-| 0 UNINITIALIZED | 尚无电控反馈，暂停开火 |
-| 1 NORMAL | 按误差请求调速，受剩余整发数限制 |
-| 2 WARNING | 在余量限速基础上再限制到每秒冷却值除以 10 向下取整，达到热量上限停火 |
-| 3 OVERHEAT | 已超过上限，停火 |
-| 4 STALE | 在线热量数据过期或电控反馈断流，暂停开火 |
-| 5 INVALID | 在线但热量无效、年龄未知或上限为零，暂停开火 |
-| 6 OFFLINE | 电控明确上报裁判离线，沿用误差请求和原开火建议 |
+| RMS ≤ `rms_full_deg` | 最高速度 |
+| `rms_full_deg` < RMS < `rms_min_deg` | 令 x = (最低速线 − RMS) / (最低速线 − 全速线)，目标为最低速度 + (最高速度 − 最低速度) × x² |
+| `rms_min_deg` ≤ RMS ≤ `rms_limit_deg` | 最低速度 |
+| RMS 超过放行上限，或缺少当前板有效反馈 | 0，停火 |
 
-电控反馈断流达到 `feedback_timeout_ms` 后转为 4，即使最后一帧上报离线。在线且年龄已过期时，
-即使电控清除了热量有效位也按 4 处理。新反馈到达后按最新状态重新判断。
+首个有效样本即可判断是否放行。统计窗口未满时，
+允许开火也只请求最低速度。之后按当前浮点目标四舍五入，无额外升速等待。
+配置中的统计窗口为 40 ms，反馈超时为 100 ms。改动合法阈值或速度保留统计，
+改动时长、切板、重新跟踪和超时都会重新建立窗口。
 
-按现有模型每发增加 10 点热量。先从剩余热量扣除 `reserve_heat`（默认额外留 10 点），再除以 10
-向下取整得到整发数。将整发数除以 `rate_limit_window_ms` 换算后的秒数并向下取整，最多 20 发/s，不预支未来冷却。
-预警区再按冷却速率限速。任一上限不足 1 发/s 时撤销开火建议。反馈超时和限速窗口默认均为 300 ms。
-若限速窗口短于反馈超时，断流期间可能在停火前耗尽余量，需结合延迟验证。
+热量保护逐条检查指令，直接采用裁判系统反馈。在线有效时，放行条件为
+`heat ≤ heat_max − reserve_heat − 10`，其中 10 是下一发的规则热量。
+`reserve_heat` 初值为 20，供未反馈热量和停止响应使用。固定预留须用实测延迟验证，
+同一条反馈在有效期内可能被多次使用。只在下一次官方反馈中确认冷却。
 
-用 `warning_enter_ratio` 替换旧配置 `warning_ratio`，默认达到 85% 进入预警，降至
-`warning_exit_ratio`（默认 80%）退出。区间内保持上次有效状态，反馈异常期间保留预警记忆。
-退出阈值等于进入阈值时关闭回差，高于进入阈值时会告警并按相等处理。
-例如从低热量开始，上限 260、每秒冷却 30，误差请求 16 发/s 时，热量 220 允许 10 发/s，221 允许 3 发/s，241 停火。
-回落至 220 时仍限制到 3 发/s，降到 208 才解除冷却限速。
-协议没有逐发事件，预留量需要结合实际供弹延迟验证。
+| 状态 | 处理 |
+| --- | --- |
+| 0 UNINITIALIZED | 未收到电控反馈，停火，`heat_wait` |
+| 1 NORMAL | 余量充足，保留误差侧请求 |
+| 2 LIMIT | 余量不足，停火，`heat_limit` |
+| 3 OVERHEAT | 当前热量超过官方上限，停火，`overheat` |
+| 4 STALE | 电控断流或在线热量过期，停火，`heat_stale` |
+| 5 INVALID | 在线数据无效、年龄未知、上限为零或时间异常，停火，`heat_invalid` |
+| 6 OFFLINE | 电控仍在明确上报裁判离线，只跳过热量检查 |
 
-综合页的 `feed` 在禁止开火时为 0。协议字段 `/armor_solver/cmd_gimbal.feed_rate_hz`
-在热量限速为零且控制开启时也为 0。仅规划器不建议开火时，协议速度可以非零。
-判断开火建议需看 `fire_advice`，实际速度需由电控确认。
-`heat_manager.debug` 关闭或热量模块停用时，综合页的热量和允许速度留空，`heat_state` 为 −1。
-仅关闭热量控制时仍显示热量允许速度，作为旁路参考。
+`heat_manager.feedback_timeout_ms` 默认 300 ms。先检查距最后一次电控反馈的时间，
+达到超时即停火，包括最后一帧为离线的情况。在线时还要检查
+`heat_age_ms`（电控组包时的年龄加上视觉接收后经过的时间），达到同一阈值也停火。
+关闭 `heat_manager.control_fire` 仅监测，关闭 `heat_manager.enable` 停用热量模块，
+两种情况均跳过热量保护。关闭 `debug` 只影响显示，热量曲线留空且状态为 −1。
+
+最终指令需要目标跟踪、有效参考、规划建议、误差与热量同时通过。
+任一条件不满足时，`fire_advice=false` 且 `feed_rate_hz=0`。调试中的 `feed_req`
+保留误差侧请求，`feed` 对应最终指令。实际执行情况仍以电控为准。
 
 ### 订阅话题
 

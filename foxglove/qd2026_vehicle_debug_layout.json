@@ -86,7 +86,12 @@
               "second": {
                 "direction": "column",
                 "first": "Plot!qdstate",
-                "second": "RawMessages!qdreason",
+                "second": {
+                  "direction": "row",
+                  "first": "RawMessages!qdreason",
+                  "second": "RawMessages!qdheatage",
+                  "splitPercentage": 56
+                },
                 "splitPercentage": 70
               },
               "splitPercentage": 42
@@ -279,7 +284,6 @@
       "paths": [
         { "value": "/armor_solver/debug.feed_target", "label": "RMS 目标", "color": "#9551B2", "enabled": true, "timestampMethod": "headerStamp" },
         { "value": "/armor_solver/debug.feed_req", "label": "请求", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" },
-        { "value": "/armor_solver/debug.feed_max", "label": "热量限速", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" },
         { "value": "/armor_solver/debug.feed", "label": "有效拨弹", "color": "#16A085", "enabled": true, "timestampMethod": "headerStamp" }
       ],
       "showXAxisLabels": true,
@@ -290,7 +294,7 @@
       "isSynced": true,
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
-      "foxglovePanelTitle": "拨弹请求、限速和建议（发/s）"
+      "foxglovePanelTitle": "拨弹目标、请求和建议（发/s）"
     },
     "Plot!qdyawmean": {
       "paths": [
@@ -325,6 +329,9 @@
     "Plot!qdrms": {
       "paths": [
         { "value": "/armor_solver/debug.rms", "label": "综合 RMS", "color": "#16A085", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/debug.rms_full", "label": "全速线", "color": "#00B6D6", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/debug.rms_min", "label": "低速线", "color": "#9670DB", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/debug.rms_limit", "label": "放行上限", "color": "#DB5269", "enabled": true, "timestampMethod": "headerStamp" },
         { "value": "/armor_solver/debug.bias", "label": "持续偏差", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" },
         { "value": "/armor_solver/debug.jitter", "label": "波动", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" }
       ],
@@ -337,12 +344,13 @@
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
       "minYValue": "0",
-      "foxglovePanelTitle": "调速窗口的双轴误差（°）"
+      "foxglovePanelTitle": "双轴误差与 RMS 阈值（°）"
     },
     "Plot!qdheat": {
       "paths": [
         { "value": "/armor_solver/debug.heat", "label": "当前", "color": "#16A085", "enabled": true, "timestampMethod": "headerStamp" },
-        { "value": "/armor_solver/debug.heat_max", "label": "上限", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" }
+        { "value": "/armor_solver/debug.heat_boundary", "label": "放行边界", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/debug.heat_max", "label": "热量上限", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" }
       ],
       "showXAxisLabels": true,
       "showYAxisLabels": true,
@@ -480,7 +488,8 @@
     "Plot!qdreserve": {
       "paths": [
         { "value": "/armor_solver/debug.heat", "label": "当前", "color": "#16A085", "enabled": true, "timestampMethod": "headerStamp" },
-        { "value": "/armor_solver/debug.heat_max", "label": "上限", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" }
+        { "value": "/armor_solver/debug.heat_boundary", "label": "放行边界", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/debug.heat_max", "label": "热量上限", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" }
       ],
       "showXAxisLabels": true,
       "showYAxisLabels": true,
@@ -496,7 +505,6 @@
       "paths": [
         { "value": "/armor_solver/debug.feed_target", "label": "RMS 目标", "color": "#9551B2", "enabled": true, "timestampMethod": "headerStamp" },
         { "value": "/armor_solver/debug.feed_req", "label": "请求", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" },
-        { "value": "/armor_solver/debug.feed_max", "label": "热量限速", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" },
         { "value": "/armor_solver/debug.feed", "label": "有效拨弹", "color": "#16A085", "enabled": true, "timestampMethod": "headerStamp" }
       ],
       "showXAxisLabels": true,
@@ -511,8 +519,11 @@
     },
     "Plot!qdflags": {
       "paths": [
-        { "value": "/armor_solver/debug.tracking", "label": "跟踪中", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" },
-        { "value": "/armor_solver/debug.fire", "label": "建议开火", "color": "#16A085", "enabled": true, "timestampMethod": "headerStamp" }
+        { "value": "/armor_solver/debug.tracking", "label": "跟踪中", "color": "#8692A6", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/debug.mpc_fire", "label": "MPC 建议", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/debug.rms_fire", "label": "RMS 放行", "color": "#9670DB", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/debug.heat_fire", "label": "热量放行", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/debug.fire", "label": "最终建议", "color": "#16A085", "enabled": true, "timestampMethod": "headerStamp" }
       ],
       "showXAxisLabels": true,
       "showYAxisLabels": true,
@@ -536,7 +547,7 @@
       "isSynced": true,
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
-      "foxglovePanelTitle": "热量状态（−1 未监测，0～6 见说明）"
+      "foxglovePanelTitle": "热量状态（−1 未监测，2 余量不足）"
     },
     "RawMessages!qdreason": {
       "topicPath": "/armor_solver/debug.reason",
@@ -545,6 +556,14 @@
       "diffEnabled": false,
       "showFullMessageForDiff": false,
       "foxglovePanelTitle": "当前原因"
+    },
+    "RawMessages!qdheatage": {
+      "topicPath": "/armor_solver/debug.heat_age_ms",
+      "diffTopicPath": "",
+      "diffMethod": "custom",
+      "diffEnabled": false,
+      "showFullMessageForDiff": false,
+      "foxglovePanelTitle": "热量数据年龄（ms）"
     },
     "Plot!qddist": {
       "paths": [

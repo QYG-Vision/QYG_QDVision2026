@@ -19,10 +19,12 @@ namespace {
         AccuracyConfig config;
         TrackingMonitor::Result sample;
         int32_t armor_index = 0;
+        double extra_yaw = 0.0;
 
         /** @brief 初始化同一目标、同一坐标系的反馈序列。 */
         void SetUp() override {
-            manager.configure(config);
+            config.feedback_timeout_ms = 50.0;
+            ASSERT_TRUE(manager.configure(config));
             sample.header.frame_id = "odom";
             sample.id = "3";
         }
@@ -38,22 +40,110 @@ namespace {
             sample.received = AccuracyManager::Time {} + std::chrono::milliseconds(ms);
             sample.plate = armor_index;
             sample.distance_m = distance_m;
+            sample.yaw.mpc_ref = sample.yaw.err + extra_yaw;
+            sample.pitch.mpc_ref = sample.pitch.err;
             return manager.observe(sample) ? manager.current(ms * 1'000'000) : nullptr;
         }
     };
 
-    TEST_F(AccuracyTest, combines_axes_without_distance_or_double_counting_bias) {
-        sample.yaw.err = 0.12 * M_PI / 180.0;
-        sample.pitch.err = -0.16 * M_PI / 180.0;
-        for (int ms = 100; ms <= 1000; ms += 10) {
-            const auto* s = observe(ms, ms < 400 ? 2.0 : 8.0);
-            ASSERT_TRUE(s);
-            EXPECT_NEAR(s->target_hz, 10.0, 1e-10);
-            EXPECT_NEAR(s->bias, 0.2 * M_PI / 180.0, 1e-12);
-            EXPECT_NEAR(s->rms, s->bias, 1e-12);
-            EXPECT_NEAR(s->jitter, 0.0, 1e-9);
+    TEST_F(AccuracyTest, evaluates_the_first_sample_only_for_the_current_plate) {
+        const auto* first = observe(100);
+        ASSERT_NE(first, nullptr);
+        EXPECT_DOUBLE_EQ(first->span_ms, 0.0);
+        EXPECT_STREQ(
+            fire_block_reason(true, true, true, first, config.rms_limit_deg, "waiting"),
+            "rms_limit_unset"
+        );
+        EXPECT_EQ(fire_block_reason(true, true, true, first, 1.0, "waiting"), nullptr);
+        EXPECT_STREQ(
+            fire_block_reason(true, true, true, manager.current(101'000'000), 1.0, "waiting"),
+            "waiting"
+        );
+        ASSERT_TRUE(manager.expire(AccuracyManager::Time {} + 150ms, 150'000'000));
+        EXPECT_STREQ(
+            fire_block_reason(true, true, true, manager.current(100'000'000), 1.0, "timeout"),
+            "timeout"
+        );
+    }
+
+    TEST_F(AccuracyTest, uses_the_combined_angular_rms_at_any_distance) {
+        sample.yaw.err = -0.8 * M_PI / 180.0;
+        sample.pitch.err = 0.8 * M_PI / 180.0;
+        for (int distance_m: { 1, 8 }) {
+            const auto* value = observe(100 + distance_m, distance_m);
+            ASSERT_TRUE(value);
+            EXPECT_NEAR(value->rms, std::hypot(sample.yaw.err, sample.pitch.err), 1e-12);
+            EXPECT_STREQ(fire_block_reason(true, true, true, value, 1.0, "waiting"), "rms_error");
+            EXPECT_EQ(fire_block_reason(true, true, true, value, 1.2, "waiting"), nullptr);
         }
-        EXPECT_EQ(manager.feed_rate_hz(100'000'000), 10U);
+    }
+
+    TEST_F(AccuracyTest, reports_signed_mm_at_the_aligned_distance_and_hides_missing_values) {
+        rm_interfaces::msg::SolverDebug msg;
+        sample.yaw.err = M_PI / 360.0;
+        sample.pitch.err = -M_PI / 360.0;
+        const auto* value = observe(100, 5.0);
+        ASSERT_NE(value, nullptr);
+        fill_accuracy_debug(msg, value);
+        EXPECT_DOUBLE_EQ(msg.distance, 5.0);
+        EXPECT_NEAR(msg.yaw_err, 0.5, 1e-12);
+        EXPECT_NEAR(msg.pitch_err, -0.5, 1e-12);
+        EXPECT_NEAR(msg.yaw_mm, 43.63434, 1e-5);
+        EXPECT_NEAR(msg.pitch_mm, -43.63434, 1e-5);
+        EXPECT_NEAR(msg.rms, std::sqrt(0.5), 1e-12);
+        EXPECT_NEAR(msg.bias, msg.rms, 1e-12);
+        EXPECT_DOUBLE_EQ(msg.jitter, 0.0);
+        EXPECT_NEAR(msg.pitch_mean, -0.5, 1e-12);
+        EXPECT_NEAR(msg.yaw_mean, 0.5, 1e-12);
+        EXPECT_DOUBLE_EQ(msg.rms_span_ms, 0.0);
+
+        fill_accuracy_debug(msg, manager.current(101'000'000));
+        EXPECT_TRUE(std::isnan(msg.yaw_err));
+        EXPECT_TRUE(std::isnan(msg.pitch_mm));
+        EXPECT_TRUE(std::isnan(msg.rms));
+        sample.yaw.err = M_PI;
+        fill_accuracy_debug(msg, observe(105));
+        EXPECT_TRUE(std::isnan(msg.yaw_mm));
+    }
+
+    TEST_F(AccuracyTest, uses_the_evaluation_error_independently_of_mpc_lead) {
+        extra_yaw = 0.03;
+        const auto* lead = observe(100);
+        ASSERT_TRUE(lead);
+        EXPECT_DOUBLE_EQ(lead->yaw_err, 0.0);
+        EXPECT_DOUBLE_EQ(lead->rms, 0.0);
+        EXPECT_EQ(fire_block_reason(true, true, true, lead, 1.0, "waiting"), nullptr);
+
+        sample.yaw.err = -extra_yaw;
+        const auto* aligned = observe(110);
+        ASSERT_TRUE(aligned);
+        EXPECT_DOUBLE_EQ(aligned->yaw_err, -0.03);
+        EXPECT_NEAR(aligned->rms, 0.03, 1e-12);
+        EXPECT_NEAR(aligned->yaw_mean, -0.03, 1e-12);
+        EXPECT_STREQ(fire_block_reason(true, true, true, aligned, 1.0, "waiting"), "rms_error");
+    }
+
+    TEST_F(AccuracyTest, a_zero_error_sample_does_not_clear_a_large_window_error) {
+        ASSERT_TRUE(observe(100));
+        sample.yaw.err = 2.0 * M_PI / 180.0;
+        ASSERT_TRUE(observe(120));
+        sample.yaw.err = 0.0;
+        const auto* value = observe(140);
+        ASSERT_TRUE(value);
+        EXPECT_DOUBLE_EQ(value->yaw_err, 0.0);
+        EXPECT_NEAR(value->rms, std::sqrt(2.0) * M_PI / 180.0, 1e-12);
+        EXPECT_STREQ(fire_block_reason(true, true, true, value, 1.0, "waiting"), "rms_error");
+    }
+
+    TEST_F(AccuracyTest, a_short_spike_does_not_block_when_the_window_rms_is_low) {
+        ASSERT_TRUE(observe(100));
+        ASSERT_TRUE(observe(139));
+        sample.pitch.err = -2.0 * M_PI / 180.0;
+        const auto* value = observe(140);
+        ASSERT_TRUE(value);
+        EXPECT_DOUBLE_EQ(value->pitch_err, sample.pitch.err);
+        EXPECT_NEAR(value->rms, std::abs(sample.pitch.err) / std::sqrt(40.0), 1e-12);
+        EXPECT_EQ(fire_block_reason(true, true, true, value, 1.0, "waiting"), nullptr);
     }
 
     TEST_F(AccuracyTest, same_rms_for_constant_bias_and_alternating_error) {
@@ -69,11 +159,10 @@ namespace {
             ASSERT_TRUE(observe(100 + i * 5));
         }
         const auto* s = manager.current(100'000'000);
-        ASSERT_TRUE(s && s->ready);
+        ASSERT_TRUE(s);
         EXPECT_NEAR(s->bias, 0.0, 1e-12);
         EXPECT_NEAR(s->jitter, angle, 1e-12);
         EXPECT_NEAR(s->rms, reference.rms, 1e-12);
-        EXPECT_NEAR(s->target_hz, reference.target_hz, 1e-10);
     }
 
     TEST_F(AccuracyTest, weights_irregular_feedback_and_clips_the_oldest_interval) {
@@ -85,7 +174,7 @@ namespace {
         sample.yaw.err = 0.0;
         sample.pitch.err = -0.02;
         const auto* s = observe(160);
-        ASSERT_TRUE(s && s->ready);
+        ASSERT_TRUE(s);
         // (120, 130] 是水平偏差，(130, 160] 是垂直偏差。
         EXPECT_DOUBLE_EQ(s->span_ms, 40.0);
         EXPECT_NEAR(s->yaw_mean, 0.0025, 1e-12);
@@ -98,41 +187,13 @@ namespace {
         EXPECT_NEAR(s->pitch_mean, -0.02, 1e-12);
     }
 
-    TEST_F(AccuracyTest, reports_degrees_and_hides_unavailable_statistics) {
-        rm_interfaces::msg::SolverDebug msg;
-        sample.yaw.err = M_PI / 360.0;
-        sample.pitch.err = -M_PI / 360.0;
-        const auto* value = observe(100, 5.0);
-        ASSERT_TRUE(value);
-        fill_accuracy_debug(msg, value);
-        EXPECT_DOUBLE_EQ(msg.distance, 5.0);
-        EXPECT_NEAR(msg.yaw_mean, 0.5, 1e-12);
-        EXPECT_NEAR(msg.pitch_mean, -0.5, 1e-12);
-        EXPECT_NEAR(msg.yaw_mm, 43.63434, 1e-5);
-        EXPECT_NEAR(msg.pitch_mm, -43.63434, 1e-5);
-        EXPECT_NEAR(msg.rms, std::sqrt(0.5), 1e-12);
-        EXPECT_DOUBLE_EQ(msg.bias, msg.rms);
-        EXPECT_DOUBLE_EQ(msg.jitter, 0.0);
-        EXPECT_DOUBLE_EQ(msg.rms_span_ms, 0.0);
-        EXPECT_DOUBLE_EQ(msg.feed_target, value->target_hz);
-        fill_accuracy_debug(msg, manager.current(101'000'000));
-        EXPECT_TRUE(std::isnan(msg.rms));
-        EXPECT_TRUE(std::isnan(msg.yaw_mean));
-        EXPECT_TRUE(std::isnan(msg.pitch_mean));
-        EXPECT_TRUE(std::isnan(msg.pitch_mm));
-        EXPECT_TRUE(std::isnan(msg.feed_target));
-        sample.yaw.err = M_PI;
-        fill_accuracy_debug(msg, observe(105));
-        EXPECT_TRUE(std::isnan(msg.yaw_mm));
-    }
-
     TEST_F(AccuracyTest, ignores_duplicate_out_of_order_and_invalid_samples) {
         ASSERT_TRUE(observe(100));
         EXPECT_FALSE(observe(100));
         EXPECT_FALSE(observe(99));
         const auto next = observe(105);
         ASSERT_TRUE(next);
-        EXPECT_DOUBLE_EQ(next->span_ms, 5.0);
+        EXPECT_EQ(next->span_ms, 5.0);
         EXPECT_FALSE(observe(110, 0.0));
         EXPECT_FALSE(observe(115, -1.0));
         EXPECT_FALSE(observe(120, std::numeric_limits<double>::infinity()));
@@ -148,115 +209,157 @@ namespace {
         ASSERT_TRUE(switched);
         EXPECT_EQ(manager.current(105'000'000), switched);
         EXPECT_EQ(manager.current(106'000'000), nullptr);
-        EXPECT_DOUBLE_EQ(switched->span_ms, 0.0);
+        EXPECT_EQ(switched->span_ms, 0.0);
         EXPECT_DOUBLE_EQ(switched->rms, 0.1);
-        EXPECT_EQ(manager.feed_rate_hz(105'000'000), 0U);
         sample.id = "4";
         const auto new_target = observe(110);
         ASSERT_TRUE(new_target);
-        EXPECT_DOUBLE_EQ(new_target->span_ms, 0.0);
+        EXPECT_EQ(new_target->span_ms, 0.0);
         sample.header.frame_id = "map";
         const auto new_frame = observe(115);
         ASSERT_TRUE(new_frame);
-        EXPECT_DOUBLE_EQ(new_frame->span_ms, 0.0);
+        EXPECT_EQ(new_frame->span_ms, 0.0);
     }
 
-    TEST_F(AccuracyTest, resets_only_when_configuration_changes) {
+    TEST_F(AccuracyTest, starts_a_new_window_when_returning_to_the_same_plate) {
+        sample.yaw.err = 0.03;
+        ASSERT_TRUE(observe(100));
+        ASSERT_TRUE(observe(110));
+        sample.yaw.err = 0.0;
+        sample.new_segment = true;
+        const auto* current = observe(120);
+        ASSERT_TRUE(current);
+        EXPECT_DOUBLE_EQ(current->span_ms, 0.0);
+        EXPECT_DOUBLE_EQ(current->rms, 0.0);
+        armor_index = -1;
+        EXPECT_FALSE(observe(130));
+        EXPECT_EQ(manager.current(130'000'000), nullptr);
+    }
+
+    TEST_F(AccuracyTest, keeps_the_window_across_limit_changes_and_resets_on_timing_changes) {
         sample.yaw.err = 0.008;
         ASSERT_TRUE(observe(100));
-        manager.configure(config);
-        const auto unchanged = observe(105);
-        ASSERT_TRUE(unchanged);
-        EXPECT_DOUBLE_EQ(unchanged->span_ms, 5.0);
-        config.half_rate_rms_deg = 0.0;
-        EXPECT_FALSE(manager.configure(config));
-        EXPECT_NE(manager.current(100'000'000), nullptr);
-        config.half_rate_rms_deg = 0.4;
+        ASSERT_TRUE(observe(105));
+        config.rms_full_deg = 0.1;
+        config.rms_min_deg = 0.3;
+        config.rms_limit_deg = 0.5;
         ASSERT_TRUE(manager.configure(config));
-        EXPECT_EQ(manager.current(100'000'000), nullptr);
-        const auto updated = observe(110);
-        ASSERT_TRUE(updated);
-        EXPECT_DOUBLE_EQ(updated->span_ms, 0.0);
-        const double target = updated->target_hz;
-        manager.reset();
-        const auto restarted = observe(100);
-        ASSERT_TRUE(restarted);
-        EXPECT_DOUBLE_EQ(restarted->span_ms, 0.0);
-        EXPECT_DOUBLE_EQ(restarted->target_hz, target);
+        const auto* value = manager.current(100'000'000);
+        ASSERT_TRUE(value);
+        EXPECT_DOUBLE_EQ(value->span_ms, 5.0);
+        EXPECT_EQ(
+            fire_block_reason(true, true, true, value, config.rms_limit_deg, "waiting"), nullptr
+        );
+
+        config.statistics_window_ms = 60.0;
+        ASSERT_TRUE(manager.configure(config));
+        EXPECT_FALSE(manager.has_sample());
+        ASSERT_TRUE(observe(110));
+        config.feedback_timeout_ms = 60.0;
+        ASSERT_TRUE(manager.configure(config));
+        EXPECT_FALSE(manager.has_sample());
     }
 
-    TEST_F(AccuracyTest, ramps_on_fresh_feedback_and_caps_immediately) {
-        constexpr int64_t START_NS = 100'000'000;
-        EXPECT_EQ(manager.feed_rate_hz(START_NS), 0U);
-        for (int ms = 100; ms < 200; ms += 5) {
-            ASSERT_TRUE(observe(ms));
-            EXPECT_EQ(manager.feed_rate_hz(START_NS), 3U);
-        }
-        ASSERT_TRUE(observe(200));
-        EXPECT_EQ(manager.feed_rate_hz(START_NS), 3U);
-        ASSERT_TRUE(observe(205));
-        const auto first_rate = manager.feed_rate_hz(START_NS);
-        EXPECT_GT(first_rate, 3U);
-        EXPECT_LT(first_rate, 20U);
-        EXPECT_EQ(manager.feed_rate_hz(START_NS), first_rate);
-        EXPECT_EQ(manager.feed_rate_hz(0), 0U);
-        EXPECT_EQ(manager.feed_rate_hz(206'000'000), 0U);
-
-        for (int ms = 210; ms <= 800; ms += 5) {
-            ASSERT_TRUE(observe(ms));
-        }
-        EXPECT_EQ(manager.feed_rate_hz(START_NS), 20U);
-        sample.pitch.err = 0.2;
-        ASSERT_TRUE(observe(805));
-        EXPECT_EQ(manager.feed_rate_hz(START_NS), 0U);
+    TEST_F(AccuracyTest, maps_only_the_middle_interval_and_includes_the_limit) {
+        config.rms_full_deg = 0.25;
+        config.rms_min_deg = 0.75;
+        config.rms_limit_deg = 1.0;
+        ASSERT_TRUE(manager.configure(config));
+        AccuracySample stats;
+        stats.window_full = true;
+        const auto rate = [&](double degrees) {
+            stats.rms = degrees * M_PI / 180.0;
+            return manager.feed_rate(stats);
+        };
+        EXPECT_EQ(rate(0.0).requested_hz, 20);
+        EXPECT_EQ(rate(0.25).requested_hz, 20);
+        EXPECT_NEAR(rate(0.5).target_hz, 5.75, 1e-10);
+        EXPECT_EQ(rate(0.5).requested_hz, 6);
+        EXPECT_EQ(rate(0.75).requested_hz, 1);
+        EXPECT_EQ(rate(0.9).requested_hz, 1);
+        EXPECT_EQ(rate(1.0).requested_hz, 1);
+        EXPECT_EQ(fire_block_reason(true, true, true, &stats, 1.0, "waiting"), nullptr);
+        EXPECT_EQ(rate(1.001).requested_hz, 0);
+        EXPECT_EQ(rate(std::numeric_limits<double>::quiet_NaN()).requested_hz, 0);
     }
 
-    TEST_F(AccuracyTest, ramp_uses_only_elapsed_time_after_warmup) {
-        for (const int step_ms: { 5, 10, 17, 40 }) {
-            manager.reset();
-            for (int ms = 100; ms < 230; ms += step_ms) {
-                ASSERT_TRUE(observe(ms));
-            }
-            ASSERT_TRUE(observe(230));
-            // 满窗后共升速 30 ms，起步 3，目标 20，时间常数为 100 ms。
-            EXPECT_EQ(manager.feed_rate_hz(100'000'000), std::lround(20.0 - 17.0 * std::exp(-0.3)));
-        }
-    }
-
-    TEST_F(AccuracyTest, plate_switch_waits_for_feedback_and_retains_only_the_rate) {
-        for (int ms = 100; ms <= 800; ms += 10) {
-            ASSERT_TRUE(observe(ms));
-        }
-        EXPECT_EQ(manager.feed_rate_hz(100'000'000), 20U);
-        EXPECT_EQ(manager.feed_rate_hz(810'000'000), 0U);
-        armor_index = 1;
-        sample.yaw.err = 0.1 * M_PI / 180.0;
-        const auto* switched = observe(810);
-        ASSERT_TRUE(switched);
-        EXPECT_DOUBLE_EQ(switched->span_ms, 0.0);
-        EXPECT_DOUBLE_EQ(switched->yaw_mean, sample.yaw.err);
-        EXPECT_EQ(manager.feed_rate_hz(810'000'000), 16U);
-        ASSERT_TRUE(observe(820));
-        // 两次反馈之间切走又切回同一板位，也要清除旧统计。
+    TEST_F(AccuracyTest, requests_minimum_until_ready_then_applies_new_rates_immediately) {
+        config.statistics_window_ms = 40.0;
+        config.rms_full_deg = 0.2;
+        config.rms_min_deg = 0.8;
+        config.rms_limit_deg = 1.0;
+        config.min_feed_rate_hz = 2;
+        ASSERT_TRUE(manager.configure(config));
+        ASSERT_TRUE(observe(100));
+        const auto request = [&]() {
+            return manager.feed_rate(*manager.current(100'000'000)).requested_hz;
+        };
+        EXPECT_EQ(request(), 2);
+        ASSERT_TRUE(observe(120));
+        EXPECT_EQ(request(), 2);
+        ASSERT_TRUE(observe(140));
+        EXPECT_EQ(request(), 20);
+        config.max_feed_rate_hz = 12;
+        ASSERT_TRUE(manager.configure(config));
+        EXPECT_EQ(request(), 12);
         sample.new_segment = true;
-        sample.yaw.err = 0.0;
-        const auto* returned = observe(830);
-        ASSERT_TRUE(returned);
-        EXPECT_DOUBLE_EQ(returned->rms, 0.0);
-        EXPECT_EQ(manager.feed_rate_hz(830'000'000), 16U);
-        sample.id = "5";
-        ASSERT_TRUE(observe(840));
-        EXPECT_EQ(manager.feed_rate_hz(840'000'000), 3U);
+        ASSERT_TRUE(observe(145));
+        EXPECT_EQ(request(), 2);
+        config.rms_limit_deg = 0.0;
+        ASSERT_TRUE(manager.configure(config));
+        EXPECT_EQ(request(), 0);
     }
 
-    TEST_F(AccuracyTest, drops_rate_when_sample_age_expires_before_receive_timeout) {
+    TEST_F(AccuracyTest, short_window_can_fill_in_one_feedback_interval) {
+        config.statistics_window_ms = 10.0;
+        config.rms_full_deg = 0.2;
+        config.rms_min_deg = 0.8;
+        config.rms_limit_deg = 1.0;
+        ASSERT_TRUE(manager.configure(config));
+        const auto* first = observe(100);
+        ASSERT_TRUE(first);
+        EXPECT_EQ(manager.feed_rate(*first).requested_hz, 1);
+        const auto* full = observe(110);
+        ASSERT_TRUE(full);
+        EXPECT_EQ(manager.feed_rate(*full).requested_hz, 20);
+        sample.pitch.err = M_PI / 180.0 * 0.9;
+        const auto* low = observe(120);
+        ASSERT_TRUE(low);
+        EXPECT_EQ(manager.feed_rate(*low).requested_hz, 1);
+    }
+
+    TEST_F(AccuracyTest, rejects_overlapping_thresholds_and_invalid_rates) {
+        config.rms_limit_deg = 1.0;
+        EXPECT_FALSE(manager.configure(config));
+        config.rms_full_deg = config.rms_min_deg = 0.5;
+        EXPECT_FALSE(manager.configure(config));
+        config.rms_min_deg = 1.0;
+        EXPECT_FALSE(manager.configure(config));
+        config.rms_min_deg = 0.75;
+        config.min_feed_rate_hz = 0;
+        EXPECT_FALSE(manager.configure(config));
+        config.min_feed_rate_hz = 2;
+        config.max_feed_rate_hz = 1;
+        EXPECT_FALSE(manager.configure(config));
+        config.max_feed_rate_hz = 21;
+        EXPECT_FALSE(manager.configure(config));
+    }
+
+    TEST_F(AccuracyTest, rejects_invalid_limits_without_losing_statistics) {
+        ASSERT_TRUE(observe(100));
+        for (double limit: { -1.0, 181.0, std::numeric_limits<double>::quiet_NaN() }) {
+            config.rms_limit_deg = limit;
+            EXPECT_FALSE(manager.configure(config));
+            EXPECT_TRUE(manager.has_sample());
+        }
+    }
+
+    TEST_F(AccuracyTest, expires_when_sample_age_expires_before_receive_timeout) {
         for (int ms = 100; ms <= 200; ms += 10) {
             ASSERT_TRUE(observe(ms));
         }
-        EXPECT_GT(manager.feed_rate_hz(100'000'000), 0U);
         EXPECT_FALSE(manager.expire(AccuracyManager::Time {} + 210ms, 249'999'999));
         EXPECT_TRUE(manager.expire(AccuracyManager::Time {} + 211ms, 250'000'000));
-        EXPECT_EQ(manager.feed_rate_hz(100'000'000), 0U);
     }
 
     TEST_F(AccuracyTest, expires_at_timeout_without_new_feedback) {
@@ -265,8 +368,8 @@ namespace {
         EXPECT_TRUE(manager.expire(AccuracyManager::Time {} + 150ms, 100'000'000));
         const auto fresh = observe(155);
         ASSERT_TRUE(fresh);
-        EXPECT_DOUBLE_EQ(fresh->span_ms, 0.0);
-        EXPECT_FALSE(fresh->ready);
+        EXPECT_EQ(fresh->span_ms, 0.0);
+        EXPECT_DOUBLE_EQ(fresh->rms, 0.0);
     }
 } // namespace
 } // namespace qd::auto_aim

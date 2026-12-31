@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <string>
 
 #include "armor_solver/tracking_monitor.hpp"
@@ -11,37 +12,59 @@
 namespace qd::auto_aim {
 
 struct AccuracyConfig {
-    double half_rate_rms_deg = 0.2;
-    double statistics_window_ms = 100.0;
-    double feedback_timeout_ms = 50.0;
+    double rms_limit_deg = 0.0; // 手动设置的双轴 RMS 放行上限，0 表示仅统计
+    double statistics_window_ms = 40.0;
+    double feedback_timeout_ms = 100.0;
+    double rms_full_deg = 0.0; // 全速区上界
+    double rms_min_deg = 0.0; // 最低速区下界
+    int64_t min_feed_rate_hz = 1;
+    int64_t max_feed_rate_hz = 20;
 };
 
-/** @brief 当前板的时间加权统计，内部角度均为 rad，速度为发/s。 */
+/** @brief 当前板独立期望角与实测角的瞬时误差和时间加权统计，角度均为 rad。 */
 struct AccuracySample {
     double distance_m = 0.0;
     double yaw_err = 0.0;
     double pitch_err = 0.0;
-    double yaw_mean = 0.0;
-    double pitch_mean = 0.0;
-    double rms = 0.0;
-    double bias = 0.0;
-    double jitter = 0.0;
-    double target_hz = 0.0;
-    bool ready = false;
-    double span_ms = 0.0;
+    double yaw_mean = std::numeric_limits<double>::quiet_NaN();
+    double pitch_mean = std::numeric_limits<double>::quiet_NaN();
+    double rms = std::numeric_limits<double>::quiet_NaN();
+    double bias = std::numeric_limits<double>::quiet_NaN();
+    double jitter = std::numeric_limits<double>::quiet_NaN();
+    double span_ms = std::numeric_limits<double>::quiet_NaN();
+    bool window_full = false; // 仅用于调速，首个样本即可参与 RMS 放行判断
+
+    /**
+     * @brief 检查双轴 RMS 是否在允许范围内。
+     * @param rms_limit_deg 手动设置的放行上限，度，0 表示仅统计。
+     * @return 上限有效且统计值未超限时为 true。
+     */
+    bool within_limit(double rms_limit_deg) const;
 };
 
-/** @brief 用同一块板的双轴 RMS 限制请求速度，仅对升速做平滑。 */
+struct FeedRate {
+    double target_hz = std::numeric_limits<double>::quiet_NaN();
+    uint8_t requested_hz = 0;
+};
+
+/** @brief 按连续选板区间统计双轴误差，供开火判断与跟踪诊断使用。 */
 class AccuracyManager {
 public:
     using Time = std::chrono::steady_clock::time_point;
 
     /**
-     * @brief 更新误差尺度和统计时长，参数变化时清空窗口及升速状态。
-     * @param config 半速误差单位为度，时长单位为 ms。
+     * @brief 校验误差与速度范围，仅修改阈值或速度时保留窗口。
+     * @param config 角度单位为度，时长单位为 ms，拨弹速度为整数发/s。
      * @return 配置合法时返回 true，非法配置不生效。
      */
     bool configure(const AccuracyConfig& config);
+
+    /**
+     * @brief 按当前配置将已放行的双轴 RMS 映射为拨弹速度。
+     * @param sample 当前板的有效统计，角度单位为 rad。
+     * @return 浮点目标和整数请求，窗口未建立时只请求最低速度。
+     */
+    FeedRate feed_rate(const AccuracySample& sample) const;
 
     /** @brief 丢弃历史样本，保留当前配置。 */
     void reset();
@@ -55,7 +78,7 @@ public:
     bool observe(const TrackingMonitor::Result& sample);
 
     /**
-     * @brief 获取与当前连续选板区间匹配的最近一次判定。
+     * @brief 获取与当前连续选板区间匹配的最新统计。
      * @param armor_start_ns 最近一次切板或重新建立规划的 ROS 时间，ns。
      * @return 内部只读数据，尚未收到本段反馈时为空。
      * @note 使用前先检查 expire，返回值仅在下一次更新前有效。
@@ -71,14 +94,6 @@ public:
     bool expire(Time now, int64_t ros_now_ns);
 
     /**
-     * @brief 读取当前板的整数请求速度，重复读取不会累计升速。
-     * @param armor_start_ns 当前规划连续选中这块板的起始 ROS 时间，单位 ns。
-     * @return 整数发/s，范围 0～20，反馈尚未跟上切板时返回 0。
-     * @note 每次发指令前先调用 expire，规划中断时须重置统计。
-     */
-    uint8_t feed_rate_hz(int64_t armor_start_ns) const;
-
-    /**
      * @brief 检查是否已有匹配样本。
      * @return 窗口内存在有效样本时返回 true。
      */
@@ -92,8 +107,6 @@ private:
         double yaw;
         double pitch;
     };
-    /** @brief 切板时只清除统计量，保留同目标的升速进度。 */
-    void clear_window();
 
     /**
      * @brief 按右端点样本积分，裁剪窗口时使用负的时间增量。
@@ -111,7 +124,6 @@ private:
     double yaw_sum_ = 0.0;
     double pitch_sum_ = 0.0;
     double squared_sum_ = 0.0;
-    double rate_hz_ = 0.0;
     Time last_received_ {};
 };
 

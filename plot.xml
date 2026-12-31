@@ -21,10 +21,13 @@
       </DockArea>
      </DockSplitter>
      <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
-      <DockArea name="调速窗口双轴误差 (°)">
+      <DockArea name="双轴误差与 RMS 阈值 (°)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
         <curve color="#2ca02c" name="/armor_solver/debug/rms"/>
+        <curve color="#17becf" name="/armor_solver/debug/rms_full"/>
+        <curve color="#9467bd" name="/armor_solver/debug/rms_min"/>
+        <curve color="#d62728" name="/armor_solver/debug/rms_limit"/>
         <curve color="#1f77b4" name="/armor_solver/debug/bias"/>
         <curve color="#ff7f0e" name="/armor_solver/debug/jitter"/>
        </plot>
@@ -34,7 +37,6 @@
         <limitY/>
         <curve color="#9467bd" name="/armor_solver/debug/feed_target"/>
         <curve color="#1f77b4" name="/armor_solver/debug/feed_req"/>
-        <curve color="#d62728" name="/armor_solver/debug/feed_max"/>
         <curve color="#2ca02c" name="/armor_solver/debug/feed"/>
        </plot>
       </DockArea>
@@ -103,24 +105,34 @@
   <Tab tab_name="热量与弹道" containers="1">
    <Container>
     <DockSplitter count="2" sizes="0.5;0.5" orientation="|">
-     <DockSplitter count="3" sizes="0.333333;0.333334;0.333333" orientation="-">
-      <DockArea name="热量与上限">
+     <DockSplitter count="4" sizes="0.28;0.22;0.22;0.28" orientation="-">
+      <DockArea name="热量、放行边界与上限">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
         <curve color="#1f77b4" name="/armor_solver/debug/heat"/>
+        <curve color="#ff7f0e" name="/armor_solver/debug/heat_boundary"/>
         <curve color="#d62728" name="/armor_solver/debug/heat_max"/>
        </plot>
       </DockArea>
-      <DockArea name="热量状态码">
+      <DockArea name="热量状态码（2 余量不足）">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
         <curve color="#9467bd" name="/armor_solver/debug/heat_state"/>
        </plot>
       </DockArea>
+      <DockArea name="热量数据年龄 (ms)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/debug/heat_age_ms"/>
+       </plot>
+      </DockArea>
       <DockArea name="跟踪与开火建议">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
-        <curve color="#1f77b4" name="/armor_solver/debug/tracking"/>
+        <curve color="#7f7f7f" name="/armor_solver/debug/tracking"/>
+        <curve color="#1f77b4" name="/armor_solver/debug/mpc_fire"/>
+        <curve color="#9467bd" name="/armor_solver/debug/rms_fire"/>
+        <curve color="#ff7f0e" name="/armor_solver/debug/heat_fire"/>
         <curve color="#2ca02c" name="/armor_solver/debug/fire"/>
        </plot>
       </DockArea>
