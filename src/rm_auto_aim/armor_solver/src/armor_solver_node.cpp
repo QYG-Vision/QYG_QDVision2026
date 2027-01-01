@@ -1126,8 +1126,11 @@ void ArmorSolverNode::declare_bounded(const char* name, double value, double low
 void ArmorSolverNode::init_fire_monitor() {
     declare_bounded("fire_ctrl_conf.feedback_timeout_ms", 20.0, 1.0, 100.0);
     declare_bounded("fire_ctrl_conf.target_timeout_ms", 100.0, 1.0, 1000.0);
-    declare_parameter("fire_ctrl_conf.min_feed_rate_hz", 0);
-    declare_parameter("fire_ctrl_conf.max_feed_rate_hz", 20);
+    const FeedRateConfig defaults;
+    declare_bounded("fire_ctrl_conf.full_facing_deg", defaults.full_facing_deg, 0.0, 90.0);
+    declare_bounded("fire_ctrl_conf.low_facing_deg", defaults.low_facing_deg, 0.0, 90.0);
+    declare_parameter("fire_ctrl_conf.min_feed_rate_hz", defaults.min_feed_rate_hz);
+    declare_parameter("fire_ctrl_conf.max_feed_rate_hz", defaults.max_feed_rate_hz);
     debug_pub_ = create_publisher<rm_interfaces::msg::SolverDebug>(
         "armor_solver/debug", rclcpp::SensorDataQoS()
     );
@@ -1169,6 +1172,7 @@ void ArmorSolverNode::refresh_heat_monitor() {
 void ArmorSolverNode::check_fire_advice(rm_interfaces::msg::GimbalCmd& cmd) {
     const auto params = get_parameters(
         { "fire_ctrl_conf.feedback_timeout_ms", "fire_ctrl_conf.target_timeout_ms",
+          "fire_ctrl_conf.full_facing_deg", "fire_ctrl_conf.low_facing_deg",
           "fire_ctrl_conf.min_feed_rate_hz", "fire_ctrl_conf.max_feed_rate_hz" }
     );
     const auto decision_stamp = now();
@@ -1203,8 +1207,11 @@ void ArmorSolverNode::check_fire_advice(rm_interfaces::msg::GimbalCmd& cmd) {
             blocked = "waiting_plate_feedback";
         }
     }
+    const FeedRateConfig feed {
+        params[2].as_double(), params[3].as_double(), params[4].as_int(), params[5].as_int()
+    };
     const auto decision = evaluate_fire(
-        blocked, sample, params[0].as_double(), heat_status, params[2].as_int(), params[3].as_int()
+        blocked, sample, params[0].as_double(), heat_status, mpc.future_facing_rad, feed
     );
     cmd.fire_advice = decision.reason == nullptr;
     cmd.feed_rate_hz = decision.feed_hz;

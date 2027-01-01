@@ -41,7 +41,7 @@
 | `yaw_tolerance`、`pitch_tolerance` | 对齐时刻两轴允许的误差幅值，度 |
 | `tolerance_ratio` | 两轴绝对误差除以各自容差，取大值。严格小于 1 通过 |
 | `sample_age_ms` | 从反馈采样至本次决策的时间，ms |
-| `future_facing` | 含提交后执行延迟的同板到达面对角，度。当前仅用于调试 |
+| `future_facing` | 含提交后执行延迟的同板到达面对角，度。调速取其绝对值 |
 | `plate`、`distance` | MPC 参考板号和本轮三维距离，m |
 | `heat_fire`、`feed` | 热量许可与最终请求速度，发/s |
 
@@ -52,22 +52,22 @@
 | `waiting_aim_feedback`、`waiting_feedback`、`feedback_timeout` | 检查自瞄模式、反馈时间戳和时效 |
 | `plate_mismatch`、`waiting_plate_feedback` | 规划板和评价板不一致，或当前段尚无有效反馈 |
 | `yaw_error`、`pitch_error` | 对应轴的绝对误差达到或超过容差 |
-| `feed_invalid` | 检查拨弹上下限及顺序 |
+| `feed_invalid` | 检查角度边界和拨弹上下限及顺序 |
+| `invalid_facing` | 同板未来位置或面对角无效，撤销建议并请求零速 |
 | `normal` | 许可通过，仍需分别看速度请求和电控执行 |
 
 ### 哨兵实时容差
 
 * 参考[吉大的动态容差实现](https://github.com/Fskaaaaaaaa/jlu_vision_26/blob/0dff17cf0e88afa4d69c6e230c3f8bb69f1cf707/src/auto_aim/armor_tracker/src/fire_controller.cpp#L20-L89)。
   `fire_ctrl_conf` 下的 `norm_dispersion_yaw_degree`、`norm_dispersion_pitch_degree`
-  初值均为 0.5°。这两个值须按本车散布标定。两轴 `min_fire_thres_*_degree` 初值各 0.1°。
-  这四项随解算器初始化读取，修改后重启节点。
+  初值均为 0.5°，按本车散布标定，修改后重启节点。
 * 评价板取 `exp_yaw/exp_pitch` 对应的预测到达板。取水平距离 D、板面与该板视线的夹角 θ，
   在板面半宽和半高中分别扣除 Dσ_y/cosθ 和 Dσ_p，散布角 σ 使用弧度。
   水平反解左右边缘，竖直使用与中心一致的弹道模型反解上下边缘。分别取两边较小的绝对角差，
   手动补偿只修正期望中心。1 号和双板平衡步兵使用 230×127 mm，基地及前哨站使用
   135×100 mm，普通小板使用 135×125 mm。
-* 每轴单独取角度下限。若任一散布严格大于对应半尺寸，两轴同时回到各自下限。
-  这时仅表示中心误差很小，不能据此推断落点分布。无效姿态、背面、无有效弹速或弹道失败仍阻止许可。
+* 使用实际剩余容差，不再设置角度下限。任一轴剩余半尺寸或反解角差小于等于零，
+  即使实际角差为零，也不放行。无效姿态、背面、无有效弹速或弹道失败仍阻止许可。
 * `track.yaw` 和 `track.pitch` 中 `ref` 为独立期望角，`mpc_ref` 为含额外前移的 MPC 参考，
   `plan` 为规划结果，`actual` 为反馈。用于许可的 `err = ref − actual`，yaw 取最短角差，
   pitch 向下为正。`plan_err` 和 `track_err` 仅用于诊断。
@@ -151,15 +151,28 @@ PC 提交后的三项配置以毫秒为单位，初值 0 表示待测。修改�
 | `solver.mcu_to_motor_ms` | 电控解析到拨弹电机实际开始响应 |
 | `solver.motor_to_exit_ms` | 电机开始响应到出膛 |
 
-三项之和只影响 `future_facing`。由同一图像状态出发，加图像年龄、`predict2send_delay`、
+三项之和影响 `future_facing` 及对应的拨弹请求。由同一图像状态出发，加图像年龄、`predict2send_delay`、
 三段执行延迟，再迭代飞行时间。独立评价角、当前容差、MPC 参考时间戳保持原有时间基准。
 
 ### 拨弹速度与热量控制
 
-`fire_ctrl_conf.min_feed_rate_hz` 与 `max_feed_rate_hz` 可在线调整，应满足
-`0 ≤ 下限 ≤ 上限 ≤ 20`，单位为整数发/s。当前许可通过时取下限，上限仅用于区间校验。
-默认下限为 0，方便在回放或断开执行机构时检查许可，串口协议约定 0 表示请求零速。
-还未接入面对角调速。
+在 `fire_ctrl_conf` 下在线调整四项参数。角度满足
+`0 ≤ full_facing_deg < low_facing_deg ≤ 90`，速度满足
+`0 ≤ min_feed_rate_hz ≤ max_feed_rate_hz ≤ 20`，单位分别为度和整数发/s。
+
+默认满速角 20°，低速角 45°，频率 0～20 Hz。进入和离开使用同一条对称曲线。
+将当前请求对应的同板未来面对角和边界统一换算成弧度，按投影面积归一化。
+
+```text
+u = clamp((cos(facing) - cos(low)) / (cos(full) - cos(low)), 0, 1)
+feed = round(min_hz + (max_hz - min_hz) * u)
+```
+
+例如，许可通过时，默认配置下 ±20° 均为 20 Hz，±35° 均为 10 Hz，±45° 均为 0 Hz。
+当频率请求舍入为 0 时许可仍可为真，电控应保持零速。撤销许可时请求始终为零。
+**下限为 0 仍会在正对时请求上限。只观察许可时，上下限均设为 0。**
+低速角只控制调速曲线，不触发切板。用同一条 `/armor_solver/debug` 消息里的
+`future_facing`、`feed` 和 `fire` 对照预测和请求。
 
 热量保护逐条检查指令，直接采用裁判系统反馈。在线有效时，放行条件为
 `heat ≤ heat_max − reserve_heat − 10`，其中 10 是下一发的规则热量。
@@ -169,7 +182,7 @@ PC 提交后的三项配置以毫秒为单位，初值 0 表示待测。修改�
 | 状态 | 处理 |
 | --- | --- |
 | 0 UNINITIALIZED | 未收到电控反馈，停火，`heat_wait` |
-| 1 NORMAL | 余量充足，保留误差侧请求 |
+| 1 NORMAL | 余量充足，按未来面对角请求频率 |
 | 2 LIMIT | 余量不足，停火，`heat_limit` |
 | 3 OVERHEAT | 当前热量超过官方上限，停火，`overheat` |
 | 4 STALE | 电控断流或在线热量过期，停火，`heat_stale` |

@@ -313,7 +313,7 @@ namespace {
             const auto sample = monitor.fire_sample(
                 result, ms * 1'000'000LL, origin + std::chrono::milliseconds(ms)
             );
-            return evaluate_fire(nullptr, sample, 20.0, HeatStatus::NORMAL, 0, 20);
+            return evaluate_fire(nullptr, sample, 20.0, HeatStatus::NORMAL, 0.0, {});
         };
         cmd.yaw = 0.3; // 云台贴合独立评价角，偏离规划角，不影响实时容差。
         plan(100, 0);
@@ -322,10 +322,12 @@ namespace {
         const auto a = monitor.next();
         ASSERT_TRUE(a);
         EXPECT_EQ(decide(*a, 102).reason, nullptr);
+        EXPECT_EQ(decide(*a, 102).feed_hz, 20);
         plan(104, 1);
         EXPECT_FALSE(decide(*a, 105).tolerance_fire);
         plan(108, 0);
         EXPECT_FALSE(decide(*a, 109).tolerance_fire);
+        EXPECT_EQ(decide(*a, 109).feed_hz, 0);
         feedback.header.stamp = cmd.header.stamp;
         monitor.enqueue(feedback, origin + 109ms);
         const auto resumed = monitor.next();

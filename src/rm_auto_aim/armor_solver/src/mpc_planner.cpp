@@ -66,6 +66,9 @@ void Solver::evaluate_plate(
         ? impact
         : solve_impact_state(initial, base_delay + execution_delay_s_);
     const auto future_point = state_to_armor_pos(future);
+    if (!future_point.allFinite() || future_point.head<2>().norm() < 0.01) {
+        return; // 水平视线未定义，保留无效面对角，禁止误用满速。
+    }
     mpc_debug_.future_facing_rad = reduced_angle(
         future[6] - std::atan2(future_point.y(), future_point.x())
     );

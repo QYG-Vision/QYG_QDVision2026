@@ -29,7 +29,7 @@
       # 同时影响目标预测与指令参考时间戳，监测不回写。图像年龄已逐帧计算，勿重复相加。
       # 不含 PC 提交后的通信、云台响应和弹丸飞行时间。
       predict2send_delay: 0.004
-      # PC 提交后到出膛的三段延迟（毫秒），设为 0 表示待测。仅用于 debug.future_facing。
+      # PC 提交后到出膛的三段延迟（毫秒），设为 0 表示待测。用于未来面对角与拨弹调速。
       # 从同一图像重新预测到达时刻，飞行时间另算。下列三项与散布参数均在重启后生效。
       pc_to_mcu_ms: 0.0       # PC 提交完整帧 → 电控接收并解析
       mcu_to_motor_ms: 0.0    # 电控解析 → 拨弹电机开始实际响应
@@ -62,16 +62,17 @@
           max_acceleration: 100.0   # pitch 角加速度上限，rad/s²
         max_iterations: 10          # 单轴求解最大迭代次数
 
-    # 7. 哨兵瞬时开火建议。前四项沿用吉大配置（度），无额外散布倍率。
+    # 7. 哨兵瞬时许可与拨弹。板面扣除散布后，任一轴余量非正即不放行。
     fire_ctrl_conf:
-      norm_dispersion_yaw_degree: 0.5
-      norm_dispersion_pitch_degree: 0.5
-      min_fire_thres_yaw_degree: 0.1
-      min_fire_thres_pitch_degree: 0.1
-      # 以下四项可在线调。实测前的时效初值，采样或接收年龄过期即撤销。
+      norm_dispersion_yaw_degree: 0.5    # 水平散布标准差，度，重启生效
+      norm_dispersion_pitch_degree: 0.5  # 竖直散布标准差，度，重启生效
+      # 下列参数可在线调。采样或接收年龄过期即撤销。
       feedback_timeout_ms: 20.0
       target_timeout_ms: 100.0
-      # 0 ≤ 下限 ≤ 上限 ≤ 20（整数发/s）。本轮通过时取下限，0 仅观察建议。
+      # 面对角取绝对值，0 ≤ 满速角 < 低速角 ≤ 90。两者之间按投影面积线性插值。
+      full_facing_deg: 20.0
+      low_facing_deg: 45.0
+      # 0 ≤ 下限 ≤ 上限 ≤ 20（整数发/s）。只观察许可时将上下限都设为 0。
       min_feed_rate_hz: 0
       max_feed_rate_hz: 20
 

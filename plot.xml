@@ -4,7 +4,7 @@
   <Tab tab_name="瞄准概览" containers="1">
    <Container>
     <DockSplitter count="2" sizes="0.5;0.5" orientation="|">
-     <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
+     <DockSplitter count="4" sizes="0.2;0.2;0.3;0.3" orientation="-">
       <DockArea name="开火建议（1 为许可）">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
@@ -17,6 +17,18 @@
         <curve color="#7f7f7f" name="/armor_solver/debug/tracking"/>
         <curve color="#9467bd" name="/armor_solver/debug/tolerance_fire"/>
         <curve color="#ff7f0e" name="/armor_solver/debug/heat_fire"/>
+       </plot>
+      </DockArea>
+      <DockArea name="预测板面对角 (°)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/debug/future_facing"/>
+       </plot>
+      </DockArea>
+      <DockArea name="最终拨弹请求 (Hz)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#2ca02c" name="/armor_solver/debug/feed"/>
        </plot>
       </DockArea>
      </DockSplitter>

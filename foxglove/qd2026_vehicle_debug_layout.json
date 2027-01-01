@@ -62,9 +62,19 @@
             "direction": "row",
             "first": {
               "direction": "column",
-              "first": "Plot!qdreserve",
-              "second": "Plot!qdsampleage",
-              "splitPercentage": 50
+              "first": {
+                "direction": "column",
+                "first": "Plot!qdfacing",
+                "second": "Plot!qdfeed",
+                "splitPercentage": 50
+              },
+              "second": {
+                "direction": "column",
+                "first": "Plot!qdreserve",
+                "second": "Plot!qdsampleage",
+                "splitPercentage": 60
+              },
+              "splitPercentage": 55
             },
             "second": {
               "direction": "column",
@@ -414,6 +424,35 @@
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
       "foxglovePanelTitle": "垂直误差分解（°）"
+    },
+    "Plot!qdfacing": {
+      "paths": [
+        { "value": "/armor_solver/debug.future_facing", "label": "面对角", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "left",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "sidebarDimension": 142,
+      "foxglovePanelTitle": "预测板面对角（°）"
+    },
+    "Plot!qdfeed": {
+      "paths": [
+        { "value": "/armor_solver/debug.feed", "label": "请求频率", "color": "#16A085", "enabled": true, "timestampMethod": "headerStamp" }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "left",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "sidebarDimension": 142,
+      "minYValue": "0",
+      "foxglovePanelTitle": "最终拨弹请求（Hz）"
     },
     "Plot!qdreserve": {
       "paths": [

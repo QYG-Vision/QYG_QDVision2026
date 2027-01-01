@@ -35,8 +35,6 @@ Solver::Solver(std::weak_ptr<rclcpp::Node> n): node_(n) {
     };
     fire_config_.norm_dispersion_yaw_degree = fire_param("norm_dispersion_yaw_degree", 0.5);
     fire_config_.norm_dispersion_pitch_degree = fire_param("norm_dispersion_pitch_degree", 0.5);
-    fire_config_.min_fire_thres_yaw_degree = fire_param("min_fire_thres_yaw_degree", 0.1);
-    fire_config_.min_fire_thres_pitch_degree = fire_param("min_fire_thres_pitch_degree", 0.1);
     for (const auto* key: { "solver.pc_to_mcu_ms", "solver.mcu_to_motor_ms",
                             "solver.motor_to_exit_ms" }) {
         const double delay_ms = node->declare_parameter(key, 0.0);

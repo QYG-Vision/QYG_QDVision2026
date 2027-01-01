@@ -59,7 +59,9 @@ TEST_F(SolverMotionSwitches, exposesOnlySupportedPlannerParameters) {
     EXPECT_TRUE(node_->has_parameter("solver.mpc.max_iterations"));
     EXPECT_TRUE(node_->has_parameter("solver.predict2send_delay"));
     EXPECT_TRUE(node_->has_parameter("fire_ctrl_conf.norm_dispersion_yaw_degree"));
-    EXPECT_TRUE(node_->has_parameter("fire_ctrl_conf.min_fire_thres_pitch_degree"));
+    EXPECT_TRUE(node_->has_parameter("fire_ctrl_conf.norm_dispersion_pitch_degree"));
+    EXPECT_FALSE(node_->has_parameter("fire_ctrl_conf.min_fire_thres_yaw_degree"));
+    EXPECT_FALSE(node_->has_parameter("fire_ctrl_conf.min_fire_thres_pitch_degree"));
     for (const auto* name: {
              "solver.mpc.fire_thresh", "solver.mpc.armor_switch_guard_time",
              "solver.shooting_range_width", "solver.shooting_range_height",
@@ -397,6 +399,12 @@ TEST_F(SolverMotionSwitches, execution_delays_shift_only_the_future_facing_angle
     };
     const auto combined = run_with_delays(2.0, 4.0, 6.0);
     EXPECT_GT(combined, original.future_facing_rad);
+    // 延迟只移动未来姿态，在调速区间内应随面对角增大而降速。
+    const FeedRateConfig profile { 10.0, 25.0, 0, 20 };
+    const auto before = profile.request_hz(original.future_facing_rad);
+    const auto after = profile.request_hz(combined);
+    ASSERT_TRUE(before && after);
+    EXPECT_LT(*after, *before);
     EXPECT_NEAR(combined, run_with_delays(12.0, 0.0, 0.0), 1e-10);
 }
 

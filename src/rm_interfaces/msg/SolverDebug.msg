@@ -1,4 +1,4 @@
-# 每次指令决策的快照。无效浮点量为 NaN，角度均为度。
+# /armor_solver/debug 每次指令决策的快照。无效浮点量为 NaN，角度均为度。
 std_msgs/Header header   # 决策时间与目标坐标系，不是云台采样时刻
 string id                # 当前目标编号或类别
 bool tracking            # 已跟踪到目标
@@ -12,8 +12,10 @@ float64 yaw_tolerance    # 同采样时刻水平容差，度
 float64 pitch_tolerance  # 同采样时刻竖直容差，度
 float64 tolerance_ratio  # 两轴绝对误差与容差比值的较大者
 float64 sample_age_ms    # 对齐样本从 IMU 采样到决策的年龄，ms
-float64 future_facing    # 计入提交后执行延迟的同板到达面对角，度，仅用于调试
-uint8 feed               # 最终下发速度，停火时为 0，发/s
+
+# 本次请求使用的未来板姿态，与上方 IMU 对齐的评价时刻分开。
+float64 future_facing    # 同板预测到达面对角，度，取绝对值后按投影面积调速
+uint8 feed               # 实际请求，整数发/s。许可撤销时为 0，许可通过也可为 0
 
 float64 heat             # 裁判反馈热量
 float64 heat_max         # 裁判热量上限

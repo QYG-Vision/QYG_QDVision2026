@@ -22,12 +22,25 @@ struct FireTolerance {
     }
 };
 
-/** @brief 与吉大 fire_ctrl_conf 同名同单位的四个角度参数。 */
+/** @brief 两轴散布角标准差，单位为度。 */
 struct FireToleranceConfig {
     double norm_dispersion_yaw_degree = 0.5;
     double norm_dispersion_pitch_degree = 0.5;
-    double min_fire_thres_yaw_degree = 0.1;
-    double min_fire_thres_pitch_degree = 0.1;
+};
+
+/** @brief 对称投影面积映射。角度为面对角绝对值，频率为协议整数发/s。 */
+struct FeedRateConfig {
+    double full_facing_deg = 20.0;
+    double low_facing_deg = 45.0;
+    int64_t min_feed_rate_hz = 0;
+    int64_t max_feed_rate_hz = 20;
+
+    /**
+     * @brief 按同板未来姿态计算许可期间的拨弹请求，不区分旋转方向。
+     * @param future_facing_rad 预测到达时刻的板面与视线夹角，rad。
+     * @return 四舍五入后的请求，0 是有效速度。配置或预测无效时返回空值。
+     */
+    std::optional<uint8_t> request_hz(double future_facing_rad) const;
 };
 
 /** @brief 评价板在预测到达时刻的位置、方向和未经手动修正的中心仰角，单位 m 和 rad。 */
@@ -55,9 +68,9 @@ PlateSize plate_size(std::string_view id, int count);
  * @brief 从同一块板的左右边缘和上下弹道反解双轴容差。
  * @param plate 与 exp 评价角对应的板，使用水平距离计算散布。
  * @param size 装甲板有效宽高，m。
- * @param config 散布标准差和最小容差，度。
+ * @param config 水平及竖直散布标准差，度。
  * @param pitch_at 与中心使用同一弹道模型，输入绝对高度 m，返回未加手动补偿的仰角 rad。
- * @return 原版余量不足时两轴同时取下限。无效输入或无有效弹道时返回无效容差。
+ * @return 任一轴剩余半尺寸非正、输入无效或边缘无弹道解时返回无效容差。
  */
 FireTolerance calculate_fire_tolerance(
     const ImpactPlate& plate,
@@ -89,8 +102,8 @@ struct FireDecision {
  * @param sample 最新对齐反馈，无样本时为空。
  * @param max_age_ms 采样和接收年龄的共同上限，ms。
  * @param heat 本轮热量状态。
- * @param min_hz 许可期间的固定请求，后续用作映射下限。
- * @param max_hz 协议请求上限，当前只校验区间。
+ * @param future_facing_rad 当前指令所选板在未来到达时的面对角，rad。
+ * @param feed 频率上下限和投影面积的角度区间。
  * @return 决策快照，任一条件失败均请求零速。
  */
 FireDecision evaluate_fire(
@@ -98,7 +111,7 @@ FireDecision evaluate_fire(
     const std::optional<FireSample>& sample,
     double max_age_ms,
     HeatStatus heat,
-    int64_t min_hz,
-    int64_t max_hz
+    double future_facing_rad,
+    const FeedRateConfig& feed
 );
 } // namespace qd::auto_aim
