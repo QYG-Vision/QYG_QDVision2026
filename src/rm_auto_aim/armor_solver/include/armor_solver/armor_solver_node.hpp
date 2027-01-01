@@ -44,11 +44,11 @@
 #include <thread>
 #include <vector>
 // project
-#include "armor_solver/accuracy_manager.hpp"
 #include "armor_solver/armor_solver.hpp"
 #include "armor_solver/armor_tracker.hpp"
 // #include "armor_solver/solveYawPnP.hpp"
 #include "armor_solver/armor_yaw_solver.hpp"
+#include "armor_solver/fire_tolerance.hpp"
 #include "armor_solver/heat_manager.hpp"
 #include "armor_solver/tracking_monitor.hpp"
 #include "armor_solver/vision_delay_monitor.hpp"
@@ -173,22 +173,15 @@ private:
      * @param high 最大允许值。
      */
     void declare_bounded(const char* name, double value, double low, double high);
-    /** @brief 声明全局瞄准误差参数、跟踪曲线话题和断流检查定时器。 */
-    void init_accuracy_monitor();
-    /** @brief 刷新双轴 RMS 参数并清除超时样本。 */
-    void refresh_accuracy_monitor();
-    /** @brief 在状态锁内清除对齐历史、待处理反馈和误差统计。 */
+    /** @brief 声明实时许可参数和决策快照话题。 */
+    void init_fire_monitor();
+    /** @brief 在状态锁内清除参考历史、待处理反馈和最近对齐样本。 */
     void reset_tracking_monitor();
-    /** @brief 在状态锁内对齐反馈，发布跟踪曲线并更新 RMS。 */
+    /** @brief 在状态锁内消费全部就绪反馈，只保留最后一个瞬时样本。 */
     void publish_aligned_feedback();
 
-    AccuracyManager accuracy_manager_;
-    AccuracyConfig accuracy_config_;
-    bool accuracy_active_ = false;
-    bool accuracy_debug_ = false;
-    bool control_feed_rate_ = false;
-    const char* accuracy_status_ = "no_reference";
-    rclcpp::TimerBase::SharedPtr accuracy_timer_;
+    std::optional<TrackingMonitor::Result> latest_feedback_;
+    bool aim_mode_ = false;
     rclcpp::Publisher<rm_interfaces::msg::TrackingDebug>::SharedPtr track_pub_;
 
     /** @brief 初始化热量保护参数和刷新定时器。 */
@@ -196,7 +189,7 @@ private:
     /** @brief 刷新热量余量和反馈超时参数。 */
     void refresh_heat_monitor();
     /**
-     * @brief 汇总规划、当前板的双轴 RMS 和热量许可并发布决策快照。
+     * @brief 汇总当前板的瞬时容差判据与热量许可并发布决策快照。
      * @param cmd 待发布指令，未放行时撤销开火建议并将拨弹速度置零。
      * @note 持有解算状态锁并处理完本次就绪反馈后调用。
      */

@@ -6,4 +6,3 @@ float64 actual      # 实测角
 float64 plan_err    # MPC 参考减规划
 float64 track_err   # 规划减实测
 float64 err         # 总误差，独立评价角减实测
-float64 rmse        # 近一秒总误差的均方根

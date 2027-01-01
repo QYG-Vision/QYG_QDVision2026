@@ -2,7 +2,7 @@
 
 ## 装甲板 V2 TinyMPC
 
-规划器使用与同济实现一致的双积分模型、10 ms 步长和 100 点参考窗口，yaw、pitch 分轴运行 TinyMPC，并输出窗口中点的绝对角度、角速度和角加速度。规划器用参考轨迹首点初始化。MPC 按规划误差和切板保护给出开火建议，误差系统按对齐后的实测姿态请求拨弹速度，热量模块只决定是否允许开火。
+规划器使用与同济实现一致的双积分模型、10 ms 步长和 100 点参考窗口，yaw、pitch 分轴运行 TinyMPC，并输出窗口中点的绝对角度、角速度和角加速度。规划器用参考轨迹首点初始化。哨兵的开火建议由节点统一计算。MPC 负责运动参考，当前板的实测姿态和动态容差决定是否对准，热量和数据有效性独立检查。
 
 参数位于 [armor_solver_params.yaml](../../rm_bringup/config/node_params/armor_solver_params.yaml)。修改 MPC 配置后重启节点。
 
@@ -17,7 +17,7 @@
 
 | 话题 | 消息类型 | 对应时刻 | 重点观察 |
 | --- | --- | --- | --- |
-| `/armor_solver/debug` | `SolverDebug` | 指令决策 | 双轴 RMS、持续偏差、波动、拨弹、热量、弹道 |
+| `/armor_solver/debug` | `SolverDebug` | 指令决策 | 最终许可、未放行原因、瞬时误差与容差、热量、弹道 |
 | `/armor_solver/track` | `TrackingDebug` | 姿态反馈采样 | 同一时刻的独立期望、MPC 参考、规划、实测和误差分解 |
 | `/armor_solver/ekf` | `EkfDebug` | 图像采样 | 每块已采用板的观测、预测、新息及整车后验 |
 | `/armor_solver/vision_delay` | `VisionDelay` | 原始图像时间戳 | 每个取出帧的视觉处理耗时，独立于串口 |
@@ -30,42 +30,53 @@
 
 ### 综合调试
 
-一条 `debug` 记录一次决策，角度与 RMS 取当前连续选板区间内最近的有效对齐反馈。
-同一反馈可供多次决策使用。要按反馈样本统计误差，应使用 `track`。
-画面中没有有效浮点数据时用 NaN 留空，以区分无数据和真实的零值。
+先看 `/armor_solver/debug.fire`，它与节点发出的 `cmd_gimbal.fire_advice` 一致。
+如果是 false，查看 `reason`。超差、数据过期、热量受限都会撤销建议。
+`tolerance_fire` 只表示当前板和姿态有效、误差在容差内。它可以在热量阻止放行时保持 true。
+建议与拨弹请求独立编码，收到建议不代表电控已经执行。
 
-| 问题 | 同屏对照的字段 | 读法 |
-| --- | --- | --- |
-| 目标是否发生变化 | `id`、`tracking`、`plate`、`distance` | 板位未知为 −1。距离单位 m，有对齐样本时取插值距离，否则用本轮预测距离 |
-| 是否一直偏向一侧 | `yaw_err`、`yaw_mean`、`pitch_err`、`pitch_mean` | 对比瞬时误差和窗口内有符号均值 |
-| 偏差还是波动 | `rms`、`bias`、`jitter`、`rms_span_ms` | 双轴角度单位为度，统计时长为 ms，首个样本的时长为 0 |
-| 对应多少毫米 | `yaw_mm`、`pitch_mm`、`distance` | 每轴按 1000 × 距离(m) × tan(该轴角差) 投影，角差绝对值达到 90° 时留空 |
-| 为什么降速 | `rms_full`、`rms_min`、`rms_limit`、`feed_target`、`feed_req`、`feed` | 对照三条阈值线，依次查看浮点目标、整数请求和最终速度，单位发/s |
-| 为什么没开火 | `mpc_fire`、`rms_fire`、`heat_fire`、`fire`、`reason` | 依次查看规划建议、误差放行、热量放行、最终建议和首个拦截原因 |
-| 热量还有多少余量 | `heat`、`heat_boundary`、`heat_max`、`heat_state`、`heat_age_ms` | 对照当前热量、放行边界和官方上限，检查状态与数据年龄 |
-| 补偿是否合理 | `bullet_speed`、`ballistic`、`offset` | 本轮使用的弹速(m/s)、弹道仰角增量和手动 pitch 补偿(°，向上为正) |
+| 观察量 | 含义 |
+| --- | --- |
+| `yaw_err`、`pitch_err` | 同一 IMU 采样时刻的独立期望角减实测角，度 |
+| `yaw_tolerance`、`pitch_tolerance` | 对齐时刻两轴允许的误差幅值，度 |
+| `tolerance_ratio` | 两轴绝对误差除以各自容差，取大值。严格小于 1 通过 |
+| `sample_age_ms` | 从反馈采样至本次决策的时间，ms |
+| `future_facing` | 含提交后执行延迟的同板到达面对角，度。当前仅用于调试 |
+| `plate`、`distance` | MPC 参考板号和本轮三维距离，m |
+| `heat_fire`、`feed` | 热量许可与最终请求速度，发/s |
 
-`reason` 按决策顺序给出一个原因。失去目标为 `no_target`，规划无效为 `plan_failed`，
-规划器未建议开火为 `mpc_hold`。随后检查误差和热量，放行时为 `normal`。
-没有有效样本时可见 `no_reference`、`waiting_feedback` 或 `feedback_timeout`。
-`rms_limit_unset` 表示仅统计，`rms_error` 表示超出放行范围。
+| 首个未通过原因 | 排查位置 |
+| --- | --- |
+| `no_target`、`target_unobserved`、`target_timeout` | 无目标、跟踪器暂丢、图像过期 |
+| `plan_failed`、`invalid_tolerance` | 检查规划状态、弹速、板型、板面朝向和弹道 |
+| `waiting_aim_feedback`、`waiting_feedback`、`feedback_timeout` | 检查自瞄模式、反馈时间戳和时效 |
+| `plate_mismatch`、`waiting_plate_feedback` | 规划板和评价板不一致，或当前段尚无有效反馈 |
+| `yaw_error`、`pitch_error` | 对应轴的绝对误差达到或超过容差 |
+| `feed_invalid` | 检查拨弹上下限及顺序 |
+| `normal` | 许可通过，仍需分别看速度请求和电控执行 |
 
-### 云台跟随和双轴 RMS
+### 哨兵实时容差
 
-* `track.yaw`、`track.pitch` 的 `ref` 为独立期望角，对应 `cmd_gimbal.exp_yaw/exp_pitch`。
-  它保留图像年龄、预计发送耗时、飞行时间、弹道和手动角度修正。只有 `mpc_ref` 包含额外前移。
-  `plan` 为 MPC 输出，`actual` 为电控反馈。Yaw 取最短角差，Pitch 向下为正。
-* `plan_err = mpc_ref − plan`，`track_err = plan − actual`，`err = ref − actual`。
-  两条参考不同时，前两项之和不再等于 `err`。`track` 中的 `rmse` 保留近一秒的单轴等权诊断。
-* 使用同一目标、同一坐标系内连续有效的规划。按指令参考时刻插值，不外推，不跨板插值。
-  规划间隔超过 20 ms、时间倒退、失效或更换目标时重置。最多暂存 64 条领先最新规划不超过 20 ms 的反馈。
-  无效姿态、使用接收时间代替采样时间、重复或乱序的反馈不产生跟踪样本。
-* `debug.rms` 使用调速窗口 `statistics_window_ms`。每次反馈代表从上次采样到本次的区间，
-  只累计与窗口 (t − W, t] 重叠的时长。首个样本暂用瞬时误差。毫米投影只供观察。
-* `bias = hypot(yaw_mean, pitch_mean)`，`jitter` 是减去两轴各自均值后的合成 RMS。
-  `rms² = bias² + jitter²`。固定偏差和正负等幅波动只要 RMS 相同，速度目标就相同。
-* `feedback_timeout_ms` 同时限制反馈采样年龄与接收间隔。`accuracy_manager.debug` 仅控制
-  综合页显示，已启用的调速无需订阅调试话题。参数约每 50 ms 检查一次。
+* 参考[吉大的动态容差实现](https://github.com/Fskaaaaaaaa/jlu_vision_26/blob/0dff17cf0e88afa4d69c6e230c3f8bb69f1cf707/src/auto_aim/armor_tracker/src/fire_controller.cpp#L20-L89)。
+  `fire_ctrl_conf` 下的 `norm_dispersion_yaw_degree`、`norm_dispersion_pitch_degree`
+  初值均为 0.5°。这两个值须按本车散布标定。两轴 `min_fire_thres_*_degree` 初值各 0.1°。
+  这四项随解算器初始化读取，修改后重启节点。
+* 评价板取 `exp_yaw/exp_pitch` 对应的预测到达板。取水平距离 D、板面与该板视线的夹角 θ，
+  在板面半宽和半高中分别扣除 Dσ_y/cosθ 和 Dσ_p，散布角 σ 使用弧度。
+  水平反解左右边缘，竖直使用与中心一致的弹道模型反解上下边缘。分别取两边较小的绝对角差，
+  手动补偿只修正期望中心。1 号和双板平衡步兵使用 230×127 mm，基地及前哨站使用
+  135×100 mm，普通小板使用 135×125 mm。
+* 每轴单独取角度下限。若任一散布严格大于对应半尺寸，两轴同时回到各自下限。
+  这时仅表示中心误差很小，不能据此推断落点分布。无效姿态、背面、无有效弹速或弹道失败仍阻止许可。
+* `track.yaw` 和 `track.pitch` 中 `ref` 为独立期望角，`mpc_ref` 为含额外前移的 MPC 参考，
+  `plan` 为规划结果，`actual` 为反馈。用于许可的 `err = ref − actual`，yaw 取最短角差，
+  pitch 向下为正。`plan_err` 和 `track_err` 仅用于诊断。
+* 按 IMU 采样时间对同一板段的两端参考角、两轴容差插值。无外推，规划间隔超过 20 ms、
+  坐标系或目标变化时清空。切板、容差失效再恢复时只接受新段反馈，首个有效样本即可重新判断。
+  回退时间戳、重复及乱序反馈不刷新许可。计算不依赖调试订阅。
+* `fire_ctrl_conf.feedback_timeout_ms` 默认 20 ms，同时限制 IMU 采样年龄与本机接收年龄。
+  `target_timeout_ms` 默认 100 ms，限制图像年龄。均为试验初值，按本车日志验证，可在线改动。
+  暂时丢失时保留可用的运动参考并撤销开火许可。
 
 ### EKF 观测
 
@@ -132,26 +143,23 @@ TF 失败时保留已执行的耗时，`complete=false`、`vision=NaN`，不更�
 更新 `TrackingAxis` 和 `SolverDebug` 后，先编译 `rm_interfaces`，再同步重编译
 使用这些接口的节点并重新导入调试布局。串口协议保持不变。
 
+PC 提交后的三项配置以毫秒为单位，初值 0 表示待测。修改后重启解算器。
+
+| 参数 | 起止事件 |
+| --- | --- |
+| `solver.pc_to_mcu_ms` | PC 串口提交到电控收到并解析 |
+| `solver.mcu_to_motor_ms` | 电控解析到拨弹电机实际开始响应 |
+| `solver.motor_to_exit_ms` | 电机开始响应到出膛 |
+
+三项之和只影响 `future_facing`。由同一图像状态出发，加图像年龄、`predict2send_delay`、
+三段执行延迟，再迭代飞行时间。独立评价角、当前容差、MPC 参考时间戳保持原有时间基准。
+
 ### 拨弹速度与热量控制
 
-哨兵沿用轮腿的双轴 RMS 判定。仓库的 `armor_solver_params.yaml` 默认只统计，
-实测后在 `accuracy_manager` 中按 `0 < rms_full_deg < rms_min_deg < rms_limit_deg ≤ 180` 填写三条线。
-在线调参可先将 `rms_limit_deg` 设为 0，填好全速和最低速两条线后再设置放行上限。
-速度使用整数，满足 `1 ≤ min_feed_rate_hz ≤ max_feed_rate_hz ≤ 20`。
-关闭 `enable`、关闭 `control_feed_rate` 或参数组合无效时停火，原因分别为
-`accuracy_disabled`、`feed_disabled` 和 `accuracy_invalid`。
-
-| 当前板 RMS（度） | 误差侧请求 |
-| --- | --- |
-| RMS ≤ `rms_full_deg` | 最高速度 |
-| `rms_full_deg` < RMS < `rms_min_deg` | 令 x = (最低速线 − RMS) / (最低速线 − 全速线)，目标为最低速度 + (最高速度 − 最低速度) × x² |
-| `rms_min_deg` ≤ RMS ≤ `rms_limit_deg` | 最低速度 |
-| RMS 超过放行上限，或缺少当前板有效反馈 | 0，停火 |
-
-首个有效样本即可判断是否放行。统计窗口未满时，
-允许开火也只请求最低速度。之后按当前浮点目标四舍五入，无额外升速等待。
-配置中的统计窗口为 40 ms，反馈超时为 100 ms。改动合法阈值或速度保留统计，
-改动时长、切板、重新跟踪和超时都会重新建立窗口。
+`fire_ctrl_conf.min_feed_rate_hz` 与 `max_feed_rate_hz` 可在线调整，应满足
+`0 ≤ 下限 ≤ 上限 ≤ 20`，单位为整数发/s。当前许可通过时取下限，上限仅用于区间校验。
+默认下限为 0，方便在回放或断开执行机构时检查许可，串口协议约定 0 表示请求零速。
+还未接入面对角调速。
 
 热量保护逐条检查指令，直接采用裁判系统反馈。在线有效时，放行条件为
 `heat ≤ heat_max − reserve_heat − 10`，其中 10 是下一发的规则热量。
@@ -174,9 +182,7 @@ TF 失败时保留已执行的耗时，`complete=false`、`vision=NaN`，不更�
 关闭 `heat_manager.control_fire` 仅监测，关闭 `heat_manager.enable` 停用热量模块，
 两种情况均跳过热量保护。关闭 `debug` 只影响显示，热量曲线留空且状态为 −1。
 
-最终指令需要目标跟踪、有效参考、规划建议、误差与热量同时通过。
-任一条件不满足时，`fire_advice=false` 且 `feed_rate_hz=0`。调试中的 `feed_req`
-保留误差侧请求，`feed` 对应最终指令。实际执行情况仍以电控为准。
+任一条件不满足时，`fire_advice=false` 且 `feed_rate_hz=0`。实际执行情况仍以电控为准。
 
 ### 订阅话题
 
@@ -185,17 +191,17 @@ TF 失败时保留已执行的耗时，`complete=false`、`vision=NaN`，不更�
   
 ### 参数 
 
-跟随 RMSE、整车 EKF 诊断和结果图按订阅独立启用。MPC 全窗口轨迹及求解器诊断只保留在内部，ROS 仅展示对齐的角度和误差。
+跟踪曲线、整车 EKF 诊断和结果图按订阅独立启用。MPC 全窗口轨迹及求解器诊断只保留在内部，ROS 仅展示对齐的角度和误差。
 
 * `target_frame` 和 `gimble_frame` 指定目标与云台坐标系。
 * `ekf.lmtd_top_model` 配置整车模型。当前跟踪 ID 仅有一块观测板时，`single_armor_r_scale` 放大整车 EKF 观测方差。按匹配前数量判定，倍率必须有限且不小于 1。
 * `ekf.armor_model` 已移除。整车 EKF 仍直接接收单板和多板观测。Target 不再包含 position_armor 和 velocity_armor。
 * `tracker` 下的 `max_match_distance`、`max_match_yaw_diff` 控制匹配，`tracking_thres`、`lost_time_thres` 和 `filter_reset_dt_thres` 控制跟踪状态与长间隔重置。
 * `solver.predict2send_delay` 和 `solver.additional_prediction_time` 均以秒计。前者同时用于参考时间戳。
-* `solver.mpc` 保留三项权重、两轴加速度限制、规划误差阈值、切板保护时间和高级参数 `max_iterations`。固定窗口、步长和验收容差沿用 `AxisMpc::Config` 默认值。
+* `solver.mpc` 保留三项权重、两轴加速度限制和高级参数 `max_iterations`。固定窗口、步长和验收容差沿用 `AxisMpc::Config` 默认值。
 * 当前只支持 MPC。旧配置中的 `enabled: false` 不再禁用规划，部署前请移除该覆盖项。
 * 补偿器使用自身默认的重力、迭代次数和 RK4 数值参数。
-* `resource_monitor` 暂存待实测装填量。反馈与目标超时归入后续跟踪监测设计，当前没有启用超时判据。
+* `resource_monitor` 暂存待实测装填量。反馈与目标时效由实时容差模块检查。
 
 * `solver.compensator_type` (`string`, default: "ideal") - 补偿器类型，可选 `ideal` / `resistance` / `ceres`
 * `solver.resistance` (`double`, default: 0.001) - 空气阻力

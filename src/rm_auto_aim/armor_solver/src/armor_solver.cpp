@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace qd::auto_aim {
 Solver::Solver(std::weak_ptr<rclcpp::Node> n): node_(n) {
@@ -27,6 +28,23 @@ Solver::Solver(std::weak_ptr<rclcpp::Node> n): node_(n) {
     additional_prediction_time = node->declare_parameter("solver.additional_prediction_time", 0.0);
     use_ballistic_compensation_ =
         node->declare_parameter("solver.use_ballistic_compensation", true);
+
+    // 这些参数随本次解算器生命周期固定，避免在同一对齐区间混用两组标定。
+    const auto fire_param = [&node](const char* name, double value) {
+        return node->declare_parameter(std::string("fire_ctrl_conf.") + name, value);
+    };
+    fire_config_.norm_dispersion_yaw_degree = fire_param("norm_dispersion_yaw_degree", 0.5);
+    fire_config_.norm_dispersion_pitch_degree = fire_param("norm_dispersion_pitch_degree", 0.5);
+    fire_config_.min_fire_thres_yaw_degree = fire_param("min_fire_thres_yaw_degree", 0.1);
+    fire_config_.min_fire_thres_pitch_degree = fire_param("min_fire_thres_pitch_degree", 0.1);
+    for (const auto* key: { "solver.pc_to_mcu_ms", "solver.mcu_to_motor_ms",
+                            "solver.motor_to_exit_ms" }) {
+        const double delay_ms = node->declare_parameter(key, 0.0);
+        if (!std::isfinite(delay_ms) || delay_ms < 0.0) {
+            throw std::invalid_argument(std::string(key) + " must be finite and non-negative");
+        }
+        execution_delay_s_ += delay_ms * 1e-3;
+    }
 
     // 补偿器
     std::string compenstator_type = node->declare_parameter("solver.compensator_type", "ideal");
@@ -46,9 +64,6 @@ Solver::Solver(std::weak_ptr<rclcpp::Node> n): node_(n) {
     mpc_config_.acceleration_weight =
         node->declare_parameter("solver.mpc.acceleration_weight", 1.0);
     mpc_config_.max_iterations = node->declare_parameter("solver.mpc.max_iterations", 10);
-    fire_thresh_ = node->declare_parameter("solver.mpc.fire_thresh", 0.003);
-    armor_switch_guard_time_ =
-        node->declare_parameter("solver.mpc.armor_switch_guard_time", 0.05);
     mpc_config_.max_acceleration =
         node->declare_parameter("solver.mpc.yaw.max_acceleration", 50.0);
     yaw_mpc_ = std::make_unique<AxisMpc>(mpc_config_);

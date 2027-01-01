@@ -5,39 +5,32 @@
    <Container>
     <DockSplitter count="2" sizes="0.5;0.5" orientation="|">
      <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
-      <DockArea name="瞄准误差 (°)">
+      <DockArea name="开火建议（1 为许可）">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
-        <curve color="#1f77b4" name="/armor_solver/debug/yaw_err"/>
-        <curve color="#ff7f0e" name="/armor_solver/debug/pitch_err"/>
+        <curve color="#2ca02c" name="/armor_solver/debug/fire"/>
        </plot>
       </DockArea>
-      <DockArea name="等效偏差 (mm)">
+      <DockArea name="跟踪、容差与热量放行">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
-        <curve color="#1f77b4" name="/armor_solver/debug/yaw_mm"/>
-        <curve color="#ff7f0e" name="/armor_solver/debug/pitch_mm"/>
+        <curve color="#7f7f7f" name="/armor_solver/debug/tracking"/>
+        <curve color="#9467bd" name="/armor_solver/debug/tolerance_fire"/>
+        <curve color="#ff7f0e" name="/armor_solver/debug/heat_fire"/>
        </plot>
       </DockArea>
      </DockSplitter>
      <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
-      <DockArea name="双轴误差与 RMS 阈值 (°)">
+      <DockArea name="两轴最大误差绝对值与容差之比（1 为边界）">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
-        <curve color="#2ca02c" name="/armor_solver/debug/rms"/>
-        <curve color="#17becf" name="/armor_solver/debug/rms_full"/>
-        <curve color="#9467bd" name="/armor_solver/debug/rms_min"/>
-        <curve color="#d62728" name="/armor_solver/debug/rms_limit"/>
-        <curve color="#1f77b4" name="/armor_solver/debug/bias"/>
-        <curve color="#ff7f0e" name="/armor_solver/debug/jitter"/>
+        <curve color="#9467bd" name="/armor_solver/debug/tolerance_ratio"/>
        </plot>
       </DockArea>
-      <DockArea name="拨弹指令 (发/s)">
+      <DockArea name="反馈样本年龄 (ms)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
-        <curve color="#9467bd" name="/armor_solver/debug/feed_target"/>
-        <curve color="#1f77b4" name="/armor_solver/debug/feed_req"/>
-        <curve color="#2ca02c" name="/armor_solver/debug/feed"/>
+        <curve color="#1f77b4" name="/armor_solver/debug/sample_age_ms"/>
        </plot>
       </DockArea>
      </DockSplitter>
@@ -65,11 +58,11 @@
         <curve color="#d62728" name="/armor_solver/track/yaw/err"/>
        </plot>
       </DockArea>
-      <DockArea name="有符号误差均值 (°)">
+      <DockArea name="Yaw 瞬时误差与容差幅值 (°)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
-        <curve color="#1f77b4" name="/armor_solver/debug/yaw_mean"/>
-        <curve color="#ff7f0e" name="/armor_solver/debug/pitch_mean"/>
+        <curve color="#d62728" name="/armor_solver/debug/yaw_err"/>
+        <curve color="#1f77b4" name="/armor_solver/debug/yaw_tolerance"/>
        </plot>
       </DockArea>
      </DockSplitter>
@@ -91,11 +84,11 @@
         <curve color="#d62728" name="/armor_solver/track/pitch/err"/>
        </plot>
       </DockArea>
-      <DockArea name="总误差 RMSE (°)">
+      <DockArea name="Pitch 瞬时误差与容差幅值 (°)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
-        <curve color="#1f77b4" name="/armor_solver/track/yaw/rmse"/>
-        <curve color="#ff7f0e" name="/armor_solver/track/pitch/rmse"/>
+        <curve color="#d62728" name="/armor_solver/debug/pitch_err"/>
+        <curve color="#1f77b4" name="/armor_solver/debug/pitch_tolerance"/>
        </plot>
       </DockArea>
      </DockSplitter>
@@ -130,8 +123,7 @@
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
         <curve color="#7f7f7f" name="/armor_solver/debug/tracking"/>
-        <curve color="#1f77b4" name="/armor_solver/debug/mpc_fire"/>
-        <curve color="#9467bd" name="/armor_solver/debug/rms_fire"/>
+        <curve color="#9467bd" name="/armor_solver/debug/tolerance_fire"/>
         <curve color="#ff7f0e" name="/armor_solver/debug/heat_fire"/>
         <curve color="#2ca02c" name="/armor_solver/debug/fire"/>
        </plot>

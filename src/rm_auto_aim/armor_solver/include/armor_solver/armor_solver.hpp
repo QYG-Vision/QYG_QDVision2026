@@ -19,6 +19,7 @@
 
 // std
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -36,6 +37,7 @@
 // project
 #include "armor_solver/axis_mpc.hpp"
 #include "armor_solver/bullet_speed_state.hpp"
+#include "armor_solver/fire_tolerance.hpp"
 #include "rm_interfaces/msg/gimbal_cmd.hpp"
 #include "rm_interfaces/msg/serial_receive_data.hpp"
 #include "rm_interfaces/msg/target.hpp"
@@ -75,6 +77,8 @@ struct MpcDebugData {
     int mid = 0;     // 输出采样点下标
     int plate = -1;  // 中点板位，-1 表示未选中
     int eval_plate = -1; // 独立期望角的板位，不受额外前移影响
+    FireTolerance tolerance {}; // 与 exp 同时刻、同板
+    double future_facing_rad = std::numeric_limits<double>::quiet_NaN();
     double ref_yaw = 0.0;
     double ref_pitch = 0.0;
 
@@ -204,8 +208,26 @@ private:
     AxisMpc::Config mpc_config_;
     MpcDebugData mpc_debug_;
     std::optional<rm_interfaces::msg::SerialReceiveData> feedback_;
-    double fire_thresh_ = 0.003; // 第 52 点两轴规划误差范数阈值，rad。
-    double armor_switch_guard_time_ = 0.05; // 开火采样点前后的切板禁火保护时间，s。
+    FireToleranceConfig fire_config_;
+    double execution_delay_s_ = 0.0; // PC 串口提交至出膛，仅用于未来板姿态预测
+
+    /**
+     * @brief 保存独立评价角、容差及同板未来面对角。
+     * @param command 当前帧指令，写入独立期望角，pitch 向下为正。
+     * @param impact 评价角的预测到达板。
+     * @param initial 同一块板在图像时刻的状态。
+     * @param base_delay 图像采集至 PC 预计提交指令的时间，s。
+     * @param center 本次中心解算，含未经手动修正的仰角。
+     * @param size 有效板面宽高，m。
+     */
+    void evaluate_plate(
+        rm_interfaces::msg::GimbalCmd& command,
+        const State& impact,
+        const State& initial,
+        double base_delay,
+        const AimResult& center,
+        PlateSize size
+    );
 
     std::unique_ptr<TrajectoryCompensator> trajectory_compensator_;
     std::unique_ptr<ManualCompensator> manual_compensator_;

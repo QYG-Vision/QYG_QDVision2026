@@ -18,7 +18,6 @@ namespace {
         sample.yaw.track_err = M_PI / 12.0;
         sample.yaw.err = M_PI / 4.0;
         sample.pitch.err = -M_PI / 4.0;
-        sample.pitch.rmse = M_PI / 6.0;
 
         const auto msg = make_tracking_debug(sample);
         EXPECT_EQ(msg.header, sample.header);
@@ -30,29 +29,21 @@ namespace {
         EXPECT_NEAR(msg.yaw.track_err, 15.0, 1e-10);
         EXPECT_NEAR(msg.yaw.err, 45.0, 1e-10);
         EXPECT_NEAR(msg.pitch.err, -45.0, 1e-10);
-        EXPECT_NEAR(msg.pitch.rmse, 30.0, 1e-10);
-        EXPECT_TRUE(std::isnan(msg.yaw.rmse));
     }
 
-    TEST(FireBlockReason, checks_planning_before_rms_and_heat) {
-        AccuracySample sample;
-        sample.rms = 0.0;
-        const auto check = [&](bool tracking, bool valid, bool planned, HeatStatus heat) {
-            return fire_block_reason(tracking, valid, planned, &sample, 1.0, "waiting", heat);
-        };
-        EXPECT_STREQ(check(false, false, false, HeatStatus::INVALID), "no_target");
-        EXPECT_STREQ(check(true, false, false, HeatStatus::INVALID), "plan_failed");
-        EXPECT_STREQ(check(true, true, false, HeatStatus::INVALID), "mpc_hold");
-        EXPECT_STREQ(check(true, true, true, HeatStatus::UNINITIALIZED), "heat_wait");
-        EXPECT_STREQ(check(true, true, true, HeatStatus::LIMIT), "heat_limit");
-        EXPECT_STREQ(check(true, true, true, HeatStatus::OVERHEAT), "overheat");
-        EXPECT_STREQ(check(true, true, true, HeatStatus::STALE), "heat_stale");
-        EXPECT_STREQ(check(true, true, true, HeatStatus::INVALID), "heat_invalid");
-        EXPECT_EQ(check(true, true, true, HeatStatus::NORMAL), nullptr);
-        EXPECT_EQ(check(true, true, true, HeatStatus::OFFLINE), nullptr);
-        sample.rms = 0.1;
-        EXPECT_STREQ(check(true, true, true, HeatStatus::STALE), "rms_error");
-        EXPECT_STREQ(check(true, true, true, HeatStatus::OFFLINE), "rms_error");
+    TEST(DebugCurves, displays_only_aligned_instantaneous_error_and_tolerance) {
+        rm_interfaces::msg::SolverDebug msg;
+        const FireSample sample { { M_PI / 180.0, M_PI / 90.0 }, 0, -M_PI / 180.0, 3.0, 1.0 };
+        fill_tolerance_debug(msg, sample);
+        EXPECT_DOUBLE_EQ(msg.yaw_err, 0.0);
+        EXPECT_NEAR(msg.pitch_err, -1.0, 1e-10);
+        EXPECT_NEAR(msg.yaw_tolerance, 1.0, 1e-10);
+        EXPECT_NEAR(msg.pitch_tolerance, 2.0, 1e-10);
+        EXPECT_DOUBLE_EQ(msg.sample_age_ms, 3.0);
+        fill_tolerance_debug(msg, std::nullopt);
+        EXPECT_TRUE(std::isnan(msg.sample_age_ms));
+        EXPECT_TRUE(std::isnan(msg.yaw_err));
+        EXPECT_TRUE(std::isnan(msg.pitch_tolerance));
     }
 } // namespace
 } // namespace qd::auto_aim

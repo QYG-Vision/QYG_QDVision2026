@@ -23,9 +23,9 @@ namespace {
             feedback.pose_valid = true;
         }
 
-        void record(int64_t ms) {
+        void record(int64_t ms, FireTolerance tolerance = {}) {
             cmd.header.stamp = rclcpp::Time(ms * 1000000);
-            monitor.record(cmd, { cmd.exp_yaw, cmd.exp_pitch, 0, 0 });
+            monitor.record(cmd, { cmd.exp_yaw, cmd.exp_pitch, 0, 0, tolerance });
         }
 
         auto observe(int64_t ms) {
@@ -62,8 +62,7 @@ namespace {
         EXPECT_EQ(msg.header.stamp, feedback.header.stamp);
         EXPECT_NEAR(msg.yaw.err, 0.04 * 180.0 / M_PI, 1e-4);
         EXPECT_NEAR(msg.pitch.track_err, -0.05 * 180.0 / M_PI, 1e-4);
-        EXPECT_NEAR(msg.pitch.rmse, 0.05 * 180.0 / M_PI, 1e-4);
-        EXPECT_NEAR(result->pitch.rmse, 0.05, 1e-6);
+        EXPECT_FALSE(s.tolerance.valid());
     }
 
     TEST_F(MonitorTest, separates_the_evaluation_angle_from_the_advanced_mpc_reference) {
@@ -85,28 +84,93 @@ namespace {
         EXPECT_NEAR(aligned->yaw.plan_err, 0.02, 1e-12);
         EXPECT_NEAR(aligned->pitch.plan_err, 0.02, 1e-12);
         EXPECT_NEAR(aligned->yaw.track_err, 0.05, 1e-6);
+        EXPECT_FALSE(aligned->tolerance.valid());
+    }
+
+    TEST_F(MonitorTest, interpolates_tolerance_at_feedback_time_on_the_same_plate) {
+        record(100, { 0.002, 0.006 });
+        record(108, { 0.010, 0.002 });
+        EXPECT_EQ(monitor.armor_start_ns(), 100'000'000);
+        const auto first = observe(100);
+        ASSERT_TRUE(first);
+        EXPECT_TRUE(first->new_segment);
+        EXPECT_DOUBLE_EQ(first->tolerance.yaw, 0.002);
+        EXPECT_DOUBLE_EQ(first->tolerance.pitch, 0.006);
+        const auto sample = observe(102);
+        ASSERT_TRUE(sample);
+        EXPECT_FALSE(sample->new_segment);
+        EXPECT_TRUE(sample->tolerance.valid());
+        EXPECT_DOUBLE_EQ(sample->tolerance.yaw, 0.004);
+        EXPECT_DOUBLE_EQ(sample->tolerance.pitch, 0.005);
+        const auto last = observe(108);
+        ASSERT_TRUE(last);
+        EXPECT_DOUBLE_EQ(last->tolerance.yaw, 0.010);
+        EXPECT_DOUBLE_EQ(last->tolerance.pitch, 0.002);
+    }
+
+    TEST_F(MonitorTest, invalid_endpoint_blocks_tolerance_but_retains_angle_diagnostics) {
+        record(100, { 0.002, 0.004 });
+        const auto first = observe(100);
+        ASSERT_TRUE(first);
+        ASSERT_TRUE(first->tolerance.valid());
+        cmd.exp_pitch = 0.04;
+        record(104, { 0.003, std::numeric_limits<double>::quiet_NaN() });
+        EXPECT_EQ(monitor.armor_start_ns(), 104'000'000);
+        const auto before = observe(102);
+        ASSERT_TRUE(before);
+        EXPECT_FALSE(before->tolerance.valid());
+        EXPECT_NEAR(before->pitch.err, 0.02, 1e-12);
+        const auto invalid = observe(104);
+        ASSERT_TRUE(invalid);
+        EXPECT_TRUE(invalid->new_segment);
+        EXPECT_FALSE(invalid->tolerance.valid());
+        cmd.exp_pitch = 0.06;
+        record(108, { 0.006, 0.008 });
+        EXPECT_EQ(monitor.armor_start_ns(), 108'000'000);
+        const auto after = observe(106);
+        ASSERT_TRUE(after);
+        EXPECT_FALSE(after->tolerance.valid());
+        EXPECT_NEAR(after->pitch.err, 0.05, 1e-12);
+        const auto recovered = observe(108);
+        ASSERT_TRUE(recovered);
+        EXPECT_TRUE(recovered->new_segment);
+        EXPECT_TRUE(recovered->tolerance.valid());
+        EXPECT_DOUBLE_EQ(recovered->tolerance.yaw, 0.006);
+        EXPECT_DOUBLE_EQ(recovered->tolerance.pitch, 0.008);
+    }
+
+    TEST_F(MonitorTest, invalid_then_valid_between_feedback_samples_starts_a_new_segment) {
+        record(100, { 0.002, 0.004 });
+        ASSERT_TRUE(observe(100));
+        record(104, { 0.0, 0.004 });
+        record(108, { 0.002, 0.004 });
+        EXPECT_EQ(monitor.armor_start_ns(), 108'000'000);
+        const auto resumed = observe(108);
+        ASSERT_TRUE(resumed);
+        EXPECT_TRUE(resumed->new_segment);
+        EXPECT_TRUE(resumed->tolerance.valid());
     }
 
     TEST_F(MonitorTest, prevents_mixing_plates_when_only_one_reference_switches) {
+        const FireTolerance tolerance { 0.002, 0.004 };
         cmd.header.stamp = rclcpp::Time(100'000'000);
-        EXPECT_FALSE(monitor.record(cmd, { 0.0, 0.0, 0, 0 }));
+        EXPECT_FALSE(monitor.record(cmd, { 0.0, 0.0, 0, 0, tolerance }));
         cmd.header.stamp = rclcpp::Time(104'000'000);
-        EXPECT_TRUE(monitor.record(cmd, { 0.0, 0.0, 1, 0 }));
+        EXPECT_TRUE(monitor.record(cmd, { 0.0, 0.0, 1, 0, tolerance }));
         EXPECT_FALSE(observe(102));
         const auto mismatch = observe(104);
         ASSERT_TRUE(mismatch);
         EXPECT_EQ(mismatch->plate, -1);
-        EXPECT_TRUE(std::isnan(mismatch->yaw.rmse));
-        EXPECT_EQ(mismatch->rmse_count, 0U);
+        EXPECT_FALSE(mismatch->tolerance.valid());
         cmd.header.stamp = rclcpp::Time(108'000'000);
-        EXPECT_TRUE(monitor.record(cmd, { 0.0, 0.0, 1, 1 }));
+        EXPECT_TRUE(monitor.record(cmd, { 0.0, 0.0, 1, 1, tolerance }));
         EXPECT_EQ(monitor.armor_start_ns(), 108'000'000);
         EXPECT_FALSE(observe(106));
         const auto aligned = observe(108);
         ASSERT_TRUE(aligned);
         EXPECT_TRUE(aligned->new_segment);
         EXPECT_EQ(aligned->plate, 1);
-        EXPECT_EQ(aligned->rmse_count, 1U);
+        EXPECT_TRUE(aligned->tolerance.valid());
     }
 
     TEST_F(MonitorTest, rejectsInvalidRepeatedAndUnbracketedSamples) {
@@ -126,6 +190,11 @@ namespace {
         feedback.pitch = std::numeric_limits<float>::quiet_NaN();
         EXPECT_FALSE(observe(100));
         feedback.pitch = 0;
+        feedback.pose_sync_status = rm_interfaces::msg::SerialReceiveData::POSE_DUPLICATE;
+        EXPECT_FALSE(observe(100));
+        feedback.pose_sync_status = rm_interfaces::msg::SerialReceiveData::POSE_OUT_OF_ORDER;
+        EXPECT_FALSE(observe(100));
+        feedback.pose_sync_status = rm_interfaces::msg::SerialReceiveData::POSE_NORMAL;
         feedback.dual_yaw_feedback = true;
         feedback.mcu_timestamp = 7;
         ASSERT_TRUE(observe(101));
@@ -135,27 +204,21 @@ namespace {
         EXPECT_FALSE(observe(101));
         const auto result = observe(104);
         ASSERT_TRUE(result);
-        EXPECT_EQ(result->rmse_count, 2U);
+        EXPECT_FALSE(result->new_segment);
     }
 
-    TEST_F(MonitorTest, expiresOldSamplesAtOneSecond) {
+    TEST_F(MonitorTest, limits_plan_history_and_preserves_the_segment_start) {
         record(100);
-        feedback.pitch = 1;
         ASSERT_TRUE(observe(100));
-        feedback.pitch = -2;
-        for (int i = 104; i <= 1100; i += 4) {
-            record(i);
-            const auto r = observe(i);
-            ASSERT_TRUE(r);
-            if (i == 104) {
-                EXPECT_DOUBLE_EQ(r->pitch.rmse, std::sqrt(2.5));
-            }
-            if (i == 1100) {
-                EXPECT_EQ(r->rmse_count, 250U);
-                EXPECT_DOUBLE_EQ(r->pitch.rmse, 2.0);
-                EXPECT_NEAR(r->rmse_span_ms, 996.0, 1e-8);
-            }
+        for (int i = 104; i <= 1120; i += 4) {
+            record(i, { 0.002, 0.004 });
         }
+        EXPECT_EQ(monitor.armor_start_ns(), 104'000'000);
+        EXPECT_FALSE(observe(119));
+        const auto oldest = observe(120);
+        ASSERT_TRUE(oldest);
+        EXPECT_TRUE(oldest->new_segment);
+        EXPECT_TRUE(oldest->tolerance.valid());
     }
 
     TEST_F(MonitorTest, separatesTargetsInvalidPlansAndDiscontinuities) {
@@ -166,7 +229,8 @@ namespace {
         EXPECT_FALSE(observe(102));
         auto r = observe(104);
         ASSERT_TRUE(r);
-        EXPECT_EQ(r->rmse_count, 1U);
+        EXPECT_TRUE(r->new_segment);
+        EXPECT_EQ(r->id, "4");
         cmd.reference_valid = false;
         record(108);
         cmd.reference_valid = true;
@@ -176,8 +240,12 @@ namespace {
         EXPECT_FALSE(observe(150));
         record(50);
         ASSERT_TRUE(observe(50));
+        cmd.header.stamp.sec = -1;
+        EXPECT_FALSE(monitor.record(cmd, { 0.0, 0.0, 0, 0 }));
+        EXPECT_EQ(monitor.armor_start_ns(), 0);
+        record(54);
         monitor.reset();
-        EXPECT_FALSE(observe(50));
+        EXPECT_FALSE(observe(54));
     }
 
     TEST_F(MonitorTest, aligns_distance_without_requiring_velocity_or_tracking_subscribers) {
@@ -191,21 +259,20 @@ namespace {
         feedback.yaw_actual_vel_rad_s = std::numeric_limits<float>::quiet_NaN();
         feedback.header.stamp = rclcpp::Time(102'000'000);
         monitor.enqueue(feedback, {});
-        const auto result = monitor.next(false);
+        const auto result = monitor.next();
         ASSERT_TRUE(result);
         EXPECT_DOUBLE_EQ(result->distance_m, 5.0);
         EXPECT_NEAR(result->yaw.err, 0.0, 1e-6);
-        EXPECT_TRUE(std::isnan(result->yaw.rmse));
         const auto missing_rate = observe(103);
         ASSERT_TRUE(missing_rate);
-        EXPECT_EQ(missing_rate->rmse_count, 1U);
-        EXPECT_NEAR(missing_rate->yaw.rmse, 0.005, 1e-6);
+        EXPECT_NEAR(missing_rate->yaw.err, 0.005, 1e-6);
     }
 
-    TEST_F(MonitorTest, splits_statistics_at_feedback_time_and_skips_cross_plate_interpolation) {
+    TEST_F(MonitorTest, splits_at_feedback_time_and_skips_cross_plate_interpolation) {
         const auto plan = [this](int ms, int index) {
             cmd.header.stamp = rclcpp::Time(ms * 1'000'000LL);
-            return monitor.record(cmd, { cmd.exp_yaw, cmd.exp_pitch, index, index });
+            const FireTolerance tolerance { 0.01, 0.02 };
+            return monitor.record(cmd, { cmd.exp_yaw, cmd.exp_pitch, index, index, tolerance });
         };
         EXPECT_FALSE(plan(100, 0));
         EXPECT_TRUE(plan(104, 0));
@@ -218,39 +285,80 @@ namespace {
         ASSERT_TRUE(before);
         EXPECT_FALSE(before->new_segment);
         EXPECT_EQ(before->plate, 0);
-        EXPECT_EQ(before->rmse_count, 2U);
+        EXPECT_TRUE(before->tolerance.valid());
         EXPECT_FALSE(observe(106));
         const auto after = observe(108);
         ASSERT_TRUE(after);
         EXPECT_TRUE(after->new_segment);
         EXPECT_EQ(after->plate, 1);
-        EXPECT_EQ(after->rmse_count, 1U);
-        // 两次反馈之间切走再切回，也不能沿用之前的窗口。
+        EXPECT_TRUE(after->tolerance.valid());
+        // 两次反馈之间切走再切回，也不能沿用之前的反馈。
         EXPECT_TRUE(plan(116, 2));
         EXPECT_TRUE(plan(120, 1));
         EXPECT_EQ(monitor.armor_start_ns(), 120'000'000);
         const auto returned = observe(120);
         ASSERT_TRUE(returned);
         EXPECT_TRUE(returned->new_segment);
-        EXPECT_EQ(returned->rmse_count, 1U);
+        EXPECT_TRUE(returned->tolerance.valid());
+    }
+
+    TEST_F(MonitorTest, current_segment_decides_without_a_fixed_guard_or_old_plate_feedback) {
+        using namespace std::chrono_literals;
+        const auto origin = TrackingMonitor::Time {};
+        const auto plan = [&](int ms, int plate) {
+            cmd.header.stamp = rclcpp::Time(ms * 1'000'000LL);
+            monitor.record(cmd, { 0.0, 0.0, plate, plate, { 0.01, 0.02 } });
+        };
+        const auto decide = [&](const TrackingMonitor::Result& result, int ms) {
+            const auto sample = monitor.fire_sample(
+                result, ms * 1'000'000LL, origin + std::chrono::milliseconds(ms)
+            );
+            return evaluate_fire(nullptr, sample, 20.0, HeatStatus::NORMAL, 0, 20);
+        };
+        cmd.yaw = 0.3; // 云台贴合独立评价角，偏离规划角，不影响实时容差。
+        plan(100, 0);
+        feedback.header.stamp = cmd.header.stamp;
+        monitor.enqueue(feedback, origin + 101ms);
+        const auto a = monitor.next();
+        ASSERT_TRUE(a);
+        EXPECT_EQ(decide(*a, 102).reason, nullptr);
+        plan(104, 1);
+        EXPECT_FALSE(decide(*a, 105).tolerance_fire);
+        plan(108, 0);
+        EXPECT_FALSE(decide(*a, 109).tolerance_fire);
+        feedback.header.stamp = cmd.header.stamp;
+        monitor.enqueue(feedback, origin + 109ms);
+        const auto resumed = monitor.next();
+        ASSERT_TRUE(resumed);
+        EXPECT_EQ(decide(*resumed, 110).reason, nullptr);
+        EXPECT_STREQ(decide(*resumed, 128).reason, "feedback_timeout");
+        monitor.reset();
+        EXPECT_FALSE(decide(*resumed, 110).tolerance_fire);
     }
 
     TEST_F(MonitorTest, waits_for_next_plan_without_extrapolating_or_reusing_stale_feedback) {
         using namespace std::chrono_literals;
         const auto received = TrackingMonitor::Time {} + 100ms;
         cmd.distance = 3.0;
-        record(100);
+        record(100, { 0.002, 0.004 });
         feedback.header.stamp = rclcpp::Time(102'000'000);
         monitor.enqueue(feedback, received);
         monitor.enqueue(feedback, received + 1ms);
-        EXPECT_FALSE(monitor.next(true));
+        feedback.header.stamp = rclcpp::Time(101'000'000);
+        monitor.enqueue(feedback, received + 2ms);
+        EXPECT_FALSE(monitor.next());
         cmd.distance = 5.0;
-        record(104);
-        const auto result = monitor.next(true);
+        record(104, { 0.004, 0.006 });
+        const auto result = monitor.next();
         ASSERT_TRUE(result);
         EXPECT_DOUBLE_EQ(result->distance_m, 4.0);
+        EXPECT_DOUBLE_EQ(result->tolerance.yaw, 0.003);
+        EXPECT_DOUBLE_EQ(result->tolerance.pitch, 0.005);
         EXPECT_EQ(result->received, received);
-        EXPECT_FALSE(monitor.next(true));
+        EXPECT_EQ(rclcpp::Time(result->header.stamp).nanoseconds(), 102'000'000);
+        monitor.enqueue(feedback, received + 3ms);
+        EXPECT_FALSE(monitor.has_ready_feedback());
+        EXPECT_FALSE(monitor.next());
 
         feedback.header.stamp = rclcpp::Time(106'000'000);
         monitor.enqueue(feedback, received + 4ms);
@@ -258,7 +366,7 @@ namespace {
         record(108);
         cmd.reference_valid = true;
         record(112);
-        EXPECT_FALSE(monitor.next(true));
+        EXPECT_FALSE(monitor.next());
     }
 } // namespace
 } // namespace qd::auto_aim

@@ -21,8 +21,7 @@ protected:
         rclcpp::NodeOptions options;
         options.parameter_overrides({
             rclcpp::Parameter("solver.use_ballistic_compensation", false),
-            rclcpp::Parameter("solver.compensator_type", "ideal"),
-            rclcpp::Parameter("solver.mpc.fire_thresh", 100.0)});
+            rclcpp::Parameter("solver.compensator_type", "ideal")});
         node_ = std::make_shared<rclcpp::Node>("solver_mpc_test", options);
         node_->declare_parameter("gimble_frame", "gimbal_link");
         solver_ = std::make_unique<Solver>(node_);
@@ -59,7 +58,10 @@ TEST_F(SolverMotionSwitches, exposesOnlySupportedPlannerParameters) {
     EXPECT_TRUE(node_->has_parameter("solver.mpc.position_weight"));
     EXPECT_TRUE(node_->has_parameter("solver.mpc.max_iterations"));
     EXPECT_TRUE(node_->has_parameter("solver.predict2send_delay"));
+    EXPECT_TRUE(node_->has_parameter("fire_ctrl_conf.norm_dispersion_yaw_degree"));
+    EXPECT_TRUE(node_->has_parameter("fire_ctrl_conf.min_fire_thres_pitch_degree"));
     for (const auto* name: {
+             "solver.mpc.fire_thresh", "solver.mpc.armor_switch_guard_time",
              "solver.shooting_range_width", "solver.shooting_range_height",
              "solver.controller_delay", "solver.use_armor_top", "solver.mpc.enabled",
              "solver.mpc.feedback_timeout", "solver.mpc.target_timeout", "solver.mpc.dt",
@@ -75,9 +77,10 @@ TEST_F(SolverMotionSwitches, plansWithoutFeedback) {
     ASSERT_TRUE(command.reference_valid) << command.reference_status;
     EXPECT_NEAR(command.yaw, 0, 1e-8);
     EXPECT_NEAR(command.pitch, 0, 1e-8);
-    EXPECT_TRUE(command.fire_advice);
+    EXPECT_FALSE(command.fire_advice);
     const auto& debug = solver_->get_mpc_debug();
     EXPECT_TRUE(debug.valid);
+    EXPECT_FALSE(debug.tolerance.valid()); // 没有有效弹速
     EXPECT_EQ(debug.id, target_.id);
     EXPECT_EQ(debug.plate, 0);
     EXPECT_EQ(debug.plates.size(), 100U);
@@ -101,6 +104,8 @@ TEST_F(SolverMotionSwitches, separates_manual_prediction_from_reference_time) {
     const auto before = solve();
     ASSERT_TRUE(before.reference_valid);
     const auto first_plate = solver_->get_mpc_debug().eval_plate;
+    const auto initial_tolerance = solver_->get_mpc_debug().tolerance;
+    ASSERT_TRUE(initial_tolerance.valid());
     EXPECT_GT(before.exp_yaw, 0.0);
     EXPECT_NEAR(solver_->get_mpc_debug().ref_yaw, before.exp_yaw, 1e-10);
     ASSERT_TRUE(node_->set_parameter(
@@ -115,6 +120,8 @@ TEST_F(SolverMotionSwitches, separates_manual_prediction_from_reference_time) {
     EXPECT_NEAR(after.exp_pitch, before.exp_pitch, 1e-10);
     const auto& debug = solver_->get_mpc_debug();
     EXPECT_EQ(debug.eval_plate, first_plate);
+    EXPECT_DOUBLE_EQ(debug.tolerance.yaw, initial_tolerance.yaw);
+    EXPECT_DOUBLE_EQ(debug.tolerance.pitch, initial_tolerance.pitch);
     EXPECT_GT(debug.ref_yaw, after.exp_yaw);
     EXPECT_LT(debug.ref_pitch, after.exp_pitch);
     EXPECT_GT(after.yaw, before.yaw);
@@ -240,7 +247,7 @@ TEST_F(SolverMotionSwitches, feedbackAgeModeAndFrameDoNotGatePlanner) {
     now_ += rclcpp::Duration::from_seconds(0.4);
     const auto command = solve();
     EXPECT_TRUE(command.reference_valid) << command.reference_status;
-    EXPECT_TRUE(command.fire_advice);
+    EXPECT_FALSE(command.fire_advice);
 }
 
 TEST_F(SolverMotionSwitches, missingGimbalTransformDoesNotGatePlanner) {
@@ -254,8 +261,32 @@ TEST_F(SolverMotionSwitches, preservesBallisticCompensation) {
     solver_->update_bullet_speed(16);
     const auto command = solve();
     ASSERT_TRUE(command.reference_valid) << command.reference_status;
+    EXPECT_TRUE(solver_->get_mpc_debug().tolerance.valid());
     EXPECT_LT(command.exp_pitch, 0);
     EXPECT_LT(command.pitch, 0);
+}
+
+TEST_F(SolverMotionSwitches, sentry_ceres_configuration_computes_both_edges) {
+    rclcpp::NodeOptions options;
+    options.parameter_overrides({
+        rclcpp::Parameter("solver.compensator_type", "ceres"),
+        rclcpp::Parameter("solver.resistance", 0.022928514188),
+        rclcpp::Parameter("solver.predict2send_delay", 0.004)
+    });
+    auto node = std::make_shared<rclcpp::Node>("solver_ceres_test", options);
+    node->declare_parameter("gimble_frame", "gimbal_link");
+    Solver other(node);
+    target_.position.x = 4.2;
+    other.update_bullet_speed(22.0);
+    const auto command = other.solve(target_, now_, buffer_);
+    ASSERT_TRUE(command.reference_valid) << command.reference_status;
+    const auto& debug = other.get_mpc_debug();
+    ASSERT_TRUE(debug.tolerance.valid());
+    EXPECT_NEAR(debug.tolerance.yaw * 180.0 / M_PI, 0.466856, 1e-6);
+    EXPECT_GT(debug.tolerance.pitch * 180.0 / M_PI, 0.35);
+    EXPECT_LT(debug.tolerance.pitch * 180.0 / M_PI, 0.45);
+    EXPECT_EQ(rclcpp::Time(command.header.stamp).nanoseconds(), now_.nanoseconds() + 4000000);
+    EXPECT_FALSE(command.fire_advice);
 }
 
 TEST_F(SolverMotionSwitches, windowUsesNearestPlateAtEachSample) {
@@ -295,30 +326,24 @@ TEST_F(SolverMotionSwitches, windowUsesNearestPlateAtEachSample) {
         indices.begin(), indices.end(), [](int lhs, int rhs) { return lhs != rhs; }
     ) != indices.end();
     EXPECT_TRUE(has_switch);
-    EXPECT_TRUE(command.fire_advice);
-}
-
-TEST_F(SolverMotionSwitches, inhibitsFireWhenSelectionChangesNearFireSample) {
-    constexpr int fire_index = 52;
-    constexpr int guard_samples = 5;
-    target_.yaw = M_PI / 4.0 - 0.045;
-    target_.v_yaw = 3.0;
-
-    const auto command = solve();
-
-    ASSERT_TRUE(command.reference_valid) << command.reference_status;
-    const auto& indices = solver_->get_mpc_debug().plates;
-    ASSERT_EQ(indices.size(), 100U);
-    const auto switch_begin = indices.begin() + fire_index - guard_samples;
-    const auto switch_end = indices.begin() + fire_index + guard_samples + 1;
-    const bool switches_near_fire = std::adjacent_find(
-        switch_begin, switch_end, [](int lhs, int rhs) { return lhs != rhs; }
-    ) != switch_end;
-    EXPECT_TRUE(switches_near_fire);
     EXPECT_FALSE(command.fire_advice);
 }
 
-TEST_F(SolverMotionSwitches, allowsFireWhenSelectionChangesBetweenPlans) {
+TEST_F(SolverMotionSwitches, nearby_switch_does_not_invalidate_current_tolerance) {
+    solver_->update_bullet_speed(16.0);
+    target_.position.x = 2.2;
+    target_.yaw = M_PI / 4.0 - 0.44;
+    target_.v_yaw = 3.0;
+    const auto command = solve();
+    ASSERT_TRUE(command.reference_valid) << command.reference_status;
+    const auto& debug = solver_->get_mpc_debug();
+    ASSERT_EQ(debug.plates.size(), 100U);
+    EXPECT_NE(debug.plates[47], debug.plates[57]);
+    EXPECT_TRUE(debug.tolerance.valid());
+    EXPECT_FALSE(command.fire_advice); // 单独的规划器没有实测许可权
+}
+
+TEST_F(SolverMotionSwitches, keepsReferenceWhenSelectionChangesBetweenPlans) {
     ASSERT_TRUE(solve().reference_valid);
     target_.yaw = M_PI / 2.0;
 
@@ -326,32 +351,75 @@ TEST_F(SolverMotionSwitches, allowsFireWhenSelectionChangesBetweenPlans) {
 
     ASSERT_TRUE(command.reference_valid) << command.reference_status;
     EXPECT_EQ(solver_->get_mpc_debug().plate, 3);
-    EXPECT_TRUE(command.fire_advice);
+    EXPECT_FALSE(command.fire_advice);
 }
 
-TEST_F(SolverMotionSwitches, allowsFireWhenTargetIdentityChanges) {
+TEST_F(SolverMotionSwitches, keepsReferenceWhenTargetIdentityChanges) {
     ASSERT_TRUE(solve().reference_valid);
     target_.id = "4";
 
     const auto command = solve();
 
     ASSERT_TRUE(command.reference_valid) << command.reference_status;
-    EXPECT_TRUE(command.fire_advice);
+    EXPECT_FALSE(command.fire_advice);
 }
 
-TEST_F(SolverMotionSwitches, acceptsSmallTwoAxisPlanningError) {
+TEST_F(SolverMotionSwitches, execution_delays_shift_only_the_future_facing_angle) {
+    target_.position.x = 3.2;
+    target_.v_yaw = 1.5;
+    solver_->update_bullet_speed(16.0);
+    const auto baseline = solve();
+    ASSERT_TRUE(baseline.reference_valid);
+    const auto& original = solver_->get_mpc_debug();
+    ASSERT_TRUE(original.tolerance.valid());
+
+    const auto run_with_delays = [&](double pc, double motor, double exit) {
+        rclcpp::NodeOptions options;
+        options.parameter_overrides({
+            rclcpp::Parameter("solver.use_ballistic_compensation", false),
+            rclcpp::Parameter("solver.pc_to_mcu_ms", pc),
+            rclcpp::Parameter("solver.mcu_to_motor_ms", motor),
+            rclcpp::Parameter("solver.motor_to_exit_ms", exit)
+        });
+        auto node = std::make_shared<rclcpp::Node>("solver_delay_test", options);
+        node->declare_parameter("gimble_frame", "gimbal_link");
+        Solver other(node);
+        other.update_bullet_speed(16.0);
+        const auto cmd = other.solve(target_, now_, buffer_);
+        const auto& debug = other.get_mpc_debug();
+        EXPECT_TRUE(cmd.reference_valid);
+        EXPECT_EQ(cmd.header.stamp, baseline.header.stamp);
+        EXPECT_DOUBLE_EQ(cmd.exp_yaw, baseline.exp_yaw);
+        EXPECT_DOUBLE_EQ(cmd.exp_pitch, baseline.exp_pitch);
+        EXPECT_DOUBLE_EQ(debug.tolerance.yaw, original.tolerance.yaw);
+        EXPECT_DOUBLE_EQ(debug.tolerance.pitch, original.tolerance.pitch);
+        return debug.future_facing_rad;
+    };
+    const auto combined = run_with_delays(2.0, 4.0, 6.0);
+    EXPECT_GT(combined, original.future_facing_rad);
+    EXPECT_NEAR(combined, run_with_delays(12.0, 0.0, 0.0), 1e-10);
+}
+
+TEST_F(SolverMotionSwitches, manual_corrections_do_not_change_tolerance) {
     rclcpp::NodeOptions options;
     options.parameter_overrides({
         rclcpp::Parameter("solver.use_ballistic_compensation", false),
-        rclcpp::Parameter("solver.mpc.fire_thresh", 0.003)});
-    auto node = std::make_shared<rclcpp::Node>("solver_fire_advice_test", options);
+        rclcpp::Parameter("solver.angle_offset", std::vector<std::string> { "0 10 -2 2 1.25 2" })
+    });
+    auto node = std::make_shared<rclcpp::Node>("solver_tolerance_offset_test", options);
     node->declare_parameter("gimble_frame", "gimbal_link");
-    Solver solver(node);
-
-    const auto command = solver.solve(target_, now_, buffer_);
-
-    ASSERT_TRUE(command.reference_valid) << command.reference_status;
-    EXPECT_TRUE(command.fire_advice);
+    Solver other(node);
+    solver_->update_bullet_speed(16.0);
+    other.update_bullet_speed(16.0);
+    const auto baseline = solve();
+    const auto changed = other.solve(target_, now_, buffer_);
+    EXPECT_NE(changed.exp_yaw, baseline.exp_yaw);
+    EXPECT_NE(changed.exp_pitch, baseline.exp_pitch);
+    const auto& a = solver_->get_mpc_debug().tolerance;
+    const auto& b = other.get_mpc_debug().tolerance;
+    ASSERT_TRUE(a.valid());
+    EXPECT_DOUBLE_EQ(a.yaw, b.yaw);
+    EXPECT_DOUBLE_EQ(a.pitch, b.pitch);
 }
 
 } // namespace qd::auto_aim

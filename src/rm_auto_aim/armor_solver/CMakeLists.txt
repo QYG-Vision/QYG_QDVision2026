@@ -77,8 +77,8 @@ if(BUILD_TESTING)
   ament_add_gtest(test_vision_delay_monitor test/test_vision_delay_monitor.cpp)
   target_link_libraries(test_vision_delay_monitor ${PROJECT_NAME})
 
-  ament_add_gtest(test_accuracy_manager test/test_accuracy_manager.cpp)
-  target_link_libraries(test_accuracy_manager ${PROJECT_NAME})
+  ament_add_gtest(test_fire_tolerance test/test_fire_tolerance.cpp src/fire_tolerance.cpp)
+  target_include_directories(test_fire_tolerance PRIVATE include)
 
   ament_add_gtest(test_tracker_prediction test/test_tracker_prediction.cpp)
   target_link_libraries(test_tracker_prediction ${PROJECT_NAME})

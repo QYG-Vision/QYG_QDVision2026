@@ -29,6 +29,11 @@
       # 同时影响目标预测与指令参考时间戳，监测不回写。图像年龄已逐帧计算，勿重复相加。
       # 不含 PC 提交后的通信、云台响应和弹丸飞行时间。
       predict2send_delay: 0.004
+      # PC 提交后到出膛的三段延迟（毫秒），设为 0 表示待测。仅用于 debug.future_facing。
+      # 从同一图像重新预测到达时刻，飞行时间另算。下列三项与散布参数均在重启后生效。
+      pc_to_mcu_ms: 0.0       # PC 提交完整帧 → 电控接收并解析
+      mcu_to_motor_ms: 0.0    # 电控解析 → 拨弹电机开始实际响应
+      motor_to_exit_ms: 0.0   # 拨弹电机开始响应 → 弹丸出膛
       # 额外目标外推量（秒），只作用于 MPC 参考，不改变评价角或指令参考时间戳。
       # 经验值由人工填写，在 /armor_solver/delay.extra 中按毫秒显示，不计入实测耗时。
       additional_prediction_time: 0.00
@@ -45,7 +50,7 @@
         - "2.4 3.2 -3.0 3.0 1.7 1.5"
         - "3.2 4.0 -3.0 3.0 1.9 1.5"
         - "4.0 5.2 -3.0 3.0 2.1 1.6"
-      # 6. MPC 规划与现有开火建议。修改本组参数后重启节点。
+      # 6. MPC 规划。修改本组参数后重启节点。
       mpc:
         position_weight: 9000000.0  # 角度跟踪误差权重
         velocity_weight: 0.0        # 角速度跟踪误差权重
@@ -57,22 +62,18 @@
           max_acceleration: 100.0   # pitch 角加速度上限，rad/s²
         max_iterations: 10          # 单轴求解最大迭代次数
 
-        fire_thresh: 0.003             # 开火采样点的两轴规划误差范数阈值，rad
-        armor_switch_guard_time: 0.05  # 开火采样点前、后各自的切板保护时长，s
-
-    # 7. 与轮腿共用同样的双轴 RMS 判定，另按平方曲线请求拨弹速度。
-    # 实测后填写 0 < rms_full_deg < rms_min_deg < rms_limit_deg，最后设置放行上限。
-    accuracy_manager:
-      enable: true                   # 关闭后无有效误差，禁止建议开火
-      debug: true                    # 仅控制误差曲线显示
-      rms_limit_deg: 0.0             # 手动放行上限，度，0 只统计、不建议开火
-      statistics_window_ms: 40.0     # 双轴 RMS 统计窗口，ms
-      feedback_timeout_ms: 100.0     # 云台反馈超时时长，ms
-      control_feed_rate: true        # 关闭后只统计，停火且速度为 0
-      rms_full_deg: 0.0              # 全速区上界，度
-      rms_min_deg: 0.0               # 最低速区下界，度，到放行上限保持最低速度
-      min_feed_rate_hz: 1            # 最低速度，整数发/s
-      max_feed_rate_hz: 20           # 最高速度，整数发/s，协议上限 20
+    # 7. 哨兵瞬时开火建议。前四项沿用吉大配置（度），无额外散布倍率。
+    fire_ctrl_conf:
+      norm_dispersion_yaw_degree: 0.5
+      norm_dispersion_pitch_degree: 0.5
+      min_fire_thres_yaw_degree: 0.1
+      min_fire_thres_pitch_degree: 0.1
+      # 以下四项可在线调。实测前的时效初值，采样或接收年龄过期即撤销。
+      feedback_timeout_ms: 20.0
+      target_timeout_ms: 100.0
+      # 0 ≤ 下限 ≤ 上限 ≤ 20（整数发/s）。本轮通过时取下限，0 仅观察建议。
+      min_feed_rate_hz: 0
+      max_feed_rate_hz: 20
 
     # 8. 仅在热量允许时放行，电控持续明确上报裁判离线时跳过热量判定。
     heat_manager:

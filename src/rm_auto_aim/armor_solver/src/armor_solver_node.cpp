@@ -85,7 +85,7 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
     FYT_REGISTER_LOGGER("armor_solver", "qd2026-log", INFO);
     FYT_INFO("armor_solver", "Starting ArmorSolverNode!");
 
-    init_accuracy_monitor();
+    init_fire_monitor();
     init_heat_monitor();
 
     // Tracker 初始化参数
@@ -278,17 +278,16 @@ void ArmorSolverNode::timerCallback() {
         }
     }
 
-    if (control_msg.reference_valid
-        && (accuracy_active_ || track_pub_->get_subscription_count() > 0))
-    {
+    // 对齐是许可判定的输入，不依赖调试订阅。暂丢时仍可发跟踪参考。
+    if (control_msg.reference_valid && tracker_->tracker_state == TrackerState::TRACKING) {
         const auto& mpc = solver_->get_mpc_debug();
         const TrackingMonitor::Reference reference { mpc.ref_yaw,
                                                      mpc.ref_pitch,
                                                      mpc.plate,
-                                                     mpc.eval_plate };
-        if (!tracking_monitor_.record(control_msg, reference) && accuracy_active_) {
-            accuracy_manager_.reset();
-            accuracy_status_ = "waiting_feedback";
+                                                     mpc.eval_plate,
+                                                     mpc.tolerance };
+        if (!tracking_monitor_.record(control_msg, reference)) {
+            latest_feedback_.reset();
         }
         publish_aligned_feedback();
     } else {
@@ -722,6 +721,11 @@ bool ArmorSolverNode::processArmors(
     target_msg.header.stamp = time;
     target_msg.header.frame_id = target_frame_;
     const auto cache_target = [&]() {
+        if (!target_msg.tracking || tracker_->tracker_state != TrackerState::TRACKING
+            || target_msg.id != armor_target_.id || target_msg.armors_num != armor_target_.armors_num)
+        {
+            reset_tracking_monitor();
+        }
         armor_target_ = target_msg;
         target_frame_sequence_ = frame.sequence;
         vision_start_ns_ = frame.timing.input_ns;
@@ -1071,12 +1075,20 @@ void ArmorSolverNode::serialCallback(
     }
     solver_->update_bullet_speed(bullet_speed);
     using Feedback = rm_interfaces::msg::SerialReceiveData;
+    aim_mode_ = serial_data->mode <= 1;
+    if (!aim_mode_) {
+        reset_tracking_monitor();
+        return;
+    }
     const auto status = serial_data->pose_sync_status;
     if (status == Feedback::POSE_DUPLICATE || status == Feedback::POSE_OUT_OF_ORDER) {
         return; // 只更新非姿态信息，保留上一份有效反馈和对齐窗口。
     }
     solver_->update_feedback(*serial_data);
     if (!serial_data->pose_valid || serial_data->pose_stamp_fallback
+        || serial_data->header.frame_id != target_frame_ || serial_data->header.stamp.sec < 0
+        || !std::isfinite(serial_data->yaw) || !std::isfinite(serial_data->pitch)
+        || (serial_data->dual_yaw_feedback && !std::isfinite(serial_data->yaw_small))
         || (status != Feedback::POSE_NORMAL && status != Feedback::POSE_RESET)) {
         reset_tracking_monitor();
         return;
@@ -1090,35 +1102,15 @@ void ArmorSolverNode::serialCallback(
 
 void ArmorSolverNode::reset_tracking_monitor() {
     tracking_monitor_.reset();
-    accuracy_manager_.reset();
-    if (accuracy_active_) {
-        accuracy_status_ = "no_reference";
-    }
+    latest_feedback_.reset();
 }
 
 void ArmorSolverNode::publish_aligned_feedback() {
-    if (!tracking_monitor_.has_ready_feedback()) {
-        return;
-    }
-    const bool track = track_pub_->get_subscription_count() > 0;
-    while (const auto result = tracking_monitor_.next(track)) {
-        if (track) {
+    while (auto result = tracking_monitor_.next()) {
+        if (track_pub_->get_subscription_count() > 0) {
             track_pub_->publish(make_tracking_debug(*result));
         }
-        if (!accuracy_active_) {
-            continue;
-        }
-        const auto sample_ns = rclcpp::Time(result->header.stamp).nanoseconds();
-        const auto age_ns = now().nanoseconds() - sample_ns;
-        if (age_ns >= accuracy_config_.feedback_timeout_ms * 1e6
-            || std::chrono::steady_clock::now() - result->received
-                >= std::chrono::duration<double, std::milli>(accuracy_config_.feedback_timeout_ms))
-        {
-            accuracy_status_ = "feedback_timeout";
-            continue;
-        }
-        accuracy_status_ = "waiting_feedback";
-        accuracy_manager_.observe(*result);
+        latest_feedback_ = std::move(result);
     }
 }
 
@@ -1131,80 +1123,14 @@ void ArmorSolverNode::declare_bounded(const char* name, double value, double low
     declare_parameter(name, value, descriptor);
 }
 
-void ArmorSolverNode::init_accuracy_monitor() {
-    declare_parameter("accuracy_manager.enable", true);
-    declare_parameter("accuracy_manager.debug", true);
-    declare_parameter("accuracy_manager.control_feed_rate", true);
-    const auto& defaults = accuracy_config_;
-    declare_bounded("accuracy_manager.rms_full_deg", defaults.rms_full_deg, 0.0, 180.0);
-    declare_bounded("accuracy_manager.rms_min_deg", defaults.rms_min_deg, 0.0, 180.0);
-    declare_parameter("accuracy_manager.min_feed_rate_hz", defaults.min_feed_rate_hz);
-    declare_parameter("accuracy_manager.max_feed_rate_hz", defaults.max_feed_rate_hz);
-    declare_bounded("accuracy_manager.rms_limit_deg", defaults.rms_limit_deg, 0.0, 180.0);
-    declare_bounded(
-        "accuracy_manager.statistics_window_ms",
-        defaults.statistics_window_ms,
-        1.0,
-        60000.0
-    );
-    declare_bounded(
-        "accuracy_manager.feedback_timeout_ms",
-        defaults.feedback_timeout_ms,
-        1.0,
-        60000.0
-    );
+void ArmorSolverNode::init_fire_monitor() {
+    declare_bounded("fire_ctrl_conf.feedback_timeout_ms", 20.0, 1.0, 100.0);
+    declare_bounded("fire_ctrl_conf.target_timeout_ms", 100.0, 1.0, 1000.0);
+    declare_parameter("fire_ctrl_conf.min_feed_rate_hz", 0);
+    declare_parameter("fire_ctrl_conf.max_feed_rate_hz", 20);
     debug_pub_ = create_publisher<rm_interfaces::msg::SolverDebug>(
-        "armor_solver/debug",
-        rclcpp::SensorDataQoS()
+        "armor_solver/debug", rclcpp::SensorDataQoS()
     );
-    refresh_accuracy_monitor();
-    accuracy_timer_ = create_wall_timer(
-        std::chrono::milliseconds(50),
-        std::bind(&ArmorSolverNode::refresh_accuracy_monitor, this)
-    );
-}
-
-void ArmorSolverNode::refresh_accuracy_monitor() {
-    const auto params = get_parameters(
-        { "accuracy_manager.enable",
-          "accuracy_manager.debug",
-          "accuracy_manager.rms_limit_deg",
-          "accuracy_manager.statistics_window_ms",
-          "accuracy_manager.feedback_timeout_ms",
-          "accuracy_manager.rms_full_deg",
-          "accuracy_manager.rms_min_deg",
-          "accuracy_manager.min_feed_rate_hz",
-          "accuracy_manager.max_feed_rate_hz",
-          "accuracy_manager.control_feed_rate" }
-    );
-    AccuracyConfig config;
-    config.rms_limit_deg = params[2].as_double();
-    config.statistics_window_ms = params[3].as_double();
-    config.feedback_timeout_ms = params[4].as_double();
-    config.rms_full_deg = params[5].as_double();
-    config.rms_min_deg = params[6].as_double();
-    config.min_feed_rate_hz = params[7].as_int();
-    config.max_feed_rate_hz = params[8].as_int();
-
-    std::lock_guard<std::mutex> lock(solver_state_mutex_);
-    accuracy_debug_ = params[1].as_bool();
-    control_feed_rate_ = params[9].as_bool();
-    const bool was_active = accuracy_active_;
-    accuracy_active_ = params[0].as_bool() && accuracy_manager_.configure(config);
-    if (!accuracy_active_) {
-        accuracy_manager_.reset();
-        accuracy_status_ = params[0].as_bool() ? "accuracy_invalid" : "accuracy_disabled";
-        return;
-    }
-    if (!was_active || config.statistics_window_ms != accuracy_config_.statistics_window_ms
-        || config.feedback_timeout_ms != accuracy_config_.feedback_timeout_ms)
-    {
-        accuracy_status_ = "waiting_feedback";
-    }
-    accuracy_config_ = config;
-    if (accuracy_manager_.expire(std::chrono::steady_clock::now(), now().nanoseconds())) {
-        accuracy_status_ = "feedback_timeout";
-    }
 }
 
 void ArmorSolverNode::init_heat_monitor() {
@@ -1241,40 +1167,59 @@ void ArmorSolverNode::refresh_heat_monitor() {
 }
 
 void ArmorSolverNode::check_fire_advice(rm_interfaces::msg::GimbalCmd& cmd) {
+    const auto params = get_parameters(
+        { "fire_ctrl_conf.feedback_timeout_ms", "fire_ctrl_conf.target_timeout_ms",
+          "fire_ctrl_conf.min_feed_rate_hz", "fire_ctrl_conf.max_feed_rate_hz" }
+    );
+    const auto decision_stamp = now();
     const auto command_time = std::chrono::steady_clock::now();
-    if (accuracy_active_ && accuracy_manager_.expire(command_time, now().nanoseconds())) {
-        accuracy_status_ = "feedback_timeout";
-    }
-    const auto* sample = accuracy_manager_.current(tracking_monitor_.armor_start_ns());
-    const auto rate = sample && control_feed_rate_ ? accuracy_manager_.feed_rate(*sample)
-                                                  : FeedRate {};
     const auto heat = heat_manager_.snapshot(command_time, heat_config_);
     const auto heat_status = heat_enabled_ && control_fire_ ? heat.status : HeatStatus::NORMAL;
-    const bool planned_fire = cmd.fire_advice;
-    const char* reason = fire_block_reason(
-        armor_target_.tracking,
-        cmd.reference_valid,
-        planned_fire,
-        control_feed_rate_ ? sample : nullptr,
-        accuracy_config_.rms_limit_deg,
-        control_feed_rate_ ? accuracy_status_ : "feed_disabled",
-        heat_status
+    const auto& mpc = solver_->get_mpc_debug();
+    const double image_age_ms = cmd.image_stamp.sec < 0 ? -1.0
+        : (decision_stamp.nanoseconds() - rclcpp::Time(cmd.image_stamp).nanoseconds()) * 1e-6;
+    const char* blocked = nullptr;
+    std::optional<FireSample> sample;
+    if (!armor_target_.tracking) {
+        blocked = "no_target";
+    } else if (tracker_->tracker_state != TrackerState::TRACKING) {
+        blocked = "target_unobserved";
+    } else if (!cmd.reference_valid) {
+        blocked = "plan_failed";
+    } else if (!aim_mode_) {
+        blocked = "waiting_aim_feedback";
+    } else if (!(image_age_ms >= 0.0 && image_age_ms < params[1].as_double())) {
+        blocked = "target_timeout";
+        reset_tracking_monitor();
+    } else if (mpc.plate < 0 || mpc.plate != mpc.eval_plate) {
+        blocked = "plate_mismatch";
+    } else if (!mpc.tolerance.valid()) {
+        blocked = "invalid_tolerance";
+    } else if (latest_feedback_) {
+        sample = tracking_monitor_.fire_sample(
+            *latest_feedback_, decision_stamp.nanoseconds(), command_time
+        );
+        if (!sample) {
+            blocked = "waiting_plate_feedback";
+        }
+    }
+    const auto decision = evaluate_fire(
+        blocked, sample, params[0].as_double(), heat_status, params[2].as_int(), params[3].as_int()
     );
-    cmd.fire_advice = reason == nullptr;
-    cmd.feed_rate_hz = cmd.fire_advice ? rate.requested_hz : 0;
+    cmd.fire_advice = decision.reason == nullptr;
+    cmd.feed_rate_hz = decision.feed_hz;
     if (debug_pub_->get_subscription_count() == 0) {
         return;
     }
     constexpr double MISSING = std::numeric_limits<double>::quiet_NaN();
     rm_interfaces::msg::SolverDebug msg;
-    msg.mpc_fire = planned_fire;
-    msg.rms_fire = rate.requested_hz > 0;
+    msg.tolerance_fire = decision.tolerance_fire;
+    msg.tolerance_ratio = decision.ratio;
     msg.heat_fire = heat_allows_fire(heat_status);
-    msg.feed_req = rate.requested_hz;
     msg.feed = cmd.feed_rate_hz;
     msg.fire = cmd.fire_advice;
-    msg.reason = reason ? reason : "normal";
-    msg.header.stamp = now();
+    msg.reason = decision.reason ? decision.reason : "normal";
+    msg.header.stamp = decision_stamp;
     msg.header.frame_id = target_frame_;
     msg.tracking = armor_target_.tracking;
     msg.id = msg.tracking ? armor_target_.id : "";
@@ -1283,12 +1228,8 @@ void ArmorSolverNode::check_fire_advice(rm_interfaces::msg::GimbalCmd& cmd) {
         ? cmd.distance
         : MISSING;
 
-    const bool show_accuracy = accuracy_active_ && accuracy_debug_;
-    fill_accuracy_debug(msg, show_accuracy ? sample : nullptr);
-    msg.rms_full = show_accuracy ? accuracy_config_.rms_full_deg : MISSING;
-    msg.rms_min = show_accuracy ? accuracy_config_.rms_min_deg : MISSING;
-    msg.rms_limit = show_accuracy ? accuracy_config_.rms_limit_deg : MISSING;
-    msg.feed_target = show_accuracy ? rate.target_hz : MISSING;
+    fill_tolerance_debug(msg, sample);
+    msg.future_facing = cmd.reference_valid ? angles::to_degrees(mpc.future_facing_rad) : MISSING;
     const bool show_heat = heat_enabled_ && heat_debug_;
     msg.heat = show_heat ? heat.heat : MISSING;
     msg.heat_max = show_heat ? heat.limit : MISSING;
