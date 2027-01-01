@@ -100,12 +100,14 @@ Solver::Solver(std::weak_ptr<rclcpp::Node> n): node_(n) {
  * @param target 目标状态信息
  * @param current_time 当前时间
  * @param tf2_buffer_ ros的坐标监听，用于获取云台姿态
+ * @param debug 可选的本次解算诊断快照，未订阅或未到采样时刻时传空指针
  * @return rm_interfaces::msg::GimbalCmd 
  */
 rm_interfaces::msg::GimbalCmd Solver::solve(
     rm_interfaces::msg::Target& target,
     const rclcpp::Time& current_time,
-    std::shared_ptr<tf2_ros::Buffer> tf2_buffer_
+    std::shared_ptr<tf2_ros::Buffer> tf2_buffer_,
+    rm_interfaces::msg::SolverDebug* debug
 ) {
     ballistic_debug_.reset();
     // Get newest parameters
@@ -190,6 +192,28 @@ rm_interfaces::msg::GimbalCmd Solver::solve(
     gimbal_cmd.yaw_vel = send_ypd_v.yaw;
     gimbal_cmd.pitch_vel = -send_ypd_v.pitch;
     gimbal_cmd.target_v_yaw = target_aim.state(7);
+
+    if (debug && ballistic_debug_) {
+        // 按实际分支记录本次解算使用的参数，避免从参数服务器读到尚未生效的值。
+        const double yaw_inclined = usesPointModel()
+            ? 0.0 : reduced_angle(target_aim.state(6) - gimbal_rpy_[2]);
+        debug->image_stamp = target.header.stamp;
+        debug->top_level = top_level;
+        debug->aim_mode = debugAimMode();
+        debug->yaw_diff_deg = gimbal_cmd.yaw_diff * 180.0 / M_PI;
+        debug->pitch_diff_deg = gimbal_cmd.pitch_diff * 180.0 / M_PI;
+        debug->shooting_range_width_mm = shooting_range_w_ * 1000.0;
+        debug->shooting_range_height_mm = shooting_range_h_ * 1000.0;
+        debug->max_out_error = max_out_error[top_level];
+        debug->yaw_error_mm = get_termination_dis(send_ypd.distance, gimbal_cmd.yaw_diff) * 1000.0;
+        debug->pitch_error_mm = get_termination_dis(send_ypd.distance, gimbal_cmd.pitch_diff) * 1000.0;
+        debug->yaw_limit_mm = shooting_range_w_ / 2.0 * std::cos(yaw_inclined)
+                              * debug->max_out_error * 1000.0;
+        debug->pitch_limit_mm = shooting_range_h_ / 2.0 * std::cos(pitch_inclined_)
+                                * debug->max_out_error * 1000.0;
+        debug->configured_predict2send_ms = predict2send_delay_ * 1000.0;
+        debug->image_to_predict_ms = prediction_delay_ * 1000.0;
+    }
 
     return gimbal_cmd;
 }

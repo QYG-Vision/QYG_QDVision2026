@@ -46,6 +46,19 @@ class PreviewStartup(unittest.IsolatedAsyncioTestCase):
 
 
 class LaunchGuards(unittest.TestCase):
+    def test_vehicle_diagnostics_are_read_only(self):
+        launch = runpy.run_path(str(ROOT / 'launch' / 'camera_preview.launch.py'))
+        start = launch['start_preview']
+        context = LaunchContext()
+        context.launch_configurations.update(with_camera='false', port='8765', viewer='')
+        with patch.dict(start.__globals__, Node=Mock()) as scope:
+            start(context, ROOT / 'config', {}, {})
+            params = scope['Node'].call_args.kwargs['parameters']
+        config = evaluate_parameters(context, normalize_parameters(params))[0]
+        self.assertEqual(list(config['capabilities']), ['connectionGraph'])
+        self.assertIn('^/armor_solver/solver_debug$', config['topic_whitelist'])
+        self.assertIn('^/serial/armor_send_debug$', config['topic_whitelist'])
+
     def test_jetson_launch_requires_configured_device_and_uses_physical_driver(self):
         generate = MODULE['generate_launch_description']
         component = Mock(wraps=MODULE['ComposableNode'])

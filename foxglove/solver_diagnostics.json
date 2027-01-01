@@ -1,0 +1,267 @@
+{
+  "configById": {
+    "Plot!qdmatch01": {
+      "paths": [
+        {
+          "value": "/armor_solver/solver_debug.match_distance_m",
+          "label": "匹配距离（−1 无匹配）",
+          "color": "#24B3A2",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "foxglovePanelTitle": "预测点到最近同号观测点（m）"
+    },
+    "Plot!qdangles2": {
+      "paths": [
+        {
+          "value": "/armor_solver/solver_debug.yaw_diff_deg",
+          "label": "Yaw 左正",
+          "color": "#648DFA",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/armor_solver/solver_debug.pitch_diff_deg",
+          "label": "Pitch 下正",
+          "color": "#F0983B",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "foxglovePanelTitle": "云台角度误差（°）"
+    },
+    "Plot!qdmode001": {
+      "paths": [
+        {
+          "value": "/armor_solver/solver_debug.top_level",
+          "label": "旋转等级",
+          "color": "#24B3A2",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/armor_solver/solver_debug.aim_mode",
+          "label": "模式 1 单板 / 2 直接 / 3 等待",
+          "color": "#F0983B",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "foxglovePanelTitle": "旋转等级与解算模式"
+    },
+    "RawMessages!qdsolve01": {
+      "topicPath": "/armor_solver/solver_debug",
+      "diffTopicPath": "",
+      "diffMethod": "custom",
+      "diffEnabled": false,
+      "showFullMessageForDiff": false,
+      "foxglovePanelTitle": "解算快照 · 范围、比例与时间"
+    },
+    "Plot!qdyawlim1": {
+      "paths": [
+        {
+          "value": "/armor_solver/solver_debug.yaw_error_mm",
+          "label": "水平偏差",
+          "color": "#648DFA",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/armor_solver/solver_debug.yaw_limit_mm",
+          "label": "水平单侧限值",
+          "color": "#F0983B",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "foxglovePanelTitle": "水平（mm）"
+    },
+    "Plot!qdpitlim1": {
+      "paths": [
+        {
+          "value": "/armor_solver/solver_debug.pitch_error_mm",
+          "label": "垂直偏差",
+          "color": "#24B3A2",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/armor_solver/solver_debug.pitch_limit_mm",
+          "label": "垂直单侧限值",
+          "color": "#F0983B",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "foxglovePanelTitle": "垂直（mm）"
+    },
+    "Plot!qdimgtime": {
+      "paths": [
+        {
+          "value": "/armor_solver/solver_debug.image_to_predict_ms",
+          "label": "图像到解算开始",
+          "color": "#648DFA",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "foxglovePanelTitle": "图像到解算（ms）"
+    },
+    "Plot!qdsoltime": {
+      "paths": [
+        {
+          "value": "/armor_solver/solver_debug.solve_ms",
+          "label": "解算耗时",
+          "color": "#24B3A2",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/serial/armor_send_debug.predict_to_send_ms",
+          "label": "解算开始至主机写入返回",
+          "color": "#F0983B",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "foxglovePanelTitle": "解算与发送（ms）"
+    },
+    "Plot!qdcfgtime": {
+      "paths": [
+        {
+          "value": "/armor_solver/solver_debug.configured_predict2send_ms",
+          "label": "配置值",
+          "color": "#648DFA",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "foxglovePanelTitle": "额外预测配置（ms）"
+    },
+    "RawMessages!qdsend001": {
+      "topicPath": "/serial/armor_send_debug",
+      "diffTopicPath": "",
+      "diffMethod": "custom",
+      "diffEnabled": false,
+      "showFullMessageForDiff": false,
+      "foxglovePanelTitle": "主机串口写入 · 只收反馈时无数据"
+    },
+    "Tab!qddiagnose": {
+      "activeTabIdx": 0,
+      "tabs": [
+        {
+          "title": "跟踪与模式",
+          "layout": {
+            "direction": "row",
+            "first": {
+              "direction": "column",
+              "first": "Plot!qdmatch01",
+              "second": "Plot!qdangles2",
+              "splitPercentage": 50
+            },
+            "second": {
+              "direction": "column",
+              "first": "Plot!qdmode001",
+              "second": "RawMessages!qdsolve01",
+              "splitPercentage": 36
+            },
+            "splitPercentage": 55
+          }
+        },
+        {
+          "title": "指向误差与单侧限值",
+          "layout": {
+            "direction": "column",
+            "first": "Plot!qdyawlim1",
+            "second": "Plot!qdpitlim1",
+            "splitPercentage": 50
+          }
+        },
+        {
+          "title": "延迟与配置",
+          "layout": {
+            "direction": "row",
+            "first": {
+              "direction": "column",
+              "first": "Plot!qdimgtime",
+              "second": "Plot!qdsoltime",
+              "splitPercentage": 50
+            },
+            "second": {
+              "direction": "column",
+              "first": "Plot!qdcfgtime",
+              "second": "RawMessages!qdsend001",
+              "splitPercentage": 50
+            },
+            "splitPercentage": 62
+          }
+        }
+      ]
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "linkedGlobalVariables": [],
+  "playbackConfig": {
+    "speed": 1,
+    "messageOrder": "receiveTime"
+  },
+  "layout": "Tab!qddiagnose"
+}

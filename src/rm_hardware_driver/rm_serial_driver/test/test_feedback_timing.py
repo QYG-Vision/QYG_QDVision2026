@@ -13,7 +13,7 @@ import pytest
 import rclpy
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
-from rm_interfaces.msg import SerialReceiveData
+from rm_interfaces.msg import GimbalCmd, SerialReceiveData, SerialSendDebug
 from tf2_msgs.msg import TFMessage
 
 
@@ -132,7 +132,40 @@ def test_infantry_feedback_time(
         if feedback_only:
             assert node.count_subscribers('/armor_solver/cmd_gimbal') == 0
             assert node.count_subscribers('/rune_solver/cmd_gimbal') == 0
+            assert node.count_publishers('/serial/armor_send_debug') == 0
             assert not select.select([master], [], [], 0.1)[0]
+        elif wire_format == 'qd24-a5-5a-us':
+            # 只写伪终端，检查延迟沿用指令时间戳，打符和无目标帧不混入自瞄统计。
+            samples = []
+            node.create_subscription(SerialSendDebug, '/serial/armor_send_debug',
+                                     samples.append, qos_profile_sensor_data)
+            armor = node.create_publisher(GimbalCmd, '/armor_solver/cmd_gimbal',
+                                          qos_profile_sensor_data)
+            rune = node.create_publisher(GimbalCmd, '/rune_solver/cmd_gimbal',
+                                         qos_profile_sensor_data)
+            wait_for(lambda: armor.get_subscription_count() and rune.get_subscription_count()
+                     and node.count_publishers('/serial/armor_send_debug'))
+
+            def write_command(publisher, distance):
+                cmd = GimbalCmd()
+                cmd.id = '1'
+                cmd.distance = distance
+                cmd.header.stamp = node.get_clock().now().to_msg()
+                publisher.publish(cmd)
+                wait_for(lambda: select.select([master], [], [], 0)[0])
+                assert len(os.read(master, 24)) == 24
+
+            write_command(rune, 1.0)
+            write_command(armor, -1.0)
+            rclpy.spin_once(node, timeout_sec=0.15)
+            assert not samples
+            write_command(armor, 1.0)
+            wait_for(lambda: samples)
+            result = samples[0]
+            start = Time.from_msg(result.header.stamp).nanoseconds
+            end = Time.from_msg(result.write_return_stamp).nanoseconds
+            assert end >= start > 0
+            assert result.predict_to_send_ms == pytest.approx((end - start) / 1e6)
     finally:
         if proc is not None and proc.poll() is None:
             proc.send_signal(signal.SIGINT)

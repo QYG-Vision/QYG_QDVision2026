@@ -148,6 +148,8 @@ private:
     rclcpp::Publisher<rm_interfaces::msg::Armors>::SharedPtr armors_pub_;
     rclcpp::Publisher<rm_interfaces::msg::Target>::SharedPtr target_pub_;
     rclcpp::Publisher<Tracker::TrackingDebug>::SharedPtr tracking_debug_pub_;
+    rclcpp::Publisher<rm_interfaces::msg::SolverDebug>::SharedPtr solver_debug_pub_;
+    std::chrono::steady_clock::time_point next_solver_debug_{};
     uint8_t last_debug_aim_mode_ = Tracker::TrackingDebug::NO_SOLUTION;
     rclcpp::Publisher<rm_interfaces::msg::GimbalCmd>::SharedPtr gimbal_pub_;
     rclcpp::Publisher<rm_interfaces::msg::BallisticDebug>::SharedPtr ballistic_debug_pub_;

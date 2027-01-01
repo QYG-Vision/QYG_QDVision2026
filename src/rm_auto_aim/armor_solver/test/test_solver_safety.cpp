@@ -109,7 +109,9 @@ TEST_F(AdviceGuardTest, invalid_samples_cancel_previous_feedback_and_reject_bad_
 TEST(SolverSafety, stationary_target_keeps_level_zero_and_disabled_ballistics_veto_advice) {
     rclcpp::init(0, nullptr);
     FYT_REGISTER_LOGGER("armor_solver", "/tmp/qd_solver_safety_test", ERROR);
-    auto node = std::make_shared<rclcpp::Node>("solver_safety_test");
+    rclcpp::NodeOptions options;
+    options.append_parameter_override("solver.top0.max_out_error", 0.7);
+    auto node = std::make_shared<rclcpp::Node>("solver_safety_test", options);
     node->declare_parameter("gimble_frame", "gimbal_link");
     Solver solver(node);
     EXPECT_EQ(solver.debugAimMode(), Debug::NO_SOLUTION);
@@ -128,7 +130,21 @@ TEST(SolverSafety, stationary_target_keeps_level_zero_and_disabled_ballistics_ve
     target.position_armor.x = 2.0;
     target.tracking = true;
     for (int i = 0; i < 3; ++i) {
-        const auto cmd = solver.solve(target, node->now(), buffer);
+        const double configured = i == 0 ? 0.11 : 0.05;
+        node->set_parameter(rclcpp::Parameter("solver.predict2send_delay", configured));
+        rm_interfaces::msg::SolverDebug debug;
+        const auto cmd = solver.solve(target, node->now(), buffer, &debug);
+        EXPECT_EQ(debug.image_stamp, target.header.stamp);
+        EXPECT_EQ(debug.aim_mode, Debug::POINT_MODEL);
+        EXPECT_EQ(debug.top_level, 0);
+        EXPECT_DOUBLE_EQ(debug.shooting_range_width_mm, 135.0);
+        EXPECT_DOUBLE_EQ(debug.shooting_range_height_mm, 135.0);
+        EXPECT_DOUBLE_EQ(debug.max_out_error, 0.7);
+        EXPECT_NEAR(debug.yaw_limit_mm, 47.25, 1e-6);
+        EXPECT_NEAR(debug.pitch_limit_mm, 45.64, 1e-4);
+        EXPECT_DOUBLE_EQ(debug.yaw_error_mm, 0.0);
+        EXPECT_DOUBLE_EQ(debug.pitch_error_mm, 0.0);
+        EXPECT_DOUBLE_EQ(debug.configured_predict2send_ms, configured * 1000.0);
         EXPECT_EQ(solver.get_top_level(), 0);
         EXPECT_EQ(solver.debugAimMode(), Debug::POINT_MODEL);
         EXPECT_EQ(solver.gimbalStamp(), pose.header.stamp);

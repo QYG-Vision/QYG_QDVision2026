@@ -17,6 +17,8 @@
 #define SERIAL_DRIVER_INFANTRY_PROTOCOL_HPP_
 
 #include "rm_serial_driver/protocol.hpp"
+#include "rm_interfaces/msg/serial_send_debug.hpp"
+#include <chrono>
 
 namespace qd::serial_driver::protocol {
 // 步兵通信协议
@@ -40,6 +42,10 @@ public:
   std::string getErrorMessage() override { return packet_tool_->getErrorMessage(); }
 
 private:
+  void sendCommand(const rm_interfaces::msg::GimbalCmd &data, bool from_armor);
+  rclcpp::Publisher<rm_interfaces::msg::SerialSendDebug>::SharedPtr send_debug_pub_;
+  rclcpp::Clock::SharedPtr clock_;
+  std::chrono::steady_clock::time_point next_send_debug_{};
   FixedPacketTool<24>::SharedPtr packet_tool_;
 };
 }  // namespace qd::serial_driver::protocol

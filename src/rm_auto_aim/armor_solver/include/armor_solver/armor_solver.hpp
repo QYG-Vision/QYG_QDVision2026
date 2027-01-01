@@ -34,6 +34,7 @@
 // project
 #include "armor_solver/bullet_speed_state.hpp"
 #include "rm_interfaces/msg/gimbal_cmd.hpp"
+#include "rm_interfaces/msg/solver_debug.hpp"
 #include "rm_interfaces/msg/target.hpp"
 #include "rm_interfaces/msg/tracking_debug.hpp"
 #include "rm_utils/logger/log.hpp"
@@ -143,7 +144,8 @@ public:
     rm_interfaces::msg::GimbalCmd solve(
         rm_interfaces::msg::Target& target_msg,
         const rclcpp::Time& current_time,
-        std::shared_ptr<tf2_ros::Buffer> tf2_buffer_
+        std::shared_ptr<tf2_ros::Buffer> tf2_buffer_,
+        rm_interfaces::msg::SolverDebug* debug = nullptr
     );
 
     /**

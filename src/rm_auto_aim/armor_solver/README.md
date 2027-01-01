@@ -39,6 +39,21 @@
 
 自瞄和打符解算固定使用 **23 m/s**（`qd::kFixedBulletSpeedMps`）。`/serial/receive.bullet_speed` 保留电控原始上报值，仅用于反馈有效性检查。自瞄收到首个有限且为正的弹速前不会进行弹道补偿或建议开火。
 
+### 笔记本 Foxglove 只读诊断
+
+车端更新代码后，先停止视觉会话，按[Jetson 部署说明](../../../docs/Jetson部署与软件验收-Lonesome-George.md#3-生成-engine-并编译)重新编译并重启主程序。新增了两种 ROS 消息，仅更新 YAML 不会出现新话题。在笔记本连接车端原有 Foxglove 桥接，导入 [solver_diagnostics.json](../../../foxglove/solver_diagnostics.json)。这个布局只订阅以下两条话题，不加载图像。
+
+| 话题 | 发布条件 | 数据 |
+| --- | --- | --- |
+| `/armor_solver/solver_debug` | `debug: true` 且正在跟踪、有解算结果 | 预测和观测的距离、云台指向误差、模式、范围参数、配置延迟和解算耗时 |
+| `/serial/armor_send_debug` | 步兵协议下有效距离的自瞄指令完整写入主机串口后 | 从解算开始到主机写入返回的耗时。仅收反馈、监测、打符、虚拟串口或无目标时没有此样本 |
+
+两个发布者各自在有订阅时最高采样 10 Hz，只保留最新一条。两条消息独立采样，比较同一次解算时核对 `header.stamp`，不要按 Foxglove 收到消息的先后顺序配对。停止更新时面板可能仍显示最后一帧。
+
+- **跟踪与模式**。`match_distance_m` 是单板预测点到最近同号观测点的距离，−1 表示没有匹配。`yaw_diff_deg` 左正，`pitch_diff_deg` 下正。`top_level` 为旋转等级，`aim_mode` 取值见下节。要看完整位置向量，可额外订阅 `/armor_solver/tracking_debug`。
+- **指向误差与单侧限值**。135 mm 是整条边长，中心到边是 67.5 mm。`max_out_error` 按比例缩放这段距离，0.7 表示七成，1.8 表示 1.8 倍。当前 top0 单板模型的水平单侧限值为 47.25 mm，考虑 15° 倾角后垂直约 45.64 mm。分别对比同轴的 `*_error_mm` 和 `*_limit_mm`。这只反映云台相对期望指向的误差，跟踪匹配距离另算。
+- **延迟与配置**。`configured_predict2send_ms` 是解算器读取的配置值，目前为 110 ms。`image_to_predict_ms` 是图像时间到解算开始的间隔。`solve_ms` 是单次解算调用耗时。`predict_to_send_ms` 已包含解算时间，不要再次相加。主机写入返回无法说明电控何时收到或执行指令。
+
 ### 切板诊断和异常保护
 
 开启 `debug` 后，Foxglove 可订阅 `/armor_solver/tracking_debug`。按 `header.stamp` 与同帧的 `/armor_solver/target` 对照。断流超时的重置记录使用超时处理时刻。

@@ -122,6 +122,8 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
     );
     tracking_debug_pub_ = this->create_publisher<Tracker::TrackingDebug>(
         "armor_solver/tracking_debug", rclcpp::SensorDataQoS());
+    solver_debug_pub_ = this->create_publisher<rm_interfaces::msg::SolverDebug>(
+        "armor_solver/solver_debug", rclcpp::SensorDataQoS().keep_last(1));
     gimbal_pub_ = this->create_publisher<rm_interfaces::msg::GimbalCmd>(
         "armor_solver/cmd_gimbal",
         rclcpp::SensorDataQoS()
@@ -246,8 +248,16 @@ void ArmorSolverNode::timerCallback() {
         return;
     }
 
+    std::optional<rm_interfaces::msg::SolverDebug> snapshot;
     if (armor_target_.tracking) {
         try {
+            const auto now = std::chrono::steady_clock::now();
+            if (debug_mode_ && now >= next_solver_debug_) {
+                next_solver_debug_ = now + std::chrono::milliseconds(100);
+                if (solver_debug_pub_->get_subscription_count() > 0) {
+                    snapshot.emplace();
+                }
+            }
             rclcpp::Time solve_start_time = this->now();
             FYT_DEBUG(
                 "armor_solver",
@@ -256,7 +266,16 @@ void ArmorSolverNode::timerCallback() {
             );
             const int previous_level = solver_->get_top_level();
             const bool previous_point_model = solver_->usesPointModel();
-            control_msg = solver_->solve(armor_target_, solve_start_time, tf2_buffer_);
+            const auto start = snapshot ? std::chrono::steady_clock::now() : now;
+            control_msg = solver_->solve(armor_target_, solve_start_time, tf2_buffer_,
+                                         snapshot ? &*snapshot : nullptr);
+            if (snapshot) {
+                snapshot->solve_ms = std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - start).count();
+                const double distance = tracker_->choose_position_diff;
+                snapshot->match_distance_m = distance == std::numeric_limits<double>::max()
+                    ? -1.0 : distance;
+            }
             const bool model_changed = solver_->get_top_level() != previous_level
                 || solver_->usesPointModel() != previous_point_model;
             if (model_changed) {
@@ -275,6 +294,9 @@ void ArmorSolverNode::timerCallback() {
             );
 
             control_msg.header.stamp = solve_start_time;
+            if (snapshot) {
+                snapshot->header = control_msg.header;
+            }
 
             if (const auto debug = solver_->get_ballistic_debug()) {
                 rm_interfaces::msg::BallisticDebug debug_msg;
@@ -289,6 +311,7 @@ void ArmorSolverNode::timerCallback() {
             }
 
         } catch (...) {
+            snapshot.reset();
             control_msg.fire_advice = false;
             tracker_->events |= Tracker::TrackingDebug::INVALID_STATE;
             publishTrackingDebug();
@@ -303,6 +326,9 @@ void ArmorSolverNode::timerCallback() {
     publishMarkers(armor_target_, control_msg);
 
     gimbal_pub_->publish(std::make_unique<rm_interfaces::msg::GimbalCmd>(std::move(control_msg)));
+    if (snapshot && snapshot->aim_mode != Tracker::TrackingDebug::NO_SOLUTION) {
+        solver_debug_pub_->publish(*snapshot);
+    }
 }
 
 /**
