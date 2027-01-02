@@ -110,6 +110,9 @@ private:
         const rm_interfaces::msg::GimbalCmd& gimbal_cmd
     ) noexcept;
 
+    // 丢失目标时保持当前电控反馈角度，避免无目标帧造成回零指令。
+    void holdCurrentGimbalCommand(rm_interfaces::msg::GimbalCmd& command) noexcept;
+
     void setModeCallback(
         const std::shared_ptr<rm_interfaces::srv::SetMode::Request> request,
         std::shared_ptr<rm_interfaces::srv::SetMode::Response> response

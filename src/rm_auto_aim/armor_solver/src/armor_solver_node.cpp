@@ -275,15 +275,19 @@ void ArmorSolverNode::timerCallback() {
         FYT_WARN("armor_solver", "Input timed out after {:.3f}s; target invalidated", input_timeout_);
     }
 
-    // If target never detected
+    // If target never detected, keep the current gimbal pose instead of sending
+    // a zero-angle command. The negative distance keeps fire advice disabled.
     if (armor_target_.header.frame_id.empty()) {
+        holdCurrentGimbalCommand(control_msg);
         gimbal_pub_->publish(std::make_unique<rm_interfaces::msg::GimbalCmd>(std::move(control_msg))
         );
         return;
     }
 
     std::optional<rm_interfaces::msg::SolverDebug> snapshot;
-    if (armor_target_.tracking) {
+    // A temporary loss can leave a stale prediction after a fast target motion.
+    // Hold the measured gimbal pose until the tracker is back in TRACKING.
+    if (armor_target_.tracking && tracker_->tracker_state == TrackerState::TRACKING) {
         try {
             const auto now = std::chrono::steady_clock::now();
             if (debug_mode_ && now >= next_solver_debug_) {
@@ -348,11 +352,13 @@ void ArmorSolverNode::timerCallback() {
 
         } catch (...) {
             snapshot.reset();
-            control_msg.fire_advice = false;
+            holdCurrentGimbalCommand(control_msg);
             tracker_->events |= Tracker::TrackingDebug::INVALID_STATE;
             publishTrackingDebug();
             FYT_ERROR("armor_solver", "Something went wrong in solver!");
         }
+    } else {
+        holdCurrentGimbalCommand(control_msg);
     }
 
     fire_guard_.apply(
@@ -364,6 +370,36 @@ void ArmorSolverNode::timerCallback() {
     gimbal_pub_->publish(std::make_unique<rm_interfaces::msg::GimbalCmd>(std::move(control_msg)));
     if (snapshot && snapshot->aim_mode != Tracker::TrackingDebug::NO_SOLUTION) {
         solver_debug_pub_->publish(*snapshot);
+    }
+}
+
+void ArmorSolverNode::holdCurrentGimbalCommand(rm_interfaces::msg::GimbalCmd& command) noexcept {
+    command.id = "0";
+    command.distance = -1.0;
+    command.fire_advice = false;
+    command.yaw_vel = 0.0;
+    command.pitch_vel = 0.0;
+    command.target_v_yaw = 0.0;
+    command.yaw_diff = 0.0;
+    command.pitch_diff = 0.0;
+
+    try {
+        const auto transform = tf2_buffer_->lookupTransform(
+            target_frame_, gimble_frame_, tf2::TimePointZero);
+        tf2::Quaternion q;
+        tf2::fromMsg(transform.transform.rotation, q);
+        double roll = 0.0;
+        double pitch = 0.0;
+        double yaw = 0.0;
+        tf2::Matrix3x3(q).getRPY(roll, pitch, yaw);
+        if (std::isfinite(yaw) && std::isfinite(pitch)) {
+            command.yaw = reduced_angle(yaw);
+            command.pitch = pitch;
+            command.exp_yaw = command.yaw;
+            command.exp_pitch = command.pitch;
+        }
+    } catch (const tf2::TransformException&) {
+        // 没有反馈 TF 时保留初始化的零角度，但仍保持无目标和禁火。
     }
 }
 
