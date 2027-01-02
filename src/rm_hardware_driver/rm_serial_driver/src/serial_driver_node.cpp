@@ -30,6 +30,7 @@
 #include <rclcpp/rclcpp.hpp>
 // project
 #include "rm_serial_driver/uart_transporter.hpp"
+#include "rm_utils/angle_units.hpp"
 #include "rm_utils/logger/log.hpp"
 #include "rm_utils/math/utils.hpp"
 
@@ -301,6 +302,7 @@ void SerialDriverNode::listenLoop() {
             t.child_frame_id = target_frame_ + "_rectify";
             tf_broadcaster_->sendTransform(t);
 
+            qd::utils::fillDegreeFields(receive_data);
             serial_receive_data_pub_->publish(
                 std::make_unique<rm_interfaces::msg::SerialReceiveData>(std::move(receive_data))
             );

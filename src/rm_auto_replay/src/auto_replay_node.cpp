@@ -8,6 +8,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <rm_interfaces/msg/serial_receive_data.hpp>
 #include <rm_interfaces/srv/set_mode.hpp>
+#include <rm_utils/angle_units.hpp>
 #include <rm_utils/heartbeat.hpp>
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/image.hpp>
@@ -244,6 +245,7 @@ private:
         serial_msg.pitch = sr.pitch;
         serial_msg.yaw = sr.yaw;
 
+        qd::utils::fillDegreeFields(serial_msg);
         serial_receive_data_pub_->publish(
             std::make_unique<rm_interfaces::msg::SerialReceiveData>(std::move(serial_msg))
         );

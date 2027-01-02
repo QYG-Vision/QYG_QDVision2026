@@ -20,6 +20,7 @@
 // project
 #include "rm_interfaces/msg/serial_receive_data.hpp"
 #include "rm_interfaces/srv/set_mode.hpp"
+#include "rm_utils/angle_units.hpp"
 #include "rm_utils/logger/log.hpp"
 #include "rm_utils/math/utils.hpp"
 #include "rm_utils/heartbeat.hpp"
@@ -91,6 +92,7 @@ public:
       transform_stamped_.transform.rotation = tf2::toMsg(q);
       transform_stamped_.header.frame_id = "odom";
       transform_stamped_.child_frame_id = "gimbal_link";
+      qd::utils::fillDegreeFields(serial_receive_data_msg);
       serial_receive_data_pub_->publish(
         std::make_unique<rm_interfaces::msg::SerialReceiveData>(std::move(serial_receive_data_msg))
       );

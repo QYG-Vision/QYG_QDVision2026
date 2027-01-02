@@ -25,6 +25,7 @@
 #include <cv_bridge/cv_bridge.h>
 #include <image_transport/image_transport.hpp>
 #include <sensor_msgs/image_encodings.hpp>
+#include "rm_utils/angle_units.hpp"
 
 namespace qd::auto_aim {
 namespace {
@@ -269,6 +270,7 @@ void ArmorSolverNode::timerCallback() {
         armor_target_ = rm_interfaces::msg::Target();
         armor_target_.header.frame_id = target_frame_;
         armor_target_.header.stamp = this->now();
+        qd::utils::fillDegreeFields(armor_target_);
         target_pub_->publish(armor_target_);
         publishTrackingDebug();
         last_input_time_.reset();
@@ -279,6 +281,7 @@ void ArmorSolverNode::timerCallback() {
     // a zero-angle command. The negative distance keeps fire advice disabled.
     if (armor_target_.header.frame_id.empty()) {
         holdCurrentGimbalCommand(control_msg);
+        qd::utils::fillDegreeFields(control_msg);
         gimbal_pub_->publish(std::make_unique<rm_interfaces::msg::GimbalCmd>(std::move(control_msg))
         );
         return;
@@ -343,6 +346,7 @@ void ArmorSolverNode::timerCallback() {
                 debug_msg.compensated_pitch = debug->compensated_pitch_rad;
                 debug_msg.delta_pitch =
                     debug_msg.compensated_pitch - debug_msg.geometric_pitch;
+                qd::utils::fillDegreeFields(debug_msg);
                 debug_msg.ballistic_enabled = debug->ballistic_enabled;
                 debug_msg.ballistic_success = debug->ballistic_success;
                 if (ballistic_debug_pub_->get_subscription_count() > 0) {
@@ -367,6 +371,7 @@ void ArmorSolverNode::timerCallback() {
         feedback_timeout_);
     publishMarkers(armor_target_, control_msg);
 
+    qd::utils::fillDegreeFields(control_msg);
     gimbal_pub_->publish(std::make_unique<rm_interfaces::msg::GimbalCmd>(std::move(control_msg)));
     if (snapshot && snapshot->aim_mode != Tracker::TrackingDebug::NO_SOLUTION) {
         solver_debug_pub_->publish(*snapshot);
@@ -900,6 +905,7 @@ bool ArmorSolverNode::processArmors(
             );
             tracker_->init(armors_msg);
             target_msg.tracking = false;
+            qd::utils::fillDegreeFields(target_msg);
             armor_target_ = target_msg;
             publishTrackingDebug();
             target_pub_->publish(std::make_unique<rm_interfaces::msg::Target>(std::move(target_msg))
@@ -963,6 +969,7 @@ bool ArmorSolverNode::processArmors(
         measure_msg.yaw = tracker_->measurement(3);
         measure_msg.armor_pitch = armor_pitch;
         measure_msg.armor_roll = armor_roll;
+        qd::utils::fillDegreeFields(measure_msg);
         measure_pub_->publish(
             std::make_unique<rm_interfaces::msg::Measurement>(std::move(measure_msg))
         );
@@ -1005,6 +1012,7 @@ bool ArmorSolverNode::processArmors(
         // NIS chi-square consistency test
         target_msg.nis = tracker_->ekf->getNIS();
     }
+    qd::utils::fillDegreeFields(target_msg);
     armor_target_ = target_msg;
     fire_guard_.setObservationValid(target_msg.tracking);
     publishTrackingDebug();

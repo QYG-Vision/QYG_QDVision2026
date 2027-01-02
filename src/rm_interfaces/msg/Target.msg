@@ -12,5 +12,6 @@ int32 top_level
 float64[] dz_list
 float64[] radius_list
 float64 nis
-
-
+# 目标朝向和自转速度的度制副本，仅用于显示和调试。
+float64 yaw_deg
+float64 v_yaw_deg_s

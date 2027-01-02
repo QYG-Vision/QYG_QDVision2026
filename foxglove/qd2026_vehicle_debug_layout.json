@@ -71,7 +71,10 @@
       "enabledMarkerTopics": [],
       "foxglovePanelTitle": "自瞄识别画面",
       "mode": "fit",
-      "pan": { "x": 0, "y": 0 },
+      "pan": {
+        "x": 0,
+        "y": 0
+      },
       "rotation": 0,
       "synchronize": false,
       "transformMarkers": false,
@@ -84,7 +87,11 @@
         "distance": 4,
         "perspective": true,
         "phi": 0.7853981633974483,
-        "targetOffset": [0, 0, 0],
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
         "thetaOffset": 0,
         "fovy": 0.7853981633974483,
         "near": 0.01,
@@ -105,7 +112,9 @@
       "clickToPublishPoseEstimateThetaDeviation": 0.2617993877991494,
       "customBackgroundColor": "#111827",
       "diffModeEnabled": false,
-      "expandedKeys": ["name:Topics"],
+      "expandedKeys": [
+        "name:Topics"
+      ],
       "followMode": "follow-orientation",
       "followTf": "gimbal_link",
       "modifiedNamespaceTopics": [],
@@ -124,13 +133,48 @@
     },
     "Plot!qdangle01": {
       "paths": [
-        { "value": "/serial/receive.yaw", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/serial/receive.pitch", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/serial/receive.roll", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/follow_test/armor_cmd_gimbal.exp_yaw", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/follow_test/armor_cmd_gimbal.exp_pitch", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/follow_test/armor_cmd_gimbal.yaw_diff", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/follow_test/armor_cmd_gimbal.pitch_diff", "enabled": true, "timestampMethod": "receiveTime" }
+        {
+          "value": "/serial/receive.yaw_deg",
+          "label": "反馈 Yaw",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/serial/receive.pitch_deg",
+          "label": "反馈 Pitch",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/serial/receive.roll_deg",
+          "label": "反馈 Roll",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/armor_solver/cmd_gimbal.exp_yaw_deg",
+          "label": "期望 Yaw",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/armor_solver/cmd_gimbal.exp_pitch_deg",
+          "label": "期望 Pitch",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/armor_solver/cmd_gimbal.yaw_diff_deg",
+          "label": "Yaw 误差",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/armor_solver/cmd_gimbal.pitch_diff_deg",
+          "label": "Pitch 误差",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        }
       ],
       "minYValue": "",
       "maxYValue": "",
@@ -142,7 +186,7 @@
       "isSynced": true,
       "xAxisVal": "timestamp",
       "sidebarDimension": 240,
-      "foxglovePanelTitle": "云台反馈 / 指令 / 误差（角度）"
+      "foxglovePanelTitle": "云台反馈 / 指令 / 误差（°）"
     },
     "RawMessages!qdserial1": {
       "topicPath": "/serial/receive",
@@ -154,14 +198,48 @@
     },
     "Plot!qdtargetp1": {
       "paths": [
-        { "value": "/armor_solver/target.position.x", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/armor_solver/target.position.y", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/armor_solver/target.position.z", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/armor_solver/target.velocity.x", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/armor_solver/target.velocity.y", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/armor_solver/target.velocity.z", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/armor_solver/target.yaw", "enabled": true, "timestampMethod": "receiveTime" },
-        { "value": "/armor_solver/target.v_yaw", "enabled": true, "timestampMethod": "receiveTime" }
+        {
+          "value": "/armor_solver/target.position.x",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/armor_solver/target.position.y",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/armor_solver/target.position.z",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/armor_solver/target.velocity.x",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/armor_solver/target.velocity.y",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/armor_solver/target.velocity.z",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/armor_solver/target.yaw_deg",
+          "label": "目标 Yaw（°）",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/armor_solver/target.v_yaw_deg_s",
+          "label": "目标自转速度（°/s）",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        }
       ],
       "minYValue": "",
       "maxYValue": "",
@@ -216,7 +294,7 @@
       "foxglovePanelTitle": "相机分辨率与内参"
     },
     "RawMessages!qdcommand1": {
-      "topicPath": "/follow_test/armor_cmd_gimbal",
+      "topicPath": "/armor_solver/cmd_gimbal",
       "diffTopicPath": "",
       "diffMethod": "custom",
       "diffEnabled": false,

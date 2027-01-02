@@ -10,6 +10,8 @@
 * `armor_solver/measurement` (`rm_interfaces/msg/Measurement`) - EKF的输入观测量
 * `armor_solver/cmd_gimbal` (`rm_interfaces/msg/GimbalCmd`) - 云台控制指令
 
+消息里的原始角度字段仍按控制协议使用 rad，角速度使用 rad/s。为方便 Foxglove 观察，同一消息增加了 `yaw_deg`、`pitch_deg`、`exp_yaw_deg`、`exp_pitch_deg`、`yaw_diff_deg`、`pitch_diff_deg` 以及对应的 `*_deg_s` 字段。这些字段只用于显示，不参与串口编码。`target`、`measurement`、`serial/receive` 和 `ballistic_debug` 也提供同名的度制副本。
+
 ### 订阅话题
 
 *  `armor_detector/armors` (`rm_interfaces/msg/Armors`) - 识别到的装甲板信息

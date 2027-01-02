@@ -41,6 +41,8 @@ uint32 计数。微秒模式下 1 ms 对应 1000 个计数，约每 71 分 35 �
 ### 发布话题
 
 *  `serial/receive` (`rm_interfaces/msg/SerialReceiveData`) - 下位机发送到上位机的数据
+
+`serial/receive.roll/pitch/yaw` 以及串口协议本身仍保持 rad。消息同时提供 `roll_deg`、`pitch_deg`、`yaw_deg` 作为显示用度制副本，TF 和串口编码不会读取这些副本。
 *  `tf` (`geometry_msgs/msg/TransformStamped`) - 云台的tf变换
   
 ### Subscribed Topics

@@ -29,6 +29,7 @@
 
 #include <Eigen/Geometry>
 // project
+#include "rm_utils/angle_units.hpp"
 #include "rm_utils/logger/log.hpp"
 #include "rm_utils/math/utils.hpp"
 #include "rune_solver/types.hpp"
@@ -281,6 +282,7 @@ rm_interfaces::msg::GimbalCmd RuneSolver::solveGimbalCmd(const Eigen::Vector3d &
   gimbal_cmd.pitch_diff = -(cmd_pitch - current_pitch);
   gimbal_cmd.distance = distance;
   gimbal_cmd.bullet_speed = rune_solver_params.bullet_speed;
+  qd::utils::fillDegreeFields(gimbal_cmd);
 
   // Judge whether to shoot
   constexpr double TARGET_RADIUS = 0.308;

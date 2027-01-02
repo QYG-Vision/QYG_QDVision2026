@@ -26,6 +26,7 @@
 #include <opencv2/core/types.hpp>
 #include <opencv2/imgproc.hpp>
 // project
+#include "rm_utils/angle_units.hpp"
 #include "rm_utils/common.hpp"
 #include "rm_utils/logger/log.hpp"
 #include "rm_utils/math/pnp_solver.hpp"
@@ -190,6 +191,7 @@ void RuneSolverNode::timerCallback() {
     control_msg.pitch = 0;
     control_msg.yaw = 0;
     control_msg.fire_advice = false;
+    qd::utils::fillDegreeFields(control_msg);
     gimbal_pub_->publish(control_msg);
     return;
   }
@@ -238,6 +240,7 @@ void RuneSolverNode::timerCallback() {
     control_msg.yaw = 0;
     control_msg.fire_advice = false;
   }
+  qd::utils::fillDegreeFields(control_msg);
   gimbal_pub_->publish(control_msg);
 
   if (debug_) {
