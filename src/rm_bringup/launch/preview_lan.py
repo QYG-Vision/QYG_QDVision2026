@@ -39,8 +39,12 @@ async def start_relay(relay, address, port, stopped):
 async def serve(address, viewer, port):
     lan = ipaddress.IPv4Interface(address + '/24')
     viewers = {ipaddress.IPv4Address(item.strip()) for item in viewer.split(',') if item.strip()}
-    if not viewers or not lan.ip.is_private or lan.ip.is_loopback
-        or any(peer not in lan.network for peer in viewers):
+    if (
+        not viewers
+        or not lan.ip.is_private
+        or lan.ip.is_loopback
+        or any(peer not in lan.network for peer in viewers)
+    ):
         raise ValueError('预览地址和客户端必须在同一私有 /24 网段')
     clients = set()
 
@@ -77,7 +81,8 @@ async def serve(address, viewer, port):
     if server is None:
         return
     async with server:
-        print(f'Foxglove ws://{address}:{port}  只接受 {', '.join(map(str, sorted(viewers, key=str)))}', flush=True)
+        viewer_text = ', '.join(map(str, sorted(viewers, key=str)))
+        print(f'Foxglove ws://{address}:{port}  只接受 {viewer_text}', flush=True)
         await stopped.wait()
 
 
