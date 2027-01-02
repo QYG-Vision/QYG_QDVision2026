@@ -32,8 +32,8 @@
       # PC 提交后到出膛的三段延迟（毫秒），设为 0 表示待测。用于未来面对角与拨弹调速。
       # 从同一图像重新预测到达时刻，飞行时间另算。下列三项与散布参数均在重启后生效。
       pc_to_mcu_ms: 0.0       # PC 提交完整帧 → 电控接收并解析
-      mcu_to_motor_ms: 0.0    # 电控解析 → 拨弹电机开始实际响应
-      motor_to_exit_ms: 0.0   # 拨弹电机开始响应 → 弹丸出膛
+      mcu_to_motor_ms: 0.0005    # 电控解析 → 拨弹电机开始实际响应
+      motor_to_exit_ms: 0.0005   # 拨弹电机开始响应 → 弹丸出膛
       # 额外目标外推量（秒），只作用于 MPC 参考，不改变评价角或指令参考时间戳。
       # 经验值由人工填写，在 /armor_solver/delay.extra 中按毫秒显示，不计入实测耗时。
       additional_prediction_time: 0.00
@@ -45,11 +45,7 @@
 
       # 水平距离 [下限, 上限) m、高度 [下限, 上限) m、Pitch 补偿 (°)、Yaw 补偿 (°)。
       angle_offset:
-        - "0.01 0.8 -3.0 3.0 0.0 0.0"
-        - "0.8 2.4 -3.0 3.0 1.5 1.2"
-        - "2.4 3.2 -3.0 3.0 1.7 1.5"
-        - "3.2 4.0 -3.0 3.0 1.9 1.5"
-        - "4.0 5.2 -3.0 3.0 2.1 1.6"
+        - "0.01 6.0 -3.0 3.0 3.3 1.5"
       # 6. MPC 规划。修改本组参数后重启节点。
       mpc:
         position_weight: 9000000.0  # 角度跟踪误差权重
@@ -60,20 +56,20 @@
           max_acceleration: 100.0    # yaw 角加速度上限，rad/s²
         pitch:
           max_acceleration: 100.0   # pitch 角加速度上限，rad/s²
-        max_iterations: 10          # 单轴求解最大迭代次数
+        max_iterations: 100          # 单轴求解最大迭代次数
 
     # 7. 哨兵瞬时许可与拨弹。板面扣除散布后，任一轴余量非正即不放行。
     fire_ctrl_conf:
-      norm_dispersion_yaw_degree: 0.5    # 水平散布标准差，度，重启生效
-      norm_dispersion_pitch_degree: 0.5  # 竖直散布标准差，度，重启生效
+      norm_dispersion_yaw_degree: 0.276  # 水平散布标准差，度，重启生效
+      norm_dispersion_pitch_degree: 0.551  # 竖直散布标准差，度，重启生效 551
       # 下列参数可在线调。采样或接收年龄过期即撤销。
-      feedback_timeout_ms: 20.0
+      feedback_timeout_ms: 50.0
       target_timeout_ms: 100.0
       # 面对角取绝对值，0 ≤ 满速角 < 低速角 ≤ 90。两者之间按投影面积线性插值。
       full_facing_deg: 20.0
       low_facing_deg: 45.0
       # 0 ≤ 下限 ≤ 上限 ≤ 20（整数发/s）。只观察许可时将上下限都设为 0。
-      min_feed_rate_hz: 0
+      min_feed_rate_hz: 1
       max_feed_rate_hz: 20
 
     # 8. 仅在热量允许时放行，电控持续明确上报裁判离线时跳过热量判定。
@@ -90,6 +86,6 @@
       initial_loaded_count_verified: false
 
     # 10. 调试图像输出：修改开关后重启生效，关闭时录包也不含结果图。
-    result_img_enabled: false  # true 开启结果图，false 不创建结果图话题和发布线程
+    result_img_enabled: true  # true 开启结果图，false 不创建结果图话题和发布线程
     result_img_max_fps: 20.0  # 结果图帧率上限，Hz；0.0 不限频
     armor_solver.result_img.compressed.jpeg_quality: 30

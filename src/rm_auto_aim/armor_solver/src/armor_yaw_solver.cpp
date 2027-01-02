@@ -31,7 +31,8 @@ void SolveYawPnP::solve(
             auto gimbal_tf = tf2_buffer->lookupTransform(
                 odom_frame_,
                 gimble_frame_,
-                source_header.stamp,
+                // 图像时间可能略超前于 TF 缓存，使用最新可用姿态避免 future extrapolation。
+                rclcpp::Time(0, 0, RCL_ROS_TIME),
                 rclcpp::Duration::from_seconds(0.01)
             );
             auto msg_q = gimbal_tf.transform.rotation;
@@ -47,7 +48,7 @@ void SolveYawPnP::solve(
             geometry_msgs::msg::TransformStamped camera2odom = tf2_buffer->lookupTransform(
                 odom_frame_, // odom
                 source_header.frame_id, // camera_optical_frame
-                source_header.stamp,
+                rclcpp::Time(0, 0, RCL_ROS_TIME),
                 rclcpp::Duration::from_seconds(0.01)
             );
             // 1. 提取 Camera -> World 的平移向量 (t_c2w)
@@ -77,10 +78,11 @@ void SolveYawPnP::solve(
             converter->set_world2camera(R_odom2camera, T_odom2camera);
         }
         node.reset();
-    } catch (tf2::TransformException& ex) {
+    } catch (const tf2::TransformException& ex) {
         FYT_ERROR("armor_solver", "{}", ex.what());
         FYT_ERROR("armor_solver", "Something Wrong when lookUpTransform");
-        throw ex;
+        // TF 暂时不可用时跳过本次 yaw 修正，保留跟踪器已有结果。
+        return;
     }
 
     if (!check_camera_params())

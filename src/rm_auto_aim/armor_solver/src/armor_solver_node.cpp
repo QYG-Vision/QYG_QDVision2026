@@ -683,6 +683,22 @@ bool ArmorSolverNode::processArmors(
                 FYT_WARN("armor_solver", "armor number detector error ");
             }
 
+        } catch (const tf2::ExtrapolationException&) {
+            // 相机时钟可能略快于 TF 发布者，使用缓存中的最新姿态保留当前帧。
+            try {
+                const auto latest_tf = tf2_buffer_->lookupTransform(
+                    target_frame_, source_header.frame_id, tf2::TimePointZero
+                );
+                geometry_msgs::msg::PoseStamped transformed_pose;
+                tf2::doTransform(ps, transformed_pose, latest_tf);
+                armor.pose = transformed_pose.pose;
+                processing.tf_ns += DetectionTiming::steady_now_ns() - tf_start_ns;
+            } catch (const tf2::TransformException& ex) {
+                processing.finished_ns = DetectionTiming::steady_now_ns();
+                processing.tf_ns += processing.finished_ns - tf_start_ns;
+                FYT_ERROR("armor_solver", "Transform error: {}", ex.what());
+                return false;
+            }
         } catch (const tf2::TransformException& ex) {
             processing.finished_ns = DetectionTiming::steady_now_ns();
             processing.tf_ns += processing.finished_ns - tf_start_ns;
