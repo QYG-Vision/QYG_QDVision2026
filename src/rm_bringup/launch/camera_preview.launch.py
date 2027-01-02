@@ -86,14 +86,11 @@ def start_preview(context, config_dir, preview_params, settings):
             '^/armor_solver/ballistic_debug$',
             '^/armor_solver/measurement$',
             '^/armor_solver/marker$',
-            '^/armor_solver/armors$',
-            '^/armor_detector/armors$',
             '^/armor_detector/marker$',
             '^/serial/receive$',
             '^/tf$',
             '^/tf_static$',
             '^/robot_description$',
-            '^/.*/heartbeat$',
         ])
     bridge = Node(
         package='foxglove_bridge',

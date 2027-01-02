@@ -19,12 +19,7 @@
         },
         {
           "title": "云台姿态角",
-          "layout": {
-            "direction": "row",
-            "first": "Plot!qdangle01",
-            "second": "RawMessages!qdserial1",
-            "splitPercentage": 68
-          }
+          "layout": "Plot!qdangle01"
         },
         {
           "title": "目标与解算",
@@ -38,7 +33,7 @@
             },
             "second": {
               "direction": "column",
-              "first": "RawMessages!qdarmors1",
+              "first": "RawMessages!qdtracking1",
               "second": "RawMessages!qdballistic1",
               "splitPercentage": 52
             },
@@ -49,18 +44,8 @@
           "title": "车辆与通信状态",
           "layout": {
             "direction": "row",
-            "first": {
-              "direction": "column",
-              "first": "RawMessages!qdjudge01",
-              "second": "RawMessages!qdcamera1",
-              "splitPercentage": 52
-            },
-            "second": {
-              "direction": "column",
-              "first": "RawMessages!qdcommand1",
-              "second": "RawMessages!qddetector1",
-              "splitPercentage": 52
-            },
+            "first": "RawMessages!qdcamera1",
+            "second": "RawMessages!qdcommand1",
             "splitPercentage": 50
           }
         },
@@ -138,44 +123,14 @@
     "Plot!qdangle01": {
       "paths": [
         {
-          "value": "/serial/receive.yaw_deg",
-          "label": "反馈 Yaw",
+          "value": "/armor_solver/solver_debug.yaw_diff_deg",
+          "label": "Yaw 解算误差（°）",
           "enabled": true,
           "timestampMethod": "receiveTime"
         },
         {
-          "value": "/serial/receive.pitch_deg",
-          "label": "反馈 Pitch",
-          "enabled": true,
-          "timestampMethod": "receiveTime"
-        },
-        {
-          "value": "/serial/receive.roll_deg",
-          "label": "反馈 Roll",
-          "enabled": true,
-          "timestampMethod": "receiveTime"
-        },
-        {
-          "value": "/armor_solver/cmd_gimbal.exp_yaw_deg",
-          "label": "期望 Yaw",
-          "enabled": true,
-          "timestampMethod": "receiveTime"
-        },
-        {
-          "value": "/armor_solver/cmd_gimbal.exp_pitch_deg",
-          "label": "期望 Pitch",
-          "enabled": true,
-          "timestampMethod": "receiveTime"
-        },
-        {
-          "value": "/armor_solver/cmd_gimbal.yaw_diff_deg",
-          "label": "Yaw 误差",
-          "enabled": true,
-          "timestampMethod": "receiveTime"
-        },
-        {
-          "value": "/armor_solver/cmd_gimbal.pitch_diff_deg",
-          "label": "Pitch 误差",
+          "value": "/armor_solver/solver_debug.pitch_diff_deg",
+          "label": "Pitch 解算误差（°）",
           "enabled": true,
           "timestampMethod": "receiveTime"
         }
@@ -190,15 +145,7 @@
       "isSynced": true,
       "xAxisVal": "timestamp",
       "sidebarDimension": 240,
-      "foxglovePanelTitle": "云台反馈 / 指令 / 误差（°）"
-    },
-    "RawMessages!qdserial1": {
-      "topicPath": "/serial/receive",
-      "diffTopicPath": "",
-      "diffMethod": "custom",
-      "diffEnabled": false,
-      "showFullMessageForDiff": false,
-      "foxglovePanelTitle": "串口姿态与裁判系统反馈"
+      "foxglovePanelTitle": "云台解算误差（°）"
     },
     "Plot!qdtargetp1": {
       "paths": [
@@ -265,14 +212,6 @@
       "showFullMessageForDiff": false,
       "foxglovePanelTitle": "视觉测量值"
     },
-    "RawMessages!qdarmors1": {
-      "topicPath": "/armor_solver/armors",
-      "diffTopicPath": "",
-      "diffMethod": "custom",
-      "diffEnabled": false,
-      "showFullMessageForDiff": false,
-      "foxglovePanelTitle": "识别装甲板"
-    },
     "RawMessages!qdballistic1": {
       "topicPath": "/armor_solver/ballistic_debug",
       "diffTopicPath": "",
@@ -281,16 +220,8 @@
       "showFullMessageForDiff": false,
       "foxglovePanelTitle": "弹道解算状态"
     },
-    "RawMessages!qdjudge01": {
-      "topicPath": "/serial/receive",
-      "diffTopicPath": "",
-      "diffMethod": "custom",
-      "diffEnabled": false,
-      "showFullMessageForDiff": false,
-      "foxglovePanelTitle": "模式 / 弹速 / 比赛状态 / 血量"
-    },
     "RawMessages!qdcamera1": {
-      "topicPath": "/armor_detector/camera_info",
+      "topicPath": "/camera_info",
       "diffTopicPath": "",
       "diffMethod": "custom",
       "diffEnabled": false,
@@ -305,15 +236,15 @@
       "showFullMessageForDiff": false,
       "foxglovePanelTitle": "发送给云台的安全指令"
     },
-    "RawMessages!qddetector1": {
-      "topicPath": "/armor_detector/debug_lights",
+    "TopicGraph!qdgraph1": {},
+    "RawMessages!qdtracking1": {
+      "topicPath": "/armor_solver/tracking_debug",
       "diffTopicPath": "",
       "diffMethod": "custom",
       "diffEnabled": false,
       "showFullMessageForDiff": false,
-      "foxglovePanelTitle": "灯条检测调试"
-    },
-    "TopicGraph!qdgraph1": {}
+      "foxglovePanelTitle": "跟踪状态"
+    }
   },
   "globalVariables": {},
   "userNodes": {},
