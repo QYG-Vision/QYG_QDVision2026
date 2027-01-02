@@ -14,7 +14,7 @@ enable_pitch_calibration: false
 # 本机只读预览。仅放行同一私有 /24 网段的指定客户端，viewer 留空关闭局域网。
 foxglove_bridge: true
 preview_lan_address: "192.168.3.133"
-preview_lan_viewer: "192.168.3.99,192.168.3.192"
+preview_lan_viewer: "192.168.3.99"
 # 仅旋转 Foxglove 的 JPEG 副本。驱动已开启 ReverseXY，此处保持 false 避免二次翻转。
 preview_rotate_180: false
 # 只限制预览编码频率，不影响原图采集。
