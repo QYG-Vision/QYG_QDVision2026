@@ -121,13 +121,27 @@ def supervise(port, host, *, boot=False, camera=False):
     print('[自瞄启动器] 执行', ' '.join(LAUNCH))
     child = subprocess.Popen(LAUNCH, start_new_session=True, stdin=subprocess.DEVNULL)
     stopped = False
+    device_lost = False
     try:
         while child.poll() is None:
             if not host.alive():
                 stopped = True
                 break
+            # 启动后也持续检查设备。USB 串口掉线时，串口驱动可能只会停止
+            # 收发而不退出 ROS，必须主动结束本次 launch，让开机服务重试。
+            if port and not port.is_char_device():
+                print('[自瞄启动器] 检测到串口掉线，停止当前 ROS，等待设备重连。', flush=True)
+                device_lost = True
+                break
+            if boot and camera and not hik_camera_ready():
+                print('[自瞄启动器] 检测到相机掉线，停止当前 ROS，等待设备恢复。', flush=True)
+                device_lost = True
+                break
     finally:
         stop_group(child)
+    if device_lost:
+        # 让 qyg-vision.service 的 Restart=on-failure 生效。
+        return 1
     return 0 if stopped else child.returncode
 
 

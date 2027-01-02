@@ -37,7 +37,8 @@ ExecStart=:/usr/bin/bash "{script}" --boot
 UnsetEnvironment=DISPLAY WAYLAND_DISPLAY XAUTHORITY
 KillMode=mixed
 TimeoutStopSec=45
-Restart=no
+Restart=on-failure
+RestartSec=3s
 
 [Install]
 WantedBy=default.target

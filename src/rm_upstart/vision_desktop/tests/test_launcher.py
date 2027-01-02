@@ -164,6 +164,20 @@ class Launcher(unittest.TestCase):
             launch.assert_called_once_with(guest.LAUNCH, start_new_session=True,
                                            stdin=subprocess.DEVNULL)
 
+    def test_boot_reports_port_loss_for_systemd_restart(self):
+        host = Mock()
+        host.alive.side_effect = [True, True]
+        port = Mock()
+        port.is_char_device.side_effect = [True, False]
+        child = Mock(pid=1234, returncode=0)
+        child.poll.return_value = None
+        with patch.object(guest, 'stop_group') as stop_group, \
+                patch.object(subprocess, 'Popen', return_value=child) as launch:
+            self.assertEqual(guest.supervise(port, host, boot=True), 1)
+            launch.assert_called_once_with(guest.LAUNCH, start_new_session=True,
+                                           stdin=subprocess.DEVNULL)
+            stop_group.assert_called_once_with(child)
+
     def test_boot_does_not_run_replay_or_virtual_configuration(self):
         with patch.object(subprocess, 'Popen') as launch:
             with self.assertRaisesRegex(RuntimeError, '真实串口'):
