@@ -20,19 +20,14 @@
             },
             "second": {
               "direction": "column",
-              "first": {
-                "direction": "column",
-                "first": "Plot!qdyawtol",
-                "second": "Plot!qdpitchtol",
-                "splitPercentage": 50
-              },
+              "first": "Plot!qdratio",
               "second": {
                 "direction": "column",
-                "first": "Plot!qdratio",
-                "second": "Plot!qdheat",
+                "first": "Plot!qdfacing",
+                "second": "Plot!qdfeed",
                 "splitPercentage": 50
               },
-              "splitPercentage": 50
+              "splitPercentage": 34
             },
             "splitPercentage": 48
           }
@@ -44,13 +39,13 @@
             "first": {
               "direction": "column",
               "first": "Plot!qdyaw",
-              "second": "Plot!qdyawerr",
+              "second": "Plot!qdyawtol",
               "splitPercentage": 50
             },
             "second": {
               "direction": "column",
               "first": "Plot!qdpitch",
-              "second": "Plot!qdpitcherr",
+              "second": "Plot!qdpitchtol",
               "splitPercentage": 50
             },
             "splitPercentage": 50
@@ -62,19 +57,9 @@
             "direction": "row",
             "first": {
               "direction": "column",
-              "first": {
-                "direction": "column",
-                "first": "Plot!qdfacing",
-                "second": "Plot!qdfeed",
-                "splitPercentage": 50
-              },
-              "second": {
-                "direction": "column",
-                "first": "Plot!qdreserve",
-                "second": "Plot!qdsampleage",
-                "splitPercentage": 60
-              },
-              "splitPercentage": 55
+              "first": "Plot!qdreserve",
+              "second": "Plot!qdsampleage",
+              "splitPercentage": 60
             },
             "second": {
               "direction": "column",
@@ -300,7 +285,7 @@
     },
     "Plot!qdyawtol": {
       "paths": [
-        { "value": "/armor_solver/debug.yaw_err", "label": "瞬时误差", "color": "#DB5269", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/debug.yaw_err", "label": "期望减实测", "color": "#DB5269", "enabled": true, "timestampMethod": "headerStamp" },
         { "value": "/armor_solver/debug.yaw_tolerance", "label": "容差幅值", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" }
       ],
       "showXAxisLabels": true,
@@ -315,7 +300,7 @@
     },
     "Plot!qdpitchtol": {
       "paths": [
-        { "value": "/armor_solver/debug.pitch_err", "label": "瞬时误差", "color": "#DB5269", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/debug.pitch_err", "label": "期望减实测", "color": "#DB5269", "enabled": true, "timestampMethod": "headerStamp" },
         { "value": "/armor_solver/debug.pitch_tolerance", "label": "容差幅值", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" }
       ],
       "showXAxisLabels": true,
@@ -326,11 +311,11 @@
       "isSynced": true,
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
-      "foxglovePanelTitle": "垂直误差与容差幅值（°）"
+      "foxglovePanelTitle": "垂直误差与容差幅值（°，向下为正）"
     },
     "Plot!qdratio": {
       "paths": [
-        { "value": "/armor_solver/debug.tolerance_ratio", "label": "最大比值", "color": "#9670DB", "enabled": true, "timestampMethod": "headerStamp" }
+        { "value": "/armor_solver/debug.tolerance_ratio", "label": "占用率", "color": "#9670DB", "enabled": true, "timestampMethod": "headerStamp" }
       ],
       "showXAxisLabels": true,
       "showYAxisLabels": true,
@@ -341,29 +326,12 @@
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
       "minYValue": "0",
-      "foxglovePanelTitle": "误差绝对值与容差之比（1 为边界）"
-    },
-    "Plot!qdheat": {
-      "paths": [
-        { "value": "/armor_solver/debug.heat", "label": "当前", "color": "#16A085", "enabled": true, "timestampMethod": "headerStamp" },
-        { "value": "/armor_solver/debug.heat_boundary", "label": "放行边界", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" },
-        { "value": "/armor_solver/debug.heat_max", "label": "热量上限", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" }
-      ],
-      "showXAxisLabels": true,
-      "showYAxisLabels": true,
-      "showLegend": true,
-      "legendDisplay": "left",
-      "showPlotValuesInLegend": true,
-      "isSynced": true,
-      "xAxisVal": "timestamp",
-      "sidebarDimension": 142,
-      "foxglovePanelTitle": "枪口热量"
+      "foxglovePanelTitle": "容差占用率（两轴取大，1 为边界）"
     },
     "Plot!qdyaw": {
       "paths": [
         { "value": "/armor_solver/track.yaw.ref", "label": "独立期望", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" },
-        { "value": "/armor_solver/track.yaw.mpc_ref", "label": "MPC 参考", "color": "#9551B2", "enabled": true, "timestampMethod": "headerStamp" },
-        { "value": "/armor_solver/track.yaw.plan", "label": "规划", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/track.yaw.plan", "label": "MPC 规划", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" },
         { "value": "/armor_solver/track.yaw.actual", "label": "实测", "color": "#16A085", "enabled": true, "timestampMethod": "headerStamp" }
       ],
       "showXAxisLabels": true,
@@ -376,27 +344,10 @@
       "sidebarDimension": 142,
       "foxglovePanelTitle": "Yaw 水平角（°）"
     },
-    "Plot!qdyawerr": {
-      "paths": [
-        { "value": "/armor_solver/track.yaw.plan_err", "label": "规划误差", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" },
-        { "value": "/armor_solver/track.yaw.track_err", "label": "跟随误差", "color": "#16A085", "enabled": true, "timestampMethod": "headerStamp" },
-        { "value": "/armor_solver/track.yaw.err", "label": "总误差", "color": "#DB5269", "enabled": true, "timestampMethod": "headerStamp" }
-      ],
-      "showXAxisLabels": true,
-      "showYAxisLabels": true,
-      "showLegend": true,
-      "legendDisplay": "left",
-      "showPlotValuesInLegend": true,
-      "isSynced": true,
-      "xAxisVal": "timestamp",
-      "sidebarDimension": 142,
-      "foxglovePanelTitle": "水平误差分解（°）"
-    },
     "Plot!qdpitch": {
       "paths": [
         { "value": "/armor_solver/track.pitch.ref", "label": "独立期望", "color": "#3788DD", "enabled": true, "timestampMethod": "headerStamp" },
-        { "value": "/armor_solver/track.pitch.mpc_ref", "label": "MPC 参考", "color": "#9551B2", "enabled": true, "timestampMethod": "headerStamp" },
-        { "value": "/armor_solver/track.pitch.plan", "label": "规划", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" },
+        { "value": "/armor_solver/track.pitch.plan", "label": "MPC 规划", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" },
         { "value": "/armor_solver/track.pitch.actual", "label": "实测", "color": "#16A085", "enabled": true, "timestampMethod": "headerStamp" }
       ],
       "showXAxisLabels": true,
@@ -408,22 +359,6 @@
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
       "foxglovePanelTitle": "Pitch 俯仰角（°，向下为正）"
-    },
-    "Plot!qdpitcherr": {
-      "paths": [
-        { "value": "/armor_solver/track.pitch.plan_err", "label": "规划误差", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" },
-        { "value": "/armor_solver/track.pitch.track_err", "label": "跟随误差", "color": "#16A085", "enabled": true, "timestampMethod": "headerStamp" },
-        { "value": "/armor_solver/track.pitch.err", "label": "总误差", "color": "#DB5269", "enabled": true, "timestampMethod": "headerStamp" }
-      ],
-      "showXAxisLabels": true,
-      "showYAxisLabels": true,
-      "showLegend": true,
-      "legendDisplay": "left",
-      "showPlotValuesInLegend": true,
-      "isSynced": true,
-      "xAxisVal": "timestamp",
-      "sidebarDimension": 142,
-      "foxglovePanelTitle": "垂直误差分解（°）"
     },
     "Plot!qdfacing": {
       "paths": [
@@ -488,8 +423,7 @@
       "paths": [
         { "value": "/armor_solver/debug.tracking", "label": "跟踪中", "color": "#8692A6", "enabled": true, "timestampMethod": "headerStamp" },
         { "value": "/armor_solver/debug.tolerance_fire", "label": "容差放行", "color": "#9670DB", "enabled": true, "timestampMethod": "headerStamp" },
-        { "value": "/armor_solver/debug.heat_fire", "label": "热量放行", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" },
-        { "value": "/armor_solver/debug.fire", "label": "最终建议", "color": "#16A085", "enabled": true, "timestampMethod": "headerStamp" }
+        { "value": "/armor_solver/debug.heat_fire", "label": "热量放行", "color": "#E88136", "enabled": true, "timestampMethod": "headerStamp" }
       ],
       "showXAxisLabels": true,
       "showYAxisLabels": true,
@@ -499,7 +433,7 @@
       "isSynced": true,
       "xAxisVal": "timestamp",
       "sidebarDimension": 142,
-      "foxglovePanelTitle": "跟踪与开火建议（1 为是）"
+      "foxglovePanelTitle": "跟踪、容差与热量放行"
     },
     "Plot!qdstate": {
       "paths": [

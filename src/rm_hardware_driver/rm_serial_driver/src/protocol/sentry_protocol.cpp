@@ -115,8 +115,11 @@ ProtocolSentry::SendPacket ProtocolSentry::encode(
     return packet;
   }
 
-  packet.feed_rate_hz = std::min<uint8_t>(data.feed_rate_hz, 20);
-  packet.fire_advice = data.fire_advice ? 1 : 0;
+  // 撤销许可只清空拨弹请求，仍发送有效跟踪参考。
+  if (data.fire_advice) {
+    packet.fire_advice = 1;
+    packet.feed_rate_hz = std::min<uint8_t>(data.feed_rate_hz, 20);
+  }
   put_float32_be(packet.yaw, static_cast<float>(data.yaw));
   put_float32_be(packet.pitch, static_cast<float>(data.pitch));
   put_float32_be(packet.distance, static_cast<float>(data.distance));

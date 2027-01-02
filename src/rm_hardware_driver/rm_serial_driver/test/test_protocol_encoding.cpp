@@ -184,7 +184,7 @@ TEST(SentryProtocolEncoding, decodes45ByteFeedbackAndRefereeData) {
     EXPECT_EQ(data, original);
 }
 
-TEST(SentryCommandEncoding, limitsFeedRateIndependentlyOfFireAdvice) {
+TEST(SentryCommandEncoding, permitsZeroAndClampsRateWhenAuthorized) {
     EXPECT_EQ(rm_interfaces::msg::GimbalCmd{}.feed_rate_hz, 0U);
     auto command = reference();
     command.feed_rate_hz = 0;
@@ -193,12 +193,22 @@ TEST(SentryCommandEncoding, limitsFeedRateIndependentlyOfFireAdvice) {
     EXPECT_EQ(zero.feed_rate_hz, 0U);
     EXPECT_EQ(zero.fire_advice, 1U);
 
-    command.fire_advice = false;
-    EXPECT_EQ(ProtocolSentry::encode(command, 3).feed_rate_hz, 0U);
     command.feed_rate_hz = 255;
     const auto packet = ProtocolSentry::encode(command, 3);
     EXPECT_EQ(packet.feed_rate_hz, 20U);
-    EXPECT_EQ(packet.fire_advice, 0U);
+    EXPECT_EQ(packet.fire_advice, 1U);
+}
+
+TEST(SentryCommandEncoding, revocationClearsRateAndPreservesTrackingReference) {
+    auto command = reference();
+    auto expected = ProtocolSentry::encode(command, 3);
+    expected.fire_advice = 0;
+    expected.feed_rate_hz = 0;
+    command.fire_advice = false;
+    for (const auto rate : {0, 12, 20, 255}) {
+        command.feed_rate_hz = rate;
+        EXPECT_EQ(raw_bytes(ProtocolSentry::encode(command, 3)), raw_bytes(expected));
+    }
 }
 
 TEST(SentryProtocolEncoding, rejectsReservedRefereeFlags) {

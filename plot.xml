@@ -4,21 +4,21 @@
   <Tab tab_name="瞄准概览" containers="1">
    <Container>
     <DockSplitter count="2" sizes="0.5;0.5" orientation="|">
-     <DockSplitter count="4" sizes="0.2;0.2;0.3;0.3" orientation="-">
+     <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
       <DockArea name="开火建议（1 为许可）">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
         <curve color="#2ca02c" name="/armor_solver/debug/fire"/>
        </plot>
       </DockArea>
-      <DockArea name="跟踪、容差与热量放行">
+      <DockArea name="容差占用率（两轴取大，1 为边界）">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
-        <curve color="#7f7f7f" name="/armor_solver/debug/tracking"/>
-        <curve color="#9467bd" name="/armor_solver/debug/tolerance_fire"/>
-        <curve color="#ff7f0e" name="/armor_solver/debug/heat_fire"/>
+        <curve color="#9467bd" name="/armor_solver/debug/tolerance_ratio"/>
        </plot>
       </DockArea>
+     </DockSplitter>
+     <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
       <DockArea name="预测板面对角 (°)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
@@ -32,42 +32,19 @@
        </plot>
       </DockArea>
      </DockSplitter>
-     <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
-      <DockArea name="两轴最大误差绝对值与容差之比（1 为边界）">
-       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
-        <limitY/>
-        <curve color="#9467bd" name="/armor_solver/debug/tolerance_ratio"/>
-       </plot>
-      </DockArea>
-      <DockArea name="反馈样本年龄 (ms)">
-       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
-        <limitY/>
-        <curve color="#1f77b4" name="/armor_solver/debug/sample_age_ms"/>
-       </plot>
-      </DockArea>
-     </DockSplitter>
     </DockSplitter>
    </Container>
   </Tab>
   <Tab tab_name="分轴跟踪" containers="1">
    <Container>
     <DockSplitter count="2" sizes="0.5;0.5" orientation="|">
-     <DockSplitter count="3" sizes="0.333333;0.333334;0.333333" orientation="-">
-      <DockArea name="Yaw 角度 (°)">
+     <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
+      <DockArea name="Yaw 期望、MPC 规划与实测 (°)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
         <curve color="#1f77b4" name="/armor_solver/track/yaw/ref"/>
-        <curve color="#9467bd" name="/armor_solver/track/yaw/mpc_ref"/>
         <curve color="#ff7f0e" name="/armor_solver/track/yaw/plan"/>
         <curve color="#2ca02c" name="/armor_solver/track/yaw/actual"/>
-       </plot>
-      </DockArea>
-      <DockArea name="Yaw 误差 (°)">
-       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
-        <limitY/>
-        <curve color="#ff7f0e" name="/armor_solver/track/yaw/plan_err"/>
-        <curve color="#2ca02c" name="/armor_solver/track/yaw/track_err"/>
-        <curve color="#d62728" name="/armor_solver/track/yaw/err"/>
        </plot>
       </DockArea>
       <DockArea name="Yaw 瞬时误差与容差幅值 (°)">
@@ -78,22 +55,13 @@
        </plot>
       </DockArea>
      </DockSplitter>
-     <DockSplitter count="3" sizes="0.333333;0.333334;0.333333" orientation="-">
-      <DockArea name="Pitch 角度 (°)">
+     <DockSplitter count="2" sizes="0.5;0.5" orientation="-">
+      <DockArea name="Pitch 期望、MPC 规划与实测 (°)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
         <curve color="#1f77b4" name="/armor_solver/track/pitch/ref"/>
-        <curve color="#9467bd" name="/armor_solver/track/pitch/mpc_ref"/>
         <curve color="#ff7f0e" name="/armor_solver/track/pitch/plan"/>
         <curve color="#2ca02c" name="/armor_solver/track/pitch/actual"/>
-       </plot>
-      </DockArea>
-      <DockArea name="Pitch 误差 (°)">
-       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
-        <limitY/>
-        <curve color="#ff7f0e" name="/armor_solver/track/pitch/plan_err"/>
-        <curve color="#2ca02c" name="/armor_solver/track/pitch/track_err"/>
-        <curve color="#d62728" name="/armor_solver/track/pitch/err"/>
        </plot>
       </DockArea>
       <DockArea name="Pitch 瞬时误差与容差幅值 (°)">
@@ -131,17 +99,16 @@
         <curve color="#1f77b4" name="/armor_solver/debug/heat_age_ms"/>
        </plot>
       </DockArea>
-      <DockArea name="跟踪与开火建议">
+      <DockArea name="跟踪、容差与热量放行">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
         <curve color="#7f7f7f" name="/armor_solver/debug/tracking"/>
         <curve color="#9467bd" name="/armor_solver/debug/tolerance_fire"/>
         <curve color="#ff7f0e" name="/armor_solver/debug/heat_fire"/>
-        <curve color="#2ca02c" name="/armor_solver/debug/fire"/>
        </plot>
       </DockArea>
      </DockSplitter>
-     <DockSplitter count="3" sizes="0.333333;0.333334;0.333333" orientation="-">
+     <DockSplitter count="4" sizes="0.22;0.22;0.28;0.28" orientation="-">
       <DockArea name="弹速 (m/s)">
        <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
         <limitY/>
@@ -159,6 +126,12 @@
         <limitY/>
         <curve color="#1f77b4" name="/armor_solver/debug/ballistic"/>
         <curve color="#ff7f0e" name="/armor_solver/debug/offset"/>
+       </plot>
+      </DockArea>
+      <DockArea name="反馈样本年龄 (ms)">
+       <plot flip_y="false" flip_x="false" line_width="1.0" mode="TimeSeries">
+        <limitY/>
+        <curve color="#1f77b4" name="/armor_solver/debug/sample_age_ms"/>
        </plot>
       </DockArea>
      </DockSplitter>
