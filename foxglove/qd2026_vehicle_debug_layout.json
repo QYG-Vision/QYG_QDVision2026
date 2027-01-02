@@ -63,6 +63,10 @@
             },
             "splitPercentage": 50
           }
+        },
+        {
+          "title": "节点拓扑",
+          "layout": "TopicGraph!qdgraph1"
         }
       ]
     },
@@ -308,7 +312,8 @@
       "diffEnabled": false,
       "showFullMessageForDiff": false,
       "foxglovePanelTitle": "灯条检测调试"
-    }
+    },
+    "TopicGraph!qdgraph1": {}
   },
   "globalVariables": {},
   "userNodes": {},
