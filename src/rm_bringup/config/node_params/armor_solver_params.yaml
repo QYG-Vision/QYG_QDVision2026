@@ -2,6 +2,9 @@
   ros__parameters:
     debug: true
     armor_solver.result_img.jpeg_quality: 50  # 结果图像的jpeg压缩质量，0-100，数值越大质量越好，文件也越大
+    # 仅限制结果显示副本，不改变相机、检测器和解算帧率。
+    result_image_max_fps: 60
+    result_image_scale: 0.5
     target_frame: odom
     gimble_frame: gimbal_link
     max_armor_distance: 10.0
@@ -31,7 +34,7 @@
           
     solver:
       feedback_timeout: 0.2          # 秒，反馈或云台 TF 过期时撤销开火建议
-      use_armor_top: true            # 是否使用平移运动模型(armor_model),仅在 top0 时使用
+      use_armor_top: false           # 禁用 top0 单板模型，避免 top0/top1 切换造成 pitch 基准跳变
       use_ballistic_compensation: true # 关闭时用几何角，飞行时间预测不变，撤销开火建议
       predict2send_delay: 0.11         # 从预测到串口发送的延迟
       controller_delay: 0.0           # 开火延迟
@@ -63,6 +66,7 @@
         deactivate_threshold: 7.853981633974483 # 角速度低于该值时降到1级
         max_out_error: 1.8
         max_orientation_angle: 0.0
+      top_level_confirm_frames: 4 # top等级切换需要连续满足条件的观测帧数
       # 水平距离下限/上限(m)  瞄准点高度下限/上限(m)  pitch补偿(度)  yaw补偿(度)
       # 只改最后两个数，正值分别向上、向左。直接填度数，不写 ° 符号。
       angle_offset_deg:

@@ -18,6 +18,7 @@
 
 #include "armor_solver/armor_solver_node.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -27,6 +28,8 @@
 
 namespace qd::auto_aim {
 namespace {
+    std::atomic<bool> armor_solver_instance_active {false};
+
     cv::Scalar makeDrawColor(int blue, int green, int red, bool is_rgb) {
         if (is_rgb) {
             return cv::Scalar(red, green, blue);
@@ -56,6 +59,19 @@ namespace {
     }
 } // namespace
 
+ArmorSolverNode::InstanceGuard::InstanceGuard() {
+    bool expected = false;
+    if (!armor_solver_instance_active.compare_exchange_strong(
+            expected, true, std::memory_order_acq_rel, std::memory_order_acquire)) {
+        throw std::runtime_error(
+                  "Only one ArmorSolverNode instance may run in a component container");
+    }
+}
+
+ArmorSolverNode::InstanceGuard::~InstanceGuard() {
+    armor_solver_instance_active.store(false, std::memory_order_release);
+}
+
 ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
     Node("armor_solver", options),
     solver_(nullptr),
@@ -66,6 +82,21 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
     FYT_INFO("armor_solver", "Starting ArmorSolverNode!");
 
     debug_mode_ = this->declare_parameter("debug", true);
+
+    const int result_image_max_fps =
+        this->declare_parameter("result_image_max_fps", 60);
+    if (result_image_max_fps < 0 || result_image_max_fps > 1000) {
+        throw std::invalid_argument("result_image_max_fps must be between 0 and 1000");
+    }
+    result_image_scale_ = this->declare_parameter("result_image_scale", 0.5);
+    if (!std::isfinite(result_image_scale_) || result_image_scale_ <= 0.0
+        || result_image_scale_ > 1.0) {
+        throw std::invalid_argument("result_image_scale must be in (0, 1]");
+    }
+    if (result_image_max_fps > 0) {
+        result_image_interval_ = std::chrono::nanoseconds(
+            1000000000LL / result_image_max_fps);
+    }
 
     // Tracker 初始化参数
     double max_match_distance = this->declare_parameter("tracker.max_match_distance", 0.2);
@@ -132,7 +163,10 @@ ArmorSolverNode::ArmorSolverNode(const rclcpp::NodeOptions& options):
         "armor_solver/ballistic_debug",
         rclcpp::SensorDataQoS()
     );
-    result_img_pub_ = image_transport::create_publisher(this, "armor_solver/result_img");
+    // 压缩插件也只保留最新帧，避免其内部默认队列积压已经过期的 JPEG。
+    const auto result_image_qos = rclcpp::SensorDataQoS().keep_last(1).get_rmw_qos_profile();
+    result_img_pub_ = image_transport::create_publisher(
+        this, "armor_solver/result_img", result_image_qos);
     result_image_publish_thread_ = std::thread(&ArmorSolverNode::resultImagePublishLoop, this);
 
     // Subscriber
@@ -307,7 +341,9 @@ void ArmorSolverNode::timerCallback() {
                     debug_msg.compensated_pitch - debug_msg.geometric_pitch;
                 debug_msg.ballistic_enabled = debug->ballistic_enabled;
                 debug_msg.ballistic_success = debug->ballistic_success;
-                ballistic_debug_pub_->publish(debug_msg);
+                if (ballistic_debug_pub_->get_subscription_count() > 0) {
+                    ballistic_debug_pub_->publish(debug_msg);
+                }
             }
 
         } catch (...) {
@@ -545,6 +581,16 @@ void ArmorSolverNode::armorFrameWorkerLoop() {
             continue;
         }
 
+        // 只限制结果图显示副本。相机、检测器和解算线程仍按原始频率运行。
+        // 用最新帧覆盖旧帧，避免显示端积压造成越来越大的延迟。
+        if (result_image_interval_.count() > 0) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now < next_result_image_) {
+                continue;
+            }
+            next_result_image_ = now + result_image_interval_;
+        }
+
         ResultImageTask result_image_task;
         result_image_task.header = std::move(armor_frame.header);
         result_image_task.image = std::move(armor_frame.image);
@@ -674,6 +720,17 @@ void ArmorSolverNode::publishResultImage(ResultImageTask result_image_task) {
         drawArmors(result_image_task.image, {}, result_image_task.reprojected_armors, true);
     }
 
+    if (result_image_scale_ < 0.999) {
+        const int width = std::max(1, static_cast<int>(
+            std::lround(result_image_task.image.cols * result_image_scale_)));
+        const int height = std::max(1, static_cast<int>(
+            std::lround(result_image_task.image.rows * result_image_scale_)));
+        cv::Mat scaled;
+        cv::resize(result_image_task.image, scaled, cv::Size(width, height), 0, 0,
+                   cv::INTER_AREA);
+        result_image_task.image = std::move(scaled);
+    }
+
     auto result_msg = cv_bridge::CvImage(
                           result_image_task.header,
                           sensor_msgs::image_encodings::RGB8,
@@ -739,6 +796,24 @@ bool ArmorSolverNode::processArmors(
             }
 
         } catch (const tf2::TransformException& ex) {
+            // 相机时间偶尔会领先最新云台 TF 几十毫秒。对小范围的未来外推，
+            // 使用最新 TF 完成这一帧，避免整帧丢失和跟踪器反复重置。
+            // 过旧帧不做这个兜底，避免用当前姿态错误变换历史图像。
+            try {
+                const auto latest_tf = tf2_buffer_->lookupTransform(
+                    target_frame_, source_header.frame_id, tf2::TimePointZero);
+                const double future_gap =
+                    (time - rclcpp::Time(latest_tf.header.stamp)).seconds();
+                constexpr double MAX_FUTURE_TF_GAP = 0.08;
+                if (future_gap > 0.0 && future_gap <= MAX_FUTURE_TF_GAP) {
+                    geometry_msgs::msg::PoseStamped latest_pose;
+                    tf2::doTransform(ps, latest_pose, latest_tf);
+                    armor.pose = latest_pose.pose;
+                    continue;
+                }
+            } catch (const tf2::TransformException&) {
+                // 保持原有失败路径，下面统一记录错误并丢弃本帧。
+            }
             FYT_ERROR("armor_solver", "Transform error: {}", ex.what());
             return false;
         }
@@ -919,6 +994,10 @@ void ArmorSolverNode::publishMarkers(
     const rm_interfaces::msg::Target& target_msg,
     const rm_interfaces::msg::GimbalCmd& gimbal_cmd
 ) noexcept {
+    if (marker_pub_->get_subscription_count() == 0) {
+        return;
+    }
+
     position_marker_.header = target_msg.header;
     linear_v_marker_.header = target_msg.header;
     angular_v_marker_.header = target_msg.header;

@@ -67,6 +67,16 @@ public:
     ~ArmorSolverNode() override;
 
 private:
+    // 同一组件容器内只允许一个解算器实例，避免重复加载产生两路互相冲突的云台指令。
+    struct InstanceGuard {
+        InstanceGuard();
+        ~InstanceGuard();
+        InstanceGuard(const InstanceGuard&) = delete;
+        InstanceGuard& operator=(const InstanceGuard&) = delete;
+    };
+
+    InstanceGuard instance_guard_;
+
     struct ResultImageTask {
         std_msgs::msg::Header header;
         cv::Mat image;
@@ -154,6 +164,12 @@ private:
     rclcpp::Publisher<rm_interfaces::msg::GimbalCmd>::SharedPtr gimbal_pub_;
     rclcpp::Publisher<rm_interfaces::msg::BallisticDebug>::SharedPtr ballistic_debug_pub_;
     image_transport::Publisher result_img_pub_;
+
+    // 结果图只用于显示，不参与识别和解算。单独限制显示频率并缩放，避免
+    // 全分辨率 JPEG 编码占满小电脑，同时保持相机和识别链路的原始帧率。
+    double result_image_scale_ { 0.5 };
+    std::chrono::nanoseconds result_image_interval_ { 0 };
+    std::chrono::steady_clock::time_point next_result_image_ {};
 
     // for pub img thread
     std::thread armor_frame_worker_thread_;

@@ -1,5 +1,5 @@
 # 本机 Jetson 固定串口设备路径（禁止回退到通用 CH340）。
-serial_port: "/dev/serial/by-id/usb-Echo_Echo_385B334B3134-if00"
+serial_port: "/dev/serial/by-id/usb-Echo_Echo_385533403134-if00"
 # false: 双向通信模式（收发反馈与控制命令）；true: 仅监测模式（不订阅控制、不发布 TF/反馈）。
 serial_monitor_only: false
 rune: false

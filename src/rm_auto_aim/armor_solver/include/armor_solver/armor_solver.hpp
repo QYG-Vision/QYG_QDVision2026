@@ -18,6 +18,7 @@
 #define ARMOR_SOLVER_SOLVER_HPP_
 
 // std
+#include <cstdint>
 #include <memory>
 #include <optional>
 // ros2
@@ -282,6 +283,10 @@ private:
     double max_out_error[3]; // 允许的误差
     double activate_threshold[3]; // 进入更高等级的阈值
     double deactivate_threshold[3]; // 进入更低等级的阈值
+    int top_level_confirm_frames_ = 4;
+    int pending_top_level_ = -1;
+    int pending_top_level_count_ = 0;
+    std::int64_t last_top_level_target_stamp_ns_ = -1;
 
     double pitch_inclined_; // 装甲板pitch，相对于地面
 

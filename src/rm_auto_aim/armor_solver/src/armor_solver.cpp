@@ -81,6 +81,11 @@ Solver::Solver(std::weak_ptr<rclcpp::Node> n): node_(n) {
         node->declare_parameter("solver.top1.deactivate_threshold", 1.0471975511965976);
     deactivate_threshold[2] =
         node->declare_parameter("solver.top2.deactivate_threshold", 7.853981633974483);
+    top_level_confirm_frames_ =
+        node->declare_parameter("solver.top_level_confirm_frames", 4);
+    if (top_level_confirm_frames_ < 1 || top_level_confirm_frames_ > 30) {
+        throw std::invalid_argument("solver.top_level_confirm_frames must be between 1 and 30");
+    }
     max_out_error[0] = node->declare_parameter("solver.top0.max_out_error", 1.8);
     max_out_error[1] = node->declare_parameter("solver.top1.max_out_error", 0.6);
     max_out_error[2] = node->declare_parameter("solver.top2.max_out_error", 1.8);
@@ -148,7 +153,13 @@ rm_interfaces::msg::GimbalCmd Solver::solve(
     }
 
     // 更新旋转状态
-    update_top_level(target.v_yaw);
+    const std::int64_t target_stamp_ns =
+        static_cast<std::int64_t>(target.header.stamp.sec) * 1000000000LL
+        + static_cast<std::int64_t>(target.header.stamp.nanosec);
+    if (target_stamp_ns != last_top_level_target_stamp_ns_) {
+        update_top_level(target.v_yaw);
+        last_top_level_target_stamp_ns_ = target_stamp_ns;
+    }
     target.top_level = get_top_level();
 
     if (target.id == "outpost") {
@@ -251,10 +262,30 @@ void Solver::update_top_level(const double angular_velocity) {
     if (!std::isfinite(credible_abs_w)) {
         throw std::invalid_argument("Non-finite target angular velocity");
     }
+    int requested_level = top_level;
     if (top_level < 2 && credible_abs_w >= activate_threshold[top_level + 1]) {
-        ++top_level;
+        requested_level = top_level + 1;
     } else if (top_level > 0 && credible_abs_w < deactivate_threshold[top_level]) {
-        --top_level;
+        requested_level = top_level - 1;
+    }
+
+    if (requested_level == top_level) {
+        pending_top_level_ = -1;
+        pending_top_level_count_ = 0;
+        return;
+    }
+
+    if (pending_top_level_ != requested_level) {
+        pending_top_level_ = requested_level;
+        pending_top_level_count_ = 1;
+    } else {
+        ++pending_top_level_count_;
+    }
+
+    if (pending_top_level_count_ >= top_level_confirm_frames_) {
+        top_level = pending_top_level_;
+        pending_top_level_ = -1;
+        pending_top_level_count_ = 0;
     }
 }
 

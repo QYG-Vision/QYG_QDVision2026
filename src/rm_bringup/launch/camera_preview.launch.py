@@ -105,9 +105,11 @@ def start_preview(context, config_dir, preview_params, settings):
             'topic_whitelist': topic_whitelist,
             'capabilities': ['connectionGraph'],
             'sysinfo': False,
-            'max_qos_depth': 1 if standalone else 10,
-            'message_backlog_size': 1 if standalone else 10,
-            'send_buffer_limit': 262144 if standalone else 10000000,
+            # 显示链路只保留最新帧。这样网络或 Foxglove 短暂变慢时会丢旧画面，
+            # 不会把小电脑拖入越来越长的发送队列，也不会影响 160 Hz 采集。
+            'max_qos_depth': 1,
+            'message_backlog_size': 1,
+            'send_buffer_limit': 262144 if standalone else 2000000,
         }],
         output='screen',
     )
